@@ -40,11 +40,11 @@ nit mcp             nit's code tools for any agent, over MCP (nit Pro)
 nit <command> --help  what a command is for, its options and examples
 ```
 
-nit opens a tab and gives your terminal back. One server in the background serves all your reviews and stops on its own once none is open. Its own address, `http://nit.localhost:5486`, lists your recent reviews, the comments you haven't posted, the AI work running, and the pull requests waiting for your review. Press `⌘K` for every file and action.
+nit opens a tab and gives your terminal back. One server in the background serves all your reviews and stays until `nit stop` (or, with `server.keep-running` off, until no review is open). On a Mac, nit is also an app in your Applications folder: opening it starts nit. Its own address, `http://nit.localhost:5486`, lists your recent reviews, the comments you haven't posted, the AI work running, and the pull requests waiting for your review. Press `⌘K` for every file and action.
 
 ## Code tools for your agent
 
-`nit mcp` is an MCP server on stdin and stdout. Run from a repository, it gives any agent the tools nit's own agent uses, one job each (`review`, `impact`, `diff`, `read`, `symbol`, `search`, `checks`, `source`), every place in their answers written `path:line`: what the change can break (SQL functions included, and a new migration dated before the base's newest), the pull request's failing checks, a dependency's own source at the version the project uses (installed, or cloned once when allowed), the diff by syntax (formatting and moved blocks set aside, the real changes spelled out, and a migration's restated SQL function against the one it replaces), definitions, references, callers, types, a file's outline, and fast search. They only read. The agent can point them at a pull request (checked out in a worktree of its own, never the branch you are on; a worktree that already has its branch is used, and the agent is told what that worktree holds), another branch, or the review you have open in nit. It is part of nit Pro. Add it to an agent the way you add any MCP server, for example:
+`nit mcp` is an MCP server on stdin and stdout. Run from a repository, it gives any agent the tools nit's own agent uses, one job each (`review`, `impact`, `diff`, `read`, `symbol`, `search`, `checks`, `source`), every place in their answers written `path:line`: what the change can break (SQL functions included, and a new migration dated before the base's newest), the pull request's failing checks, a dependency's own source at the version the project uses (installed, or cloned once when allowed), the diff by syntax (formatting and moved blocks set aside, the real changes spelled out, and a migration's restated SQL function against the one it replaces), definitions, references, callers, types, a file's outline, and fast search. They only read, but for `comment`, which leaves the agent's comments in nit as drafts for you to accept or dismiss, and posts nothing. The agent can point them at a pull request (checked out in a worktree of its own, never the branch you are on; a worktree that already has its branch is used, and the agent is told what that worktree holds), another branch, or the review you have open in nit. It is part of nit Pro. Add it to an agent the way you add any MCP server, for example:
 
 ```
 claude mcp add nit -- nit mcp
@@ -137,6 +137,7 @@ Supported means every case in nit's conformance suite passes: definitions throug
 | `⌘⇧F` | Search the repository |
 | `⌘K` | Every file and action |
 | `⌘⇧↵` | Review and post |
+| `g b` | Compare with another branch, a commit, or what isn't committed |
 
 ## What it needs
 
@@ -144,7 +145,7 @@ Supported means every case in nit's conformance suite passes: definitions throug
 - **GitHub**, for pull requests: your `gh` login, or a token saved in Settings (kept in your keychain).
 - **AI**, optional, picked in Settings → AI. Two ways, and you pick one. Your subscription: the coding agent you are signed in to, [Claude Code](https://claude.com/claude-code) or [Codex](https://github.com/openai/codex), as it is. Or an API key, with nothing to install: Anthropic, OpenAI, or the address of a server that speaks OpenAI's chat API (OpenRouter, Ollama, LM Studio). With both, your subscription runs until you pick the key. Any other agent that speaks the [Agent Client Protocol](https://agentclientprotocol.com) works by the command that starts it, such as `opencode acp` or `agy acp`; applying comments still uses Claude Code. Everything else works without it.
 
-Reviews, drafts and settings stay on your machine, in `~/.local/share/nit` (or `$NIT_DATA_DIR`). nit itself talks to GitHub, and to the places named under [What nit sends](#community-and-pro); the coding agent you pick talks to its own provider.
+Reviews, drafts and settings stay on your machine, in `~/.local/share/nit` (or `$NIT_DATA_DIR`). The files you mark viewed are marked on the pull request too, where only you see them (off in Settings → Connections). nit itself talks to GitHub, and to the places named under [What nit sends](#community-and-pro); the coding agent you pick talks to its own provider.
 
 ## Issues and requests
 
