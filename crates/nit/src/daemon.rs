@@ -549,6 +549,10 @@ impl Daemon {
 
     /// Closes the reviews that are idle; says whether the daemon itself is done.
     fn sweep(&self) -> bool {
+        // An install you asked for ends first, whether or not its page is still open.
+        if nit_lsp::installing() {
+            return false;
+        }
         let now = Instant::now();
         let after = idle_after(REVIEW_IDLE);
         let closed: Vec<Open> = {
@@ -599,7 +603,7 @@ impl Daemon {
     }
 
     /// Stops every review: their pages' connections close, their agents stop, and once those
-    /// have (or two seconds have passed) their language servers.
+    /// have (or two seconds have passed) their language servers and any install.
     async fn close_all(&self) {
         let open: Vec<Open> = lock(&self.reviews).drain().map(|(_, o)| o).collect();
         for o in &open {

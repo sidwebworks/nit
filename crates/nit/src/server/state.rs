@@ -176,6 +176,18 @@ pub struct AppState {
     pub rating: tokio::sync::Mutex<()>,
 }
 
+/// The first of `servers` that would answer, else the first.
+async fn first_usable(mut servers: Vec<Arc<nit_lsp::Lsp>>) -> Option<Arc<nit_lsp::Lsp>> {
+    if servers.len() > 1 {
+        for server in &servers {
+            if server.usable().await {
+                return Some(Arc::clone(server));
+            }
+        }
+    }
+    (!servers.is_empty()).then(|| servers.swap_remove(0))
+}
+
 impl AppState {
     #[allow(clippy::too_many_arguments)]
     #[must_use]
@@ -428,14 +440,17 @@ impl AppState {
     }
 
     /// The language server that answers for `path`: one that serves it and is on for this
-    /// repository. `None` means nit's own reading answers.
-    #[must_use]
-    pub fn server_for(&self, path: &str) -> Option<Arc<nit_lsp::Lsp>> {
+    /// repository. `None` means nit's own reading answers. When more than one does, the first
+    /// that can: one of yours that isn't there leaves the file to nit's own.
+    pub async fn server_for(&self, path: &str) -> Option<Arc<nit_lsp::Lsp>> {
         let on = self.intel_live();
-        self.intel
-            .now()
-            .into_iter()
-            .find(|l| l.serves(path) && on.iter().any(|id| id == l.id()))
+        let servers = self.intel.now().into_iter();
+        first_usable(
+            servers
+                .filter(|l| l.serves(path) && on.iter().any(|id| id == l.id()))
+                .collect(),
+        )
+        .await
     }
 
     pub fn valid_path(&self, path: &str) -> bool {

@@ -18,7 +18,8 @@ export type MenuItem =
   | { label: ReactNode; icon?: ReactNode; items: MenuItem[] }
   | null;
 
-const ICON = "flex size-4 shrink-0 items-center justify-center text-ink-3 [&_svg]:size-3.5";
+/** The icon before a row's words. */
+export const MENU_ICON = "flex size-4 shrink-0 items-center justify-center text-ink-3 [&_svg]:size-3.5";
 
 function Rows({ items }: { items: MenuItem[] }) {
   return items.map((it, i) =>
@@ -29,7 +30,7 @@ function Rows({ items }: { items: MenuItem[] }) {
       // biome-ignore lint/suspicious/noArrayIndexKey: rows of one fixed menu
       <ContextMenu.SubmenuRoot key={i}>
         <ContextMenu.SubmenuTrigger className={`${MENU_ITEM} data-popup-open:bg-selected data-popup-open:text-ink`}>
-          <span className={ICON}>{it.icon}</span>
+          <span className={MENU_ICON}>{it.icon}</span>
           <span className="min-w-0 flex-1 truncate">{it.label}</span>
           <NavArrowRight className="size-3 text-ink-3" />
         </ContextMenu.SubmenuTrigger>
@@ -48,7 +49,7 @@ function Rows({ items }: { items: MenuItem[] }) {
         onClick={it.run}
         className={`${MENU_ITEM} ${it.danger ? "text-red-ink data-highlighted:text-red-ink" : ""}`}
       >
-        <span className={ICON}>{it.icon}</span>
+        <span className={MENU_ICON}>{it.icon}</span>
         <span className="min-w-0 flex-1 truncate">{it.label}</span>
         {it.keys ? <Kbd k={it.keys} quiet bound /> : null}
       </ContextMenu.Item>

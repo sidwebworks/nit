@@ -472,7 +472,7 @@ export const api = {
   identifiers: (at: At) => ask<{ name: string; col: number }[]>(`/api/identifiers?${q(at)}`),
   definition: (at: At, by: { name: string } | { col: number }) =>
     asked(
-      ask<{ name: string | null; results: Location[]; source: "lsp" | "tree-sitter" }>(
+      ask<{ name: string | null; results: Location[]; source: "lsp" | "tree-sitter" | null }>(
         `/api/definition?${q({ ...at, ...by })}`,
       ),
     ),
@@ -495,7 +495,7 @@ export const api = {
   /** Installs the checkout's own packages (no install scripts) and restarts the TypeScript server. */
   installPackages: () => call<{ installed: boolean }>("POST", "/api/packages/install"),
   /** `at`: where the name was asked about, for a file only a language server reads. */
-  references: (name: string, at?: At & { col?: number }) =>
+  references: (name: string, at: At & { col?: number }) =>
     asked(
       ask<{ name: string; changed: Location[]; untouched: Location[]; text: Location[]; truncated: boolean }>(
         `/api/references?${q({ name, ...at })}`,

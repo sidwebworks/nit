@@ -40,7 +40,8 @@ fn installs_itself(setting: bool, install: &str) -> bool {
     setting && install == "binary"
 }
 
-/// Whether a staged nit may take over now: no review has an AI job or an apply run going.
+/// Whether a staged nit may take over now: no review has an AI job or an apply run going, and no
+/// language server is being installed.
 fn may_switch(busy: impl IntoIterator<Item = bool>) -> bool {
     !busy.into_iter().any(|busy| busy)
 }
@@ -128,7 +129,8 @@ async fn install_when_idle(d: Arc<Daemon>, version: String) {
             break;
         }
         let busy = d.open_reviews().into_iter().map(|o| o.state.agent.busy());
-        if !may_switch(busy) || UPDATING.swap(true, Ordering::SeqCst) {
+        if !may_switch(busy.chain([nit_lsp::installing()])) || UPDATING.swap(true, Ordering::SeqCst)
+        {
             continue;
         }
         progress("restart", 0, 0);

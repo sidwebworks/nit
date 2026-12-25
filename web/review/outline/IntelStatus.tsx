@@ -52,10 +52,24 @@ const DOT: Record<IntelProvider["state"], string> = {
   off: "bg-red",
 };
 
-/** Why a server doesn't run, where the state alone doesn't say: it stopped, or it is one of yours
- * whose program isn't there (nit's own have a command that installs them instead). */
-export const whyNot = (p: IntelProvider) =>
-  p.state === "off" || (p.state === "not-installed" && !p.install) ? p.note : null;
+/**
+ * Why a server doesn't run, where the state alone doesn't say: its switch or its install failed, it
+ * stopped, or it is one of yours whose program isn't there (nit's own have a command that installs
+ * them instead).
+ */
+export function whyNot(p: IntelProvider, failed?: string) {
+  const wrong = failed ?? p.installFailed ?? (p.state === "off" ? p.note : null);
+  const why = wrong ?? (p.state === "not-installed" && !p.install ? p.note : null);
+  if (!why) return null;
+  return (
+    <p
+      role={wrong ? "alert" : undefined}
+      className={`text-caption whitespace-normal text-pretty wrap-anywhere ${wrong ? "text-red" : "text-ink-2"}`}
+    >
+      {why}
+    </p>
+  );
+}
 
 export const Dot = ({ state }: { state: IntelProvider["state"] }) => (
   <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${DOT[state]}`} />
@@ -135,6 +149,7 @@ export function IntelStatus({ path }: { path: string | undefined }) {
                 const installing = p.state === "installing";
                 const missing = installing || p.state === "not-installed";
                 const on = flipped[p.id] ?? p.enabled;
+                const why = whyNot(p, failed[p.id]);
                 return (
                   <li key={p.id} className="relative rounded-control px-2">
                     {/* The one answering for the open file. */}
@@ -180,7 +195,7 @@ export function IntelStatus({ path }: { path: string | undefined }) {
                             {STATE.installing}
                           </span>
                         ) : missing ? (
-                          <InstallMenu server={p} onInstall={(s) => void install(s)} className="size-6" />
+                          <InstallMenu server={p} onInstall={() => void install(p)} className="size-6" />
                         ) : (
                           <Switch
                             on={on}
@@ -190,19 +205,8 @@ export function IntelStatus({ path }: { path: string | undefined }) {
                         )}
                       </span>
                     </div>
-                    {/* Why a switch didn't take, an install failed, a server stopped, or one you added
-                        isn't found (nit's own have a command) is worth words; nothing else is. */}
-                    {(failed[p.id] ?? p.installFailed) ? (
-                      <p role="alert" className="pb-1.5 pl-3.5 text-caption text-pretty wrap-anywhere text-red">
-                        {failed[p.id] ?? p.installFailed}
-                      </p>
-                    ) : whyNot(p) ? (
-                      <p
-                        className={`pb-1.5 pl-3.5 text-caption text-pretty wrap-anywhere ${missing ? "text-ink-2" : "text-red"}`}
-                      >
-                        {whyNot(p)}
-                      </p>
-                    ) : null}
+                    {/* Worth words; nothing else is. */}
+                    {why ? <div className="pb-1.5 pl-3.5">{why}</div> : null}
                   </li>
                 );
               })}

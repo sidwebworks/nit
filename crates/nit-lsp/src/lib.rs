@@ -24,6 +24,7 @@ pub use adapters::{
     adapters, cpp, csharp, go, java, php, python, ruby, rust, typescript, Adapter, Command,
 };
 pub use declared::{Declared, Server};
+pub use install::installing;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::Future;
@@ -123,28 +124,33 @@ impl Drop for Killed {
         // Already gone is fine: there is nothing left to stop.
         let _ = lock(&self.child).start_kill();
         if let Some(pid) = self.pid {
-            forget_server(pid);
+            forget(pid);
         }
     }
 }
 
-/// Servers running anywhere in this process, so a nit that exits without unwinding (a key
-/// press, a restart) still stops them.
+/// Servers and installs running anywhere in this process, so a nit that exits without unwinding
+/// (a key press, a restart) still stops them.
 static RUNNING: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 
-fn forget_server(pid: u32) {
+fn forget(pid: u32) {
     lock(&RUNNING).retain(|p| *p != pid);
 }
 
-/// Kills every language server this nit started, and their children: called on the way out.
+/// Kills every language server and install this nit started, and their children: called on the
+/// way out.
 pub fn stop_all() {
     for pid in std::mem::take(&mut *lock(&RUNNING)) {
-        // The group the server leads: its children (tsserver's, say) go with it. Never through the
-        // `kill` program: Ubuntu 24.04's reads only the first digit of `kill -KILL -167`, and `-1`
-        // is everything you are running.
-        if let Some(group) = i32::try_from(pid).ok().and_then(Pid::from_raw) {
-            let _ = kill_process_group(group, Signal::KILL);
-        }
+        kill_group(pid);
+    }
+}
+
+/// Kills the process group `pid` leads: its children (tsserver's, say) go with it. Never through
+/// the `kill` program: Ubuntu 24.04's reads only the first digit of `kill -KILL -167`, and `-1` is
+/// everything you are running.
+fn kill_group(pid: u32) {
+    if let Some(group) = i32::try_from(pid).ok().and_then(Pid::from_raw) {
+        let _ = kill_process_group(group, Signal::KILL);
     }
 }
 
@@ -302,6 +308,12 @@ pub enum Phase {
 }
 
 impl Phase {
+    /// Whether there is a server program for this checkout.
+    #[must_use]
+    pub fn has_program(&self) -> bool {
+        !matches!(self, Self::NotInstalled | Self::Installing)
+    }
+
     /// The state in one word, for the page.
     #[must_use]
     pub fn word(&self) -> &'static str {
@@ -425,6 +437,7 @@ impl Lsp {
         // A program in the checkout runs only once the reviewer has turned its server on, which
         // a server that has started (or tried to) shows.
         let version = match &program {
+            _ if !self.adapter.says_version() => None,
             Some(command) if phase != Phase::Idle || !self.inside(&command.program) => self
                 .version
                 .get_or_init(|| version_of(command, &self.root))
@@ -480,19 +493,25 @@ impl Lsp {
         self.adapter.same(server)
     }
 
-    /// Starts the command that installs this server; the status says how it goes. Only when the
-    /// reviewer asks for it.
+    /// Starts the command that installs this server; the status says how it goes, and `ended`
+    /// hears why it failed, or nothing. Only when the reviewer asks for it. False when it is
+    /// being installed already.
     ///
     /// # Errors
     /// When nit has no command for it: a server you declared.
-    pub fn install(&self) -> Result<(), String> {
-        match &self.adapter {
-            Server::Known(adapter) => {
-                install::start(adapter, &self.root);
-                Ok(())
-            }
-            Server::Yours(_) => Err("nit doesn't know how to install a server you added".into()),
-        }
+    pub fn install(
+        &self,
+        ended: impl FnOnce(Option<&str>) + Send + 'static,
+    ) -> Result<bool, String> {
+        self.adapter.install(&self.root, ended)
+    }
+
+    /// Whether it would answer if asked: there is a program to run, and it isn't off for this
+    /// review.
+    pub async fn usable(&self) -> bool {
+        let state = self.state.lock().await;
+        state.running.is_some()
+            || (state.off.is_none() && !self.adapter.find(&self.root).is_empty())
     }
 
     /// Stops the server, if it runs or starts, and forgets why it was off: turned off for the repository.
@@ -538,6 +557,9 @@ impl Lsp {
                 starting.done.clone()
             } else if state.retry_at.is_some_and(|at| Instant::now() < at) {
                 return Err(Answer::NotReady);
+            } else if self.adapter.find(&self.root).is_empty() {
+                // Not kept as a reason to be off: one installed later starts on the next question.
+                return Err(Answer::Unavailable(none_installed(&self.adapter)));
             } else {
                 self.begin(&mut state, head)
             }
@@ -841,6 +863,10 @@ impl Lsp {
     }
 }
 
+fn none_installed(server: &Server) -> String {
+    format!("no {} language server is installed", server.id())
+}
+
 /// Starts the server for `root` and shakes hands with it.
 async fn launch(
     adapter: &Server,
@@ -857,7 +883,7 @@ async fn launch(
     }
     let commands = adapter.find(root);
     let Some(command) = commands.first() else {
-        return Err(format!("no {} language server is installed", adapter.id()));
+        return Err(none_installed(adapter));
     };
     let connection = (connect)(command, root)
         .map_err(|e| format!("{} did not start: {e}", command.program.display()))?;
@@ -1279,13 +1305,14 @@ impl CodeIntel for Lsp {
             return IntelProbe {
                 installed: false,
                 version: None,
-                note: Some(format!(
-                    "no {} language server is installed",
-                    self.adapter.id()
-                )),
+                note: Some(none_installed(&self.adapter)),
             };
         };
-        let version = version_of(command, &self.root).await;
+        let version = if self.adapter.says_version() {
+            version_of(command, &self.root).await
+        } else {
+            None
+        };
         IntelProbe {
             installed: true,
             version,

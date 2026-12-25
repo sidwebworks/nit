@@ -144,7 +144,7 @@ pub struct Config {
     /// Your keys for the page's actions, by action id, in nit's notation: "c", "C" for ⇧C,
     /// "Mod+j" (⌘ on a Mac, Ctrl elsewhere), "g d" for one key after another.
     pub keys: BTreeMap<String, Vec<String>>,
-    /// Language servers of your own, by an id you choose, for languages nit has none for.
+    /// Language servers of your own, by an id you choose.
     pub language_servers: BTreeMap<String, LanguageServer>,
     /// Per repository, by its origin (host/owner/name) or, without one, its path.
     pub repo: BTreeMap<String, Repo>,
@@ -256,7 +256,8 @@ pub struct Ai {
     /// the package's repository at that version into nit's own folder.
     pub fetch_sources: bool,
     /// When an agent's tools ask about a file, start the language server installed for it, for
-    /// that review only, if it runs nothing of the branch's own (no build files).
+    /// that review only, if it runs nothing of the branch's own (no build files) and isn't one
+    /// you added.
     pub start_language_servers: bool,
     pub nit: Nit,
     pub claude: Claude,
@@ -523,7 +524,7 @@ fn is_table(node: &Value) -> bool {
         && node.get("additionalProperties") != Some(&json!(true))
 }
 
-/// Every key the schema defines, in its order; maps (`keys`, `repo`) aren't expanded.
+/// Every key the schema defines, in its order; maps (`keys`, `repo`, `language-servers`) aren't expanded.
 fn fixed_leaves(node: &Value, path: &mut Vec<String>, out: &mut Vec<Vec<String>>) {
     let Some(props) = node.get("properties").and_then(Value::as_object) else {
         return;
@@ -822,6 +823,11 @@ pub fn read(text: &str, last: &Loaded) -> Loaded {
     leaves(schema(), &file, &mut Vec::new(), &mut found, &mut unknown);
     let last_json = serde_json::to_value(&last.config).unwrap_or_default();
     let mut config = serde_json::to_value(Config::default()).unwrap_or_default();
+    let problem = |path: &[String], message| Problem {
+        key: dotted(path),
+        line: key_line(&doc, text, path),
+        message,
+    };
     let mut problems = Vec::new();
     let mut present = BTreeSet::new();
     for (path, value) in &found {
@@ -833,31 +839,30 @@ pub fn read(text: &str, last: &Loaded) -> Loaded {
                     Some(old) => set_at(&mut config, path, old.clone()),
                     None => remove_at(&mut config, path),
                 }
-                problems.push(Problem {
-                    key: dotted(path),
-                    line: key_line(&doc, text, path),
-                    message,
-                });
+                problems.push(problem(path, message));
             }
         }
     }
     for path in unknown {
-        problems.push(Problem {
-            key: dotted(&path),
-            line: key_line(&doc, text, &path),
-            message: "nit has no such setting".into(),
-        });
+        problems.push(problem(&path, "nit has no such setting".into()));
     }
     let config: Config = serde_json::from_value(config).unwrap_or_else(|_| last.config.clone());
-    // Each key can be right and the server still be half of one.
+    let wrong = wrong_servers(&config).into_iter();
+    problems.extend(wrong.map(|(path, message)| problem(&path, message)));
+    Loaded {
+        config,
+        problems,
+        present,
+        broken: false,
+    }
+}
+
+/// What is wrong with the language servers, by key, where each key alone is right.
+fn wrong_servers(config: &Config) -> Vec<(Vec<String>, String)> {
+    let mut wrong = Vec::new();
     for (id, server) in &config.language_servers {
         if let Err(message) = server.declared(id) {
-            let path = ["language-servers".to_owned(), id.clone()];
-            problems.push(Problem {
-                key: dotted(&path),
-                line: key_line(&doc, text, &path),
-                message,
-            });
+            wrong.push((vec!["language-servers".into(), id.clone()], message));
         }
     }
     // An id nit doesn't know turns nothing on, and the others stay on. It stays in the list, so
@@ -869,23 +874,15 @@ pub fn read(text: &str, last: &Loaded) -> Loaded {
         .chain(yours.iter().map(nit_lsp::Declared::id))
         .collect();
     for (repo, settings) in &config.repo {
-        let path = ["repo".into(), repo.clone(), "language-servers".into()];
-        for id in &settings.language_servers {
-            if !known.contains(&id.as_str()) {
-                problems.push(Problem {
-                    key: dotted(&path),
-                    line: key_line(&doc, text, &path),
-                    message: format!("no language server \"{id}\" (known: {})", known.join(", ")),
-                });
-            }
+        let ids = settings.language_servers.iter();
+        for id in ids.filter(|id| !known.contains(&id.as_str())) {
+            wrong.push((
+                vec!["repo".into(), repo.clone(), "language-servers".into()],
+                format!("no language server \"{id}\" (known: {})", known.join(", ")),
+            ));
         }
     }
-    Loaded {
-        config,
-        problems,
-        present,
-        broken: false,
-    }
+    wrong
 }
 
 // ---------- the file

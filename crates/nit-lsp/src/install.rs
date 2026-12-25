@@ -8,13 +8,12 @@ use std::process::{Output, Stdio};
 use std::sync::Mutex;
 use std::time::Duration;
 
-use rustix::process::{kill_process_group, Pid, Signal};
-
-use crate::adapters::{committed, home, on_path, Adapter};
-use crate::lock;
+use crate::adapters::{home, runnable, Adapter};
+use crate::{forget, kill_group, lock, RUNNING};
 
 /// How long an install may take: Homebrew's llvm is a large download.
-const INSTALL_WITHIN: Duration = Duration::from_mins(30);
+const INSTALL_WITHIN: Duration = Duration::from_mins(MINUTES);
+const MINUTES: u64 = 30;
 
 enum Install {
     Running,
@@ -29,6 +28,14 @@ pub(super) fn running(id: &str) -> bool {
     matches!(lock(&INSTALLS).get(id), Some(Install::Running))
 }
 
+/// Whether any server is being installed: a nit that went now would end it halfway.
+#[must_use]
+pub fn installing() -> bool {
+    lock(&INSTALLS)
+        .values()
+        .any(|i| matches!(i, Install::Running))
+}
+
 pub(super) fn failure(id: &str) -> Option<String> {
     match lock(&INSTALLS).get(id) {
         Some(Install::Failed(why)) => Some(why.clone()),
@@ -36,11 +43,16 @@ pub(super) fn failure(id: &str) -> Option<String> {
     }
 }
 
-/// Starts installing `adapter`'s server, unless that is under way already.
-pub(super) fn start(adapter: &Adapter, root: &Path) {
+/// Starts installing `adapter`'s server, unless that is under way already (false). `ended` hears
+/// why it failed, or nothing.
+pub(super) fn start(
+    adapter: &Adapter,
+    root: &Path,
+    ended: impl FnOnce(Option<&str>) + Send + 'static,
+) -> bool {
     let before = lock(&INSTALLS).insert(adapter.id, Install::Running);
     if matches!(before, Some(Install::Running)) {
-        return;
+        return false;
     }
     let (adapter, root) = (adapter.clone(), root.to_owned());
     tokio::spawn(async move {
@@ -51,24 +63,20 @@ pub(super) fn start(adapter: &Adapter, root: &Path) {
             }
             Ok(()) => None,
         };
+        ended(failed.as_deref());
         let mut installs = lock(&INSTALLS);
         match failed {
             Some(why) => installs.insert(adapter.id, Install::Failed(why)),
             None => installs.remove(adapter.id),
         };
     });
+    true
 }
 
 async fn run(install: &str, root: &Path) -> Result<(), String> {
     let mut words = install.split_whitespace();
     let name = words.next().unwrap_or_default();
-    let program = on_path(name).ok_or_else(|| format!("{name} isn't on your PATH."))?;
-    if committed(root, &program) {
-        return Err(format!(
-            "{} is committed to this repository, so nit doesn't run it.",
-            program.display()
-        ));
-    }
+    let program = runnable(root, name).map_err(|why| format!("{why}."))?;
     // Your home, not the checkout: npm, pip, go and rustup read settings where they run, and the
     // branch's could change what is installed.
     let at = Some(home()).filter(|h| h.is_dir());
@@ -84,15 +92,19 @@ async fn run(install: &str, root: &Path) -> Result<(), String> {
         .spawn()
         .map_err(|e| format!("{name} didn't start: {e}."))?;
     let pid = child.id();
-    let Ok(ended) = tokio::time::timeout(INSTALL_WITHIN, child.wait_with_output()).await else {
-        // With whatever it started.
-        let group = pid
-            .and_then(|p| i32::try_from(p).ok())
-            .and_then(Pid::from_raw);
-        if let Some(group) = group {
-            let _ = kill_process_group(group, Signal::KILL);
+    lock(&RUNNING).extend(pid);
+    let ended = tokio::time::timeout(INSTALL_WITHIN, child.wait_with_output()).await;
+    if let Some(pid) = pid {
+        if ended.is_err() {
+            // With whatever it started.
+            kill_group(pid);
         }
-        return Err("It took over half an hour, so nit stopped it.".to_owned());
+        forget(pid);
+    }
+    let Ok(ended) = ended else {
+        return Err(format!(
+            "It took over {MINUTES} minutes, so nit stopped it."
+        ));
     };
     let output = ended.map_err(|e| format!("{name} couldn't be followed: {e}."))?;
     if output.status.success() {
@@ -148,11 +160,16 @@ mod tests {
             find,
             ..java()
         };
-        start(&adapter, dir.path());
+        let (say, said) = std::sync::mpsc::channel();
+        let ended = move |why: Option<&str>| say.send(why.map(str::to_owned)).unwrap();
+        assert!(start(&adapter, dir.path(), ended));
         assert!(running(id), "said at once, before the command has run");
+        assert!(installing());
+        assert!(!start(&adapter, dir.path(), |_| ()), "one at a time");
         assert_eq!(failure(id), None);
         for _ in 0..400 {
             if !running(id) {
+                assert_eq!(said.try_recv().unwrap(), failure(id), "and told once");
                 return failure(id);
             }
             tokio::time::sleep(Duration::from_millis(25)).await;

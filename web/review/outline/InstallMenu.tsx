@@ -3,10 +3,8 @@ import type { IntelProvider } from "../../platform/api";
 import { IClipboardService } from "../../platform/clipboardService";
 import { useService } from "../../platform/useService";
 import { Copy, Download } from "../../ui/icons";
-import { MENU_ITEM, POPUP } from "../../ui/Menu";
+import { MENU_ICON, MENU_ITEM, POPUP } from "../../ui/Menu";
 import { Tooltip } from "../../ui/Tooltip";
-
-const ICON = "flex size-4 shrink-0 items-center justify-center text-ink-3 [&_svg]:size-3.5";
 
 /**
  * For a language server that isn't installed: its command, to have nit run it or to copy. Nothing
@@ -18,7 +16,7 @@ export function InstallMenu({
   className,
 }: {
   server: IntelProvider;
-  onInstall: (server: IntelProvider) => void;
+  onInstall: () => void;
   className: string;
 }) {
   const clipboard = useService(IClipboardService);
@@ -42,14 +40,14 @@ export function InstallMenu({
               <Menu.GroupLabel className="px-2 pt-1 pb-1.5 font-mono text-micro text-ink-3 wrap-anywhere">
                 {command}
               </Menu.GroupLabel>
-              <Menu.Item className={MENU_ITEM} onClick={() => onInstall(server)}>
-                <span className={ICON}>
+              <Menu.Item className={MENU_ITEM} onClick={onInstall}>
+                <span className={MENU_ICON}>
                   <Download />
                 </span>
                 Install
               </Menu.Item>
               <Menu.Item className={MENU_ITEM} onClick={() => clipboard.copy(command, "the install command")}>
-                <span className={ICON}>
+                <span className={MENU_ICON}>
                   <Copy />
                 </span>
                 Copy command

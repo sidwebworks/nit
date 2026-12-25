@@ -1157,15 +1157,7 @@ export function Languages() {
       error={failed[p.id]}
       doc={[p.program, p.languages.map((l) => `.${l}`).join(" ")].filter(Boolean).join(" · ")}
       find={`lsp server language definition references hover ${p.program ?? ""} ${p.languages.join(" ")}`}
-      hint={
-        p.installFailed ? (
-          <span role="alert" className="block whitespace-normal wrap-anywhere text-red">
-            {p.installFailed}
-          </span>
-        ) : whyNot(p) ? (
-          <span className={p.state === "off" ? "text-red" : undefined}>{whyNot(p)}</span>
-        ) : undefined
-      }
+      hint={whyNot(p)}
     >
       {/* A server that evaluates the branch's own build files says so before it's on;
                 one whose answers the checkout spoils says why. */}
@@ -1196,7 +1188,7 @@ export function Languages() {
           label={`${p.name} server for this repository${p.caution ? `. ${p.caution}` : ""}`}
         />
       ) : (
-        <InstallMenu server={p} onInstall={(s) => void install(s)} className="-mr-1.5 size-7" />
+        <InstallMenu server={p} onInstall={() => void install(p)} className="-mr-1.5 size-7" />
       )}
     </Row>
   );

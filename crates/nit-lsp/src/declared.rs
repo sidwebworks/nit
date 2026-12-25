@@ -7,7 +7,8 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
 
-use crate::adapters::{adapters, command, committed, on_path, Adapter, Command};
+use crate::adapters::{adapters, command, runnable, uncommitted, Adapter, Command};
+use crate::install;
 
 /// nit can't tell what a server it doesn't know runs, so turning one on always says so, and an
 /// agent's question never starts one.
@@ -90,19 +91,11 @@ impl Declared {
     /// Its program for a checkout, or why there's none to run.
     fn find(&self, root: &Path) -> Result<Command, String> {
         let program = match &self.program {
-            Program::OnPath(name) => {
-                on_path(name).ok_or_else(|| format!("{name} isn't on your PATH"))?
-            }
-            Program::At(path) if path.is_file() => path.clone(),
+            Program::OnPath(name) => runnable(root, name)?,
+            // A full path can still lead to the branch's file.
+            Program::At(path) if path.is_file() => uncommitted(root, path.clone())?,
             Program::At(path) => return Err(format!("There's no {}", path.display())),
         };
-        // A full path, or a PATH with the checkout in it, can still lead to the branch's file.
-        if committed(root, &program) {
-            return Err(format!(
-                "{} is committed to this repository, so nit doesn't run it",
-                program.display()
-            ));
-        }
         let args: Vec<&str> = self.args.iter().map(String::as_str).collect();
         Ok(command(program, &args, "--version"))
     }
@@ -197,6 +190,23 @@ impl Server {
         }
     }
 
+    /// Whether its program can be asked its version: one nit doesn't know may start whatever it
+    /// is told, before you turned it on.
+    pub(super) fn says_version(&self) -> bool {
+        matches!(self, Self::Known(_))
+    }
+
+    pub(super) fn install(
+        &self,
+        root: &Path,
+        ended: impl FnOnce(Option<&str>) + Send + 'static,
+    ) -> Result<bool, String> {
+        match self {
+            Self::Known(a) => Ok(install::start(a, root, ended)),
+            Self::Yours(_) => Err("nit doesn't know how to install a server you added".into()),
+        }
+    }
+
     pub(super) fn install_command(&self) -> Option<&'static str> {
         match self {
             Self::Known(a) => Some(a.install_command),
@@ -218,6 +228,7 @@ impl Server {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::adapters::tests::git;
 
     fn declared(
         id: &str,
@@ -270,23 +281,13 @@ mod tests {
     fn a_program_the_branch_committed_is_never_run() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        let git = |args: &[&str]| {
-            let out = std::process::Command::new("git")
-                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
-                .args(["-c", "commit.gpgsign=false"])
-                .args(args)
-                .current_dir(root)
-                .output()
-                .unwrap();
-            assert!(out.status.success(), "git {args:?}");
-        };
-        git(&["init", "-q"]);
+        git(root, &["init", "-q"]);
         let program = root.join("nixd");
         std::fs::write(&program, "#!/bin/sh\n").unwrap();
         let server = declared("nix", &[program.to_str().unwrap()], &[("nix", "nix")]).unwrap();
         assert!(server.find(root).is_ok(), "yours, not the branch's");
-        git(&["add", "nixd"]);
-        git(&["commit", "-qm", "a pull request"]);
+        git(root, &["add", "nixd"]);
+        git(root, &["commit", "-qm", "a pull request"]);
         assert!(server.find(root).unwrap_err().contains("is committed"));
         let gone = declared("nix", &["no-such-nixd"], &[("nix", "nix")]).unwrap();
         assert_eq!(
