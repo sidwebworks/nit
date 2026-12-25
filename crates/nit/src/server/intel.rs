@@ -61,7 +61,7 @@ pub(super) async fn intel_status(State(s): State<Shared>, Query(query): Q) -> Ap
     let own = own_extensions(&s.root).await;
     let changed = changed_paths(&s.patch(false).await);
     let problem = packages::problem(&s.root, &changed);
-    for server in &s.intel {
+    for server in &s.intel.now() {
         let enabled = on.iter().any(|id| id == server.id());
         // Started by an agent's question for this review, off for the repository.
         let agent = !enabled && lock(&s.agent_intel).contains(server.id());
@@ -139,8 +139,8 @@ pub fn own_reading() -> Value {
 /// or the change's files): one that is installed, off for the repository and runs nothing of the
 /// branch (no `caution`, no program inside the checkout at `root`) is started for this review
 /// when `auto` allows, and kept in `mine`; it is never turned on in the reviewer's config (`on`).
-/// One that would run the branch's build files, or that you declared, is never started this way. Gives a line for each
-/// server the answer comes without: still loading, or off and why.
+/// One that would run the branch's build files, or that you declared, is never started this way.
+/// Gives a line for each server the answer comes without: still loading, or off and why.
 pub(super) async fn for_agent(
     servers: &[Arc<nit_lsp::Lsp>],
     root: &Path,
@@ -221,7 +221,7 @@ pub(super) async fn install_packages(State(s): State<Shared>) -> ApiResult {
     packages::install(&s.root, &problem.install)
         .await
         .map_err(|why| fail(500, format!("{} didn't install: {why}", problem.install)))?;
-    for server in s.intel.iter().filter(|l| l.id() == TYPESCRIPT) {
+    for server in s.intel.now().iter().filter(|l| l.id() == TYPESCRIPT) {
         server.stop().await;
     }
     ok(json!({"installed": true}))
@@ -239,7 +239,7 @@ pub(super) async fn intel_switch(
     State(s): State<Shared>,
     Json(body): Json<IntelSwitch>,
 ) -> ApiResult {
-    if !s.intel.iter().any(|l| l.id() == body.id) {
+    if !s.intel.now().iter().any(|l| l.id() == body.id) {
         return Err(fail(400, "no such language server"));
     }
     s.set_intel(&body.id, body.on).await.map_err(internal)?;
@@ -331,7 +331,7 @@ pub(crate) async fn introduced(s: &AppState) -> Value {
     // The servers for them start as an agent's other questions start them.
     let auto = ConfigFile::shared().get().config.ai.start_language_servers;
     let on = s.intel_on();
-    let mut notes = for_agent(&s.intel, &s.root, &asked, &on, &s.agent_intel, auto).await;
+    let mut notes = for_agent(&s.intel.now(), &s.root, &asked, &on, &s.agent_intel, auto).await;
     let mut by_server: Vec<(Arc<nit_lsp::Lsp>, Vec<String>)> = Vec::new();
     for path in &asked {
         let Some(server) = s.server_for(path) else {
@@ -339,7 +339,7 @@ pub(crate) async fn introduced(s: &AppState) -> Value {
         };
         match by_server.iter_mut().find(|(l, _)| l.id() == server.id()) {
             Some((_, paths)) => paths.push(path.clone()),
-            None => by_server.push((Arc::clone(server), vec![path.clone()])),
+            None => by_server.push((server, vec![path.clone()])),
         }
     }
     let (mut unanswered, mut sent, mut all) = (Vec::new(), 0usize, Vec::new());

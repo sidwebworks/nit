@@ -87,11 +87,16 @@ impl Declared {
         &self.id
     }
 
-    fn find(&self, root: &Path) -> Option<Command> {
-        let program = match &self.program {
+    /// The program as it is on this machine, whoever put it there.
+    fn program(&self) -> Option<PathBuf> {
+        match &self.program {
             Program::OnPath(name) => on_path(name),
             Program::At(path) => Some(path.clone()).filter(|p| p.is_file()),
-        }?;
+        }
+    }
+
+    fn find(&self, root: &Path) -> Option<Command> {
+        let program = self.program()?;
         // A full path, or a PATH with the checkout in it, can still lead to the branch's file.
         if committed(root, &program) {
             return None;
@@ -100,10 +105,15 @@ impl Declared {
         Some(command(program, &args, "--version"))
     }
 
+    /// Why `find` gives nothing.
     fn missing(&self) -> String {
-        match &self.program {
-            Program::OnPath(name) => format!("{name} isn't on your PATH"),
-            Program::At(path) => format!("there's no {}", path.display()),
+        match (&self.program, self.program()) {
+            (_, Some(there)) => format!(
+                "{} is committed to this repository, so nit doesn't run it",
+                there.display()
+            ),
+            (Program::OnPath(name), None) => format!("{name} isn't on your PATH"),
+            (Program::At(path), None) => format!("There's no {}", path.display()),
         }
     }
 }
@@ -267,6 +277,15 @@ mod tests {
     }
 
     #[test]
+    fn a_program_that_is_not_there_says_where_nit_looked() {
+        let why = |command| {
+            Server::from(declared("nix", &[command], &[("nix", "nix")]).unwrap()).missing()
+        };
+        assert_eq!(why("no-such-nixd"), "no-such-nixd isn't on your PATH");
+        assert_eq!(why("/no/such/nixd"), "There's no /no/such/nixd");
+    }
+
+    #[test]
     fn a_program_the_branch_committed_is_never_run() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
@@ -288,5 +307,6 @@ mod tests {
         git(&["add", "nixd"]);
         git(&["commit", "-qm", "a pull request"]);
         assert!(server.find(root).is_none());
+        assert!(server.missing().ends_with("so nit doesn't run it"));
     }
 }

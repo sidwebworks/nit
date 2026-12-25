@@ -71,8 +71,9 @@ pub(super) async fn impact(State(s): State<Shared>) -> ApiResult {
         return ok(s.nav.impact(&text).await);
     }
     let mut phases = HashMap::new();
-    for server in s.intel.iter().filter(|l| on.iter().any(|id| id == l.id())) {
-        phases.insert(server.id(), server.status().await.phase);
+    let servers = s.intel.now();
+    for server in servers.iter().filter(|l| on.iter().any(|id| id == l.id())) {
+        phases.insert(server.id().to_owned(), server.status().await.phase);
     }
     // One question starts a server nobody has asked yet.
     let started = Mutex::new(HashSet::new());
@@ -83,7 +84,7 @@ pub(super) async fn impact(State(s): State<Shared>) -> ApiResult {
             let Some(server) = s.server_for(&path) else {
                 return Answer::Unavailable(String::new());
             };
-            let references = || CodeIntel::references(&**server, &path, line, col);
+            let references = || CodeIntel::references(&*server, &path, line, col);
             match phases.get(server.id()) {
                 Some(Phase::Ready) => references().await,
                 // Started in the background: asking it now would wait for it to load the
@@ -218,13 +219,13 @@ pub(super) async fn definition(State(s): State<Shared>, Query(query): Q) -> ApiR
         };
         if let Some(col) = col {
             let answer =
-                nit_lsp::code_intel::CodeIntel::definition(&**server, &path, line, col).await;
+                nit_lsp::code_intel::CodeIntel::definition(&*server, &path, line, col).await;
             if let Some(places) = exact(answer, "Definitions") {
                 let (inside, outside): (Vec<_>, Vec<_>) =
                     places.into_iter().partition(|p| p.outside.is_none());
                 let mut results = labelled(s.nav.locations(&inside, &text, true).await, "lsp");
                 for place in outside {
-                    let found = outside_result(&s, server, place).await;
+                    let found = outside_result(&s, &server, place).await;
                     if let Some(list) = results.as_array_mut() {
                         list.push(found);
                     }
@@ -576,7 +577,7 @@ async fn ask_server(s: &AppState, query: &HashMap<String, String>, ask: Ask) -> 
         "lsp",
     );
     for place in outside {
-        let found = outside_result(s, server, place).await;
+        let found = outside_result(s, &server, place).await;
         if let Some(list) = results.as_array_mut() {
             list.push(found);
         }
@@ -621,7 +622,7 @@ pub async fn intel(
         };
         let auto = ConfigFile::shared().get().config.ai.start_language_servers;
         let on = s.intel_on();
-        super::intel::for_agent(&s.intel, &s.root, &paths, &on, &s.agent_intel, auto).await
+        super::intel::for_agent(&s.intel.now(), &s.root, &paths, &on, &s.agent_intel, auto).await
     } else {
         Vec::new()
     };
@@ -732,7 +733,7 @@ async fn references_here(
         Some(col) => col,
         None => column_of(s, &path, side, line, name).await?,
     };
-    let answer = nit_lsp::code_intel::CodeIntel::references(&**server, &path, line, col).await;
+    let answer = nit_lsp::code_intel::CodeIntel::references(&*server, &path, line, col).await;
     let places = exact(answer, "References")?;
     let results = labelled(s.nav.locations(&places, diff, false).await, "lsp");
     Some(server_references(name, results))
@@ -769,7 +770,7 @@ pub(super) async fn references(State(s): State<Shared>, Query(query): Q) -> ApiR
                     u32::try_from(col).unwrap_or(0),
                 );
                 let answer =
-                    nit_lsp::code_intel::CodeIntel::references(&**server, path, line, col).await;
+                    nit_lsp::code_intel::CodeIntel::references(&*server, path, line, col).await;
                 if let Some(places) = exact(answer, "References") {
                     // A server that sees only the open file (TypeScript with no tsconfig) finds
                     // the uses in the declaring file alone: nit's reading, which finds the

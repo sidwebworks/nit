@@ -190,13 +190,18 @@ export function IntelStatus({ path }: { path: string | undefined }) {
                         )}
                       </span>
                     </div>
-                    {/* Why a switch didn't take, or why a server stopped, is worth words; nothing else is. */}
+                    {/* Why a switch didn't take, why a server stopped, or why one you added isn't found
+                        (nit's own have a command to copy) is worth words; nothing else is. */}
                     {failed[p.id] ? (
                       <p role="alert" title={failed[p.id]} className="pb-1.5 pl-3.5 text-caption text-pretty text-red">
                         {failed[p.id]}
                       </p>
                     ) : p.state === "off" && p.note ? (
                       <p title={p.note} className="truncate pb-1.5 pl-3.5 text-caption text-red">
+                        {p.note}
+                      </p>
+                    ) : missing && !p.install && p.note ? (
+                      <p title={p.note} className="truncate pb-1.5 pl-3.5 text-caption text-ink-2">
                         {p.note}
                       </p>
                     ) : null}

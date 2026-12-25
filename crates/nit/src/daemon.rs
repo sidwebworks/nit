@@ -246,7 +246,7 @@ pub struct Daemon {
     /// A review opens once however many ask for it at the same time; other reviews don't wait.
     opening: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// The language server per checkout, shared by its reviews while any is open.
-    intel: Mutex<HashMap<(PathBuf, String), Weak<nit_lsp::Lsp>>>,
+    intel: Arc<server::servers::Pool>,
     last_request: Mutex<Instant>,
     pub stopping: watch::Sender<bool>,
     /// The shared settings, for the Launchpad's page.
@@ -310,7 +310,7 @@ impl Daemon {
             links: Mutex::new(HashMap::new()),
             reviews: Mutex::new(HashMap::new()),
             opening: Mutex::new(HashMap::new()),
-            intel: Mutex::new(HashMap::new()),
+            intel: Arc::default(),
             last_request: Mutex::new(Instant::now()),
             stopping: watch::Sender::new(false),
             settings: Store::open("")?,
@@ -371,37 +371,6 @@ impl Daemon {
             .flat_map(|h| h.split(';'))
             .filter_map(|c| c.trim().strip_prefix("nit="))
             .any(|c| digest(c) == digest(&self.secret))
-    }
-
-    /// The language servers for a checkout, yours before nit's own (the first one on for a file
-    /// answers), shared by its reviews while any is open. Making one starts nothing: a server
-    /// starts on a question, once turned on.
-    fn intel_for(&self, root: &Path) -> Vec<Arc<nit_lsp::Lsp>> {
-        let mut intel = lock(&self.intel);
-        intel.retain(|_, l| l.strong_count() > 0);
-        let yours = nit_app::conf::ConfigFile::shared()
-            .get()
-            .config
-            .declared_servers();
-        yours
-            .into_iter()
-            .map(nit_lsp::Server::from)
-            .chain(nit_lsp::adapters().into_iter().map(Into::into))
-            .map(|server| {
-                let key = (root.to_owned(), server.id().to_owned());
-                let kept = intel.get(&key).and_then(Weak::upgrade);
-                if let Some(l) = kept.filter(|l| l.runs(&server)) {
-                    return l;
-                }
-                // HEAD is read before every question: in-process here, not by starting git.
-                let l = nit_lsp::Lsp::new(server, root).reading_head(Arc::new(|root| {
-                    Box::pin(async move { git::head(&root).await })
-                }));
-                let l = Arc::new(l);
-                intel.insert(key, Arc::downgrade(&l));
-                l
-            })
-            .collect()
     }
 
     /// The reviews open now.
@@ -481,7 +450,7 @@ impl Daemon {
         );
         let state = Arc::new(AppState::new(
             spec.id.clone(),
-            self.intel_for(&root),
+            server::servers::Servers::new(&self.intel, &root),
             root.clone(),
             spec.base.clone(),
             branch.clone(),

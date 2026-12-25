@@ -706,25 +706,54 @@ fn extra(path: &[String], value: &Value, config: &Config) -> Result<(), String> 
             Ok(())
         }
         [repo, _, servers] if repo == "repo" && servers == "language-servers" => {
-            let yours = config.declared_servers();
-            let known: Vec<&str> = nit_lsp::adapters()
-                .iter()
-                .map(|a| a.id)
-                .chain(yours.iter().map(nit_lsp::Declared::id))
-                .collect();
-            for id in value.as_array().into_iter().flatten() {
-                let id = id.as_str().unwrap_or_default();
-                if !known.contains(&id) {
-                    return Err(format!(
-                        "no language server \"{id}\" (known: {})",
-                        known.join(", ")
-                    ));
-                }
-            }
-            Ok(())
+            let ids = value.as_array().map_or(&[][..], Vec::as_slice);
+            unknown_servers(ids, config).map_or(Ok(()), |(_, message)| Err(message))
         }
         _ => Ok(()),
     }
+}
+
+/// The ids among `ids` that are neither nit's own servers nor ones you declared, and what to say
+/// of them; `None` when nit knows them all.
+fn unknown_servers(ids: &[Value], config: &Config) -> Option<(Vec<String>, String)> {
+    let mut known: Vec<String> = nit_lsp::adapters()
+        .iter()
+        .map(|a| a.id.to_owned())
+        .collect();
+    known.extend(config.declared_servers().iter().map(|d| d.id().to_owned()));
+    let unknown: Vec<String> = ids
+        .iter()
+        .filter_map(Value::as_str)
+        .filter(|id| !known.iter().any(|k| k == id))
+        .map(str::to_owned)
+        .collect();
+    let named: Vec<String> = unknown.iter().map(|id| format!("\"{id}\"")).collect();
+    let message = format!(
+        "no language server {} (known: {})",
+        named.join(", "),
+        known.join(", ")
+    );
+    (!unknown.is_empty()).then_some((unknown, message))
+}
+
+/// A repository's `language-servers` without the ids nit doesn't know, and what to say of those:
+/// a typo, or a server you no longer declare, doesn't turn the others off.
+fn known_servers_only(config: &Value, path: &[String], value: &Value) -> Option<(Value, String)> {
+    let [repo, _, servers] = path else {
+        return None;
+    };
+    if repo != "repo" || servers != "language-servers" {
+        return None;
+    }
+    let ids = value.as_array()?;
+    let config: Config = serde_json::from_value(config.clone()).ok()?;
+    let (unknown, message) = unknown_servers(ids, &config)?;
+    let is_unknown = |id: &&Value| {
+        id.as_str()
+            .is_some_and(|id| unknown.iter().any(|u| u == id))
+    };
+    let rest = ids.iter().filter(|id| !is_unknown(id)).cloned().collect();
+    Some((Value::Array(rest), message))
 }
 
 /// `base` with `value` at `path`, when the result is a valid config.
@@ -818,7 +847,8 @@ fn leaves(
 }
 
 /// Reads config.toml's text. A key that's wrong keeps its `last` value and is reported; the rest
-/// apply. A file that doesn't parse changes nothing.
+/// apply, and so do the servers nit knows beside one it doesn't. A file that doesn't parse
+/// changes nothing.
 #[must_use]
 pub fn read(text: &str, last: &Loaded) -> Loaded {
     let doc = match toml_edit::Document::parse(text) {
@@ -846,7 +876,16 @@ pub fn read(text: &str, last: &Loaded) -> Loaded {
     let mut present = BTreeSet::new();
     for (path, value) in &found {
         present.insert(dotted(path));
-        match accept(&config, path, value) {
+        let mut value = value.clone();
+        if let Some((known, message)) = known_servers_only(&config, path, &value) {
+            value = known;
+            problems.push(Problem {
+                key: dotted(path),
+                line: key_line(&doc, text, path),
+                message,
+            });
+        }
+        match accept(&config, path, &value) {
             Ok(next) => config = next,
             Err(message) => {
                 match get_at(&last_json, path) {

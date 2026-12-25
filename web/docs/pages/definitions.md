@@ -47,7 +47,7 @@ extensions = { nix = "nix" }
 
 `command` is a program on your `PATH`, or its full path, and its arguments. `extensions` gives each file extension its LSP language id. `name` is what nit calls the server, and `[language-servers.nix.initialization-options]` is sent to it as it starts.
 
-Open the review again after `nit stop`, then turn the server on like any other. In a language nit doesn't read itself, only the server answers. nit can't tell what a server you add runs, so an agent never starts one: you turn it on. A repository can't add one, whatever its `.nit.toml` says.
+Save the file, then turn the server on like any other: there's nothing to restart. In a language nit doesn't read itself, only the server answers. nit can't tell what a server you add runs, so an agent never starts one: you turn it on. It runs in the checkout, so give full paths in its arguments too: a relative one, like `scripts/server.js`, is the branch's own file. A repository can't add one, whatever its `.nit.toml` says.
 
 ## Dependencies
 

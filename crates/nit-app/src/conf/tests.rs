@@ -163,6 +163,30 @@ fn a_server_you_declare_can_be_turned_on_and_half_of_one_says_what_is_missing() 
 }
 
 #[test]
+fn a_server_nit_does_not_know_leaves_the_others_on() {
+    let on = "[repo.x]\nlanguage-servers = [\"nix\", \"rust\"]\n";
+    let typo =
+        "[language-servers.nix]\ncommand = [\"nixd\"]\nextensions = { \".nix\" = \"nix\" }\n";
+    let declared = typo.replace(".nix\"", "nix\"");
+    let both = read(&format!("{declared}{on}"), &Loaded::default());
+    assert!(both.problems.is_empty(), "{:?}", both.problems);
+    // Half of one, or one taken away: as nit starts, and as the file changes under it.
+    for text in [format!("{typo}{on}"), on.to_owned()] {
+        for last in [&Loaded::default(), &both] {
+            let now = read(&text, last);
+            assert_eq!(now.config.repo["x"].language_servers, ["rust"]);
+            let said = &now.problems[0];
+            assert_eq!(said.key, "repo.x.language-servers");
+            assert!(said.message.starts_with("no language server \"nix\" ("));
+        }
+    }
+    // Not a list of ids at all: nothing in it to keep.
+    let wrong = read("[repo.x]\nlanguage-servers = [1, \"rust\"]\n", &both);
+    assert_eq!(wrong.problems.len(), 1);
+    assert_eq!(wrong.config.repo["x"].language_servers, ["nix", "rust"]);
+}
+
+#[test]
 fn turning_a_declared_server_on_keeps_its_table() {
     let dir = tempfile::tempdir().unwrap();
     let (st, f) = (store(dir.path()), file(dir.path()));

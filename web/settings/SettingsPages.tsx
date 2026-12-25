@@ -1149,7 +1149,13 @@ export function Languages() {
       error={failed[p.id]}
       doc={[p.program, p.languages.map((l) => `.${l}`).join(" ")].filter(Boolean).join(" · ")}
       find={`lsp server language definition references hover ${p.program ?? ""} ${p.languages.join(" ")}`}
-      hint={p.state === "off" && p.note ? <span className="text-red">{p.note}</span> : undefined}
+      hint={
+        p.state === "off" && p.note ? (
+          <span className="text-red">{p.note}</span>
+        ) : p.state === "not-installed" && !p.install ? (
+          p.note
+        ) : undefined
+      }
     >
       {/* A server that evaluates the branch's own build files says so before it's on;
                 one whose answers the checkout spoils says why. */}

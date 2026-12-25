@@ -18,6 +18,7 @@ pub mod marks;
 mod page;
 mod rating;
 mod review;
+pub mod servers;
 pub mod settings;
 mod state;
 
