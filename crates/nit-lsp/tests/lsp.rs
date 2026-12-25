@@ -637,6 +637,38 @@ async fn no_server_installed_is_a_probe_state_and_an_answer() {
     assert!(!server.serves("notes.md"));
 }
 
+#[tokio::test]
+async fn a_server_installed_after_a_question_answers_the_next_one() {
+    let (_dir, root) = fixture();
+    let late = Adapter {
+        find: |root| {
+            let program = root.join("late-server");
+            let found = program.is_file().then(|| Command {
+                program,
+                args: vec![],
+                version_arg: "--version",
+                env: Vec::new(),
+            });
+            found.into_iter().collect()
+        },
+        ..lsp::typescript()
+    };
+    let script = root.clone();
+    let (connect, _, started) = scripted(move || transcript(&script));
+    let server = Lsp::with_connect(late, &root, connect);
+    let ask = || server.definition("packages/app/src/total.ts", 4, 45);
+    assert!(matches!(ask().await, Answer::Unavailable(_)));
+    assert!(!server.usable().await);
+    assert_eq!(server.status().await.phase, lsp::Phase::NotInstalled);
+
+    std::fs::write(root.join("late-server"), "").unwrap();
+    assert_eq!(server.status().await.phase, lsp::Phase::Idle, "not stopped");
+    assert!(server.usable().await);
+    let _ = ask().await;
+    up(&server).await;
+    assert_eq!(started.load(Ordering::SeqCst), 1);
+}
+
 /// A real process that starts a child and never speaks: the group is killed, child and all.
 #[tokio::test]
 async fn the_server_and_its_children_are_killed_when_it_goes() {
@@ -809,8 +841,8 @@ async fn status_reports_without_starting_a_server() {
     let server = Lsp::with_connect(adapter(), &root, connect);
     let status = server.status().await;
     assert_eq!(status.phase, Phase::Idle);
-    assert_eq!((status.id, status.name), ("typescript", "TypeScript"));
-    assert!(status.extensions.contains(&"tsx"));
+    assert_eq!((&*status.id, &*status.name), ("typescript", "TypeScript"));
+    assert!(status.extensions.iter().any(|e| e == "tsx"));
     assert_eq!(
         started.load(Ordering::SeqCst),
         0,

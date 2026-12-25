@@ -246,7 +246,7 @@ pub struct Daemon {
     /// A review opens once however many ask for it at the same time; other reviews don't wait.
     opening: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// The language server per checkout, shared by its reviews while any is open.
-    intel: Mutex<HashMap<(PathBuf, &'static str), Weak<nit_lsp::Lsp>>>,
+    intel: Arc<server::servers::Pool>,
     last_request: Mutex<Instant>,
     pub stopping: watch::Sender<bool>,
     /// The shared settings, for the Launchpad's page.
@@ -310,7 +310,7 @@ impl Daemon {
             links: Mutex::new(HashMap::new()),
             reviews: Mutex::new(HashMap::new()),
             opening: Mutex::new(HashMap::new()),
-            intel: Mutex::new(HashMap::new()),
+            intel: Arc::default(),
             last_request: Mutex::new(Instant::now()),
             stopping: watch::Sender::new(false),
             settings: Store::open("")?,
@@ -371,29 +371,6 @@ impl Daemon {
             .flat_map(|h| h.split(';'))
             .filter_map(|c| c.trim().strip_prefix("nit="))
             .any(|c| digest(c) == digest(&self.secret))
-    }
-
-    /// The language servers for a checkout, one per adapter, shared by its reviews while any is
-    /// open. Making one starts nothing: a server starts on a question, once turned on.
-    fn intel_for(&self, root: &Path) -> Vec<Arc<nit_lsp::Lsp>> {
-        let mut intel = lock(&self.intel);
-        intel.retain(|_, l| l.strong_count() > 0);
-        nit_lsp::adapters()
-            .into_iter()
-            .map(|adapter| {
-                let key = (root.to_owned(), adapter.id);
-                if let Some(l) = intel.get(&key).and_then(Weak::upgrade) {
-                    return l;
-                }
-                // HEAD is read before every question: in-process here, not by starting git.
-                let l = nit_lsp::Lsp::new(adapter, root).reading_head(Arc::new(|root| {
-                    Box::pin(async move { git::head(&root).await })
-                }));
-                let l = Arc::new(l);
-                intel.insert(key, Arc::downgrade(&l));
-                l
-            })
-            .collect()
     }
 
     /// The reviews open now.
@@ -473,7 +450,7 @@ impl Daemon {
         );
         let state = Arc::new(AppState::new(
             spec.id.clone(),
-            self.intel_for(&root),
+            server::servers::Servers::new(&self.intel, &root),
             root.clone(),
             spec.base.clone(),
             branch.clone(),
@@ -572,6 +549,10 @@ impl Daemon {
 
     /// Closes the reviews that are idle; says whether the daemon itself is done.
     fn sweep(&self) -> bool {
+        // An install you asked for ends first, whether or not its page is still open.
+        if nit_lsp::installing() {
+            return false;
+        }
         let now = Instant::now();
         let after = idle_after(REVIEW_IDLE);
         let closed: Vec<Open> = {
@@ -622,7 +603,7 @@ impl Daemon {
     }
 
     /// Stops every review: their pages' connections close, their agents stop, and once those
-    /// have (or two seconds have passed) their language servers.
+    /// have (or two seconds have passed) their language servers and any install.
     async fn close_all(&self) {
         let open: Vec<Open> = lock(&self.reviews).drain().map(|(_, o)| o).collect();
         for o in &open {

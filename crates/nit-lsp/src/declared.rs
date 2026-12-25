@@ -1,0 +1,298 @@
+//! A language server you declare in config.toml, for a language nit has no adapter for: which
+//! files it serves and how it is started, checked once here so the rest of nit never meets half
+//! of one.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use serde_json::{Map, Value};
+
+use crate::adapters::{adapters, command, runnable, uncommitted, Adapter, Command};
+use crate::install;
+
+/// nit can't tell what a server it doesn't know runs, so turning one on always says so, and an
+/// agent's question never starts one.
+const CAUTION: &str = "You added this server in config.toml, so nit can't tell whether it runs anything of the branch's own, like its build files.";
+
+/// Where a declared server's program is. Never relative to the checkout: the branch under review
+/// decides what is there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Program {
+    OnPath(String),
+    At(PathBuf),
+}
+
+/// A server from `[language-servers.<id>]`, complete and checked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Declared {
+    id: String,
+    name: String,
+    program: Program,
+    args: Vec<String>,
+    /// LSP language id by extension.
+    languages: BTreeMap<String, String>,
+    initialization_options: Map<String, Value>,
+}
+
+impl Declared {
+    /// # Errors
+    /// Explained, when the table doesn't make a server nit can run.
+    pub fn new(
+        id: &str,
+        name: &str,
+        command: &[String],
+        languages: &BTreeMap<String, String>,
+        initialization_options: &Map<String, Value>,
+    ) -> Result<Self, String> {
+        // "tree-sitter" is nit's own reading, listed beside the servers.
+        if id == "tree-sitter" || adapters().iter().any(|a| a.id == id) {
+            return Err(format!("nit has its own \"{id}\": give yours another name"));
+        }
+        let Some((program, args)) = command.split_first().filter(|(p, _)| !p.is_empty()) else {
+            return Err("needs a command, like [\"nixd\"]".into());
+        };
+        let program = if Path::new(program).is_absolute() {
+            Program::At(program.into())
+        } else if program.contains('/') {
+            return Err(format!(
+                "\"{program}\" is a relative path: use a name on your PATH or a full path"
+            ));
+        } else {
+            Program::OnPath(program.clone())
+        };
+        if languages.is_empty() {
+            return Err("needs the extensions it serves, like { nix = \"nix\" }".into());
+        }
+        for (ext, language) in languages {
+            if ext.is_empty() || ext.contains(['.', '/']) {
+                return Err(format!(
+                    "\"{ext}\" isn't an extension: write what follows a file's last dot"
+                ));
+            }
+            if language.is_empty() {
+                return Err(format!("\"{ext}\" needs its LSP language id"));
+            }
+        }
+        Ok(Self {
+            id: id.to_owned(),
+            name: if name.is_empty() { id } else { name }.to_owned(),
+            program,
+            args: args.to_vec(),
+            languages: languages.clone(),
+            initialization_options: initialization_options.clone(),
+        })
+    }
+
+    #[must_use]
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    /// Its program for a checkout, or why there's none to run.
+    fn find(&self, root: &Path) -> Result<Command, String> {
+        let program = match &self.program {
+            Program::OnPath(name) => runnable(root, name)?,
+            // A full path can still lead to the branch's file.
+            Program::At(path) if path.is_file() => uncommitted(root, path.clone())?,
+            Program::At(path) => return Err(format!("There's no {}", path.display())),
+        };
+        let args: Vec<&str> = self.args.iter().map(String::as_str).collect();
+        Ok(command(program, &args, "--version"))
+    }
+}
+
+/// A language server nit can run: one it knows, or one you declared.
+#[derive(Debug, Clone)]
+pub enum Server {
+    Known(Adapter),
+    Yours(Declared),
+}
+
+impl From<Adapter> for Server {
+    fn from(adapter: Adapter) -> Self {
+        Self::Known(adapter)
+    }
+}
+
+impl From<Declared> for Server {
+    fn from(declared: Declared) -> Self {
+        Self::Yours(declared)
+    }
+}
+
+impl Server {
+    #[must_use]
+    pub fn id(&self) -> &str {
+        match self {
+            Self::Known(a) => a.id,
+            Self::Yours(d) => &d.id,
+        }
+    }
+
+    pub(super) fn name(&self) -> &str {
+        match self {
+            Self::Known(a) => a.name,
+            Self::Yours(d) => &d.name,
+        }
+    }
+
+    pub(super) fn extensions(&self) -> Vec<String> {
+        match self {
+            Self::Known(a) => a.languages.iter().map(|(e, _)| (*e).to_owned()).collect(),
+            Self::Yours(d) => d.languages.keys().cloned().collect(),
+        }
+    }
+
+    pub(super) fn language_of(&self, path: &str) -> Option<&str> {
+        match self {
+            Self::Known(a) => a.language_of(path),
+            Self::Yours(d) => {
+                let ext = Path::new(path).extension()?.to_str()?;
+                d.languages.get(ext).map(String::as_str)
+            }
+        }
+    }
+
+    /// The programs to try, in order, for a checkout.
+    pub(super) fn find(&self, root: &Path) -> Vec<Command> {
+        match self {
+            Self::Known(a) => (a.find)(root),
+            Self::Yours(d) => d.find(root).ok().into_iter().collect(),
+        }
+    }
+
+    pub(super) fn initialization_options(&self, root: &Path) -> Value {
+        match self {
+            Self::Known(a) => (a.initialization_options)(root),
+            Self::Yours(d) => Value::Object(d.initialization_options.clone()),
+        }
+    }
+
+    pub(super) fn caution(&self) -> Option<&'static str> {
+        match self {
+            Self::Known(a) => a.caution,
+            Self::Yours(_) => Some(CAUTION),
+        }
+    }
+
+    pub(super) fn declines(&self, root: &Path) -> Option<&'static str> {
+        match self {
+            Self::Known(a) => (a.declines)(root),
+            Self::Yours(_) => None,
+        }
+    }
+
+    /// What to say when no program is found for a checkout.
+    pub(super) fn missing(&self, root: &Path) -> String {
+        match self {
+            Self::Known(a) => a.install.to_owned(),
+            Self::Yours(d) => d.find(root).err().unwrap_or_default(),
+        }
+    }
+
+    /// Whether its program can be asked its version: one nit doesn't know may start whatever it
+    /// is told, before you turned it on.
+    pub(super) fn says_version(&self) -> bool {
+        matches!(self, Self::Known(_))
+    }
+
+    pub(super) fn install(
+        &self,
+        root: &Path,
+        ended: impl FnOnce(Option<&str>) + Send + 'static,
+    ) -> Result<bool, String> {
+        match self {
+            Self::Known(a) => Ok(install::start(a, root, ended)),
+            Self::Yours(_) => Err("nit doesn't know how to install a server you added".into()),
+        }
+    }
+
+    pub(super) fn install_command(&self) -> Option<&'static str> {
+        match self {
+            Self::Known(a) => Some(a.install_command),
+            Self::Yours(_) => None,
+        }
+    }
+
+    /// Whether both are the same server, started the same way.
+    #[must_use]
+    pub fn same(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Known(a), Self::Known(b)) => a.id == b.id,
+            (Self::Yours(a), Self::Yours(b)) => a == b,
+            _ => false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::adapters::tests::git;
+
+    fn declared(
+        id: &str,
+        command: &[&str],
+        languages: &[(&str, &str)],
+    ) -> Result<Declared, String> {
+        Declared::new(
+            id,
+            "",
+            &command.iter().map(|c| (*c).to_owned()).collect::<Vec<_>>(),
+            &languages
+                .iter()
+                .map(|(e, l)| ((*e).to_owned(), (*l).to_owned()))
+                .collect(),
+            &Map::new(),
+        )
+    }
+
+    #[test]
+    fn half_a_server_is_refused_and_says_what_is_missing() {
+        let nix = [("nix", "nix")];
+        let why = |r: Result<Declared, String>| r.unwrap_err();
+        assert!(declared("nix", &["nixd"], &nix).is_ok());
+        assert!(why(declared("nix", &[], &nix)).contains("needs a command"));
+        assert!(why(declared("nix", &[""], &nix)).contains("needs a command"));
+        assert!(why(declared("nix", &["nixd"], &[])).contains("needs the extensions"));
+        assert!(why(declared("nix", &["nixd"], &[(".nix", "nix")])).contains("isn't an extension"));
+        assert!(why(declared("nix", &["nixd"], &[("nix", "")])).contains("language id"));
+        // The branch decides what is at a path relative to its checkout.
+        assert!(why(declared("nix", &["./bin/nixd"], &nix)).contains("relative path"));
+        // nit's own keep their guards: yours goes beside them, not over them.
+        for taken in ["rust", "tree-sitter"] {
+            assert!(why(declared(taken, &["nixd"], &nix)).contains("another name"));
+        }
+    }
+
+    #[test]
+    fn yours_serves_its_extensions_and_always_carries_a_caution() {
+        let server = Server::from(
+            declared("elixir", &["x"], &[("ex", "elixir"), ("heex", "heex")]).unwrap(),
+        );
+        assert_eq!(server.language_of("lib/a.ex"), Some("elixir"));
+        assert_eq!(server.language_of("lib/a.heex"), Some("heex"));
+        assert_eq!(server.language_of("lib/a.rs"), None);
+        assert_eq!(server.name(), "elixir");
+        assert!(server.caution().is_some());
+    }
+
+    #[test]
+    fn a_program_the_branch_committed_is_never_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        git(root, &["init", "-q"]);
+        let program = root.join("nixd");
+        std::fs::write(&program, "#!/bin/sh\n").unwrap();
+        let server = declared("nix", &[program.to_str().unwrap()], &[("nix", "nix")]).unwrap();
+        assert!(server.find(root).is_ok(), "yours, not the branch's");
+        git(root, &["add", "nixd"]);
+        git(root, &["commit", "-qm", "a pull request"]);
+        assert!(server.find(root).unwrap_err().contains("is committed"));
+        let gone = declared("nix", &["no-such-nixd"], &[("nix", "nix")]).unwrap();
+        assert_eq!(
+            Server::from(gone).missing(root),
+            "no-such-nixd isn't on your PATH"
+        );
+    }
+}

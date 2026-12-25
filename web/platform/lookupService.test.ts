@@ -73,6 +73,21 @@ test("several names on the line open the picker, each name once", async () => {
   expect(signatureOf("```ts\nfunction run(): void\n```\ndocs")).toBe("function run(): void");
 });
 
+test("a definition nothing has read yet is asked again once the file's language server is ready", async () => {
+  const answers = [
+    { results: [], source: null, name: "greet" },
+    { results: [place("lib.nix", 1)], source: "lsp", name: "greet" },
+  ];
+  const status = { providers: [{ id: "nix", source: "lsp", state: "ready" }], file: { path: "a.ts", provider: "nix" } };
+  const { lookups, store } = setUp({
+    definition: async () => answers.shift() as never,
+    intelStatus: async () => status as never,
+  });
+  await lookups.lookUp("definition", { name: "greet" });
+  await wait(50);
+  expect(store.get().peek).toMatchObject({ results: [{ path: "lib.nix" }], source: "lsp" });
+});
+
 test("Esc during a slow lookup keeps the peek closed, and its late answer is dropped", async () => {
   const answer = Promise.withResolvers<unknown>();
   const { lookups, store, opened } = setUp({ definition: () => answer.promise as never });
@@ -134,4 +149,17 @@ test("a lookup starts from the cursor in the open file, or the line of a file ou
   expect(hasLookupLine(store.get())).toBe(false);
   store.set({ cursor: { side: "additions", line: 4 }, files: [] });
   expect(hasLookupLine(store.get())).toBe(false);
+});
+
+test("references say where the name was asked about, for a file only a language server reads", async () => {
+  const asked: unknown[] = [];
+  const { lookups } = setUp({
+    identifiers: async () => [{ name: "mkOption", col: 6 }],
+    references: async (...args) => {
+      asked.push(args);
+      return { name: "mkOption", changed: [], untouched: [], text: [], truncated: false };
+    },
+  });
+  await lookups.lookUp("references", { col: 8 });
+  expect(asked).toEqual([["mkOption", { path: "a.ts", side: "additions", line: 4, col: 6 }]]);
 });

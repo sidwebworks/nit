@@ -2,21 +2,21 @@ import { Popover } from "@base-ui/react/popover";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { api, INTEL_ASKED, type IntelProvider } from "../../platform/api";
-import { IClipboardService } from "../../platform/clipboardService";
 import { LIVE } from "../../platform/query";
 import { useServerSwitch } from "../../platform/useServerSwitch";
-import { useService } from "../../platform/useService";
-import { Download, NavArrowUp, WarningTriangle } from "../../ui/icons";
+import { NavArrowUp, WarningTriangle } from "../../ui/icons";
 import { POPUP } from "../../ui/Menu";
 import { Switch } from "../../ui/Switch";
 import { Tooltip } from "../../ui/Tooltip";
+import { InstallMenu } from "./InstallMenu";
 
 /** States that change on their own: the status is asked again until they settle. */
-export const MOVING = new Set<IntelProvider["state"]>(["starting", "loading", "restarting"]);
+export const MOVING = new Set<IntelProvider["state"]>(["installing", "starting", "loading", "restarting"]);
 
 /** A state in words: for tooltips and screen readers. On screen the dot says it. */
 export const STATE: Record<IntelProvider["state"], string> = {
   "not-installed": "Not installed",
+  installing: "Installing",
   disabled: "Off for this repository",
   idle: "On, starts when first asked",
   starting: "Starting",
@@ -29,6 +29,7 @@ export const STATE: Record<IntelProvider["state"], string> = {
 /** The same states in a few words, beside the dot on the outline's line. */
 const LINE: Record<IntelProvider["state"], string> = {
   "not-installed": "not installed",
+  installing: "installing",
   disabled: "off",
   idle: "server on, starts when asked",
   starting: "server starting",
@@ -41,6 +42,7 @@ const LINE: Record<IntelProvider["state"], string> = {
 const HOLLOW = "inset-ring inset-ring-ink-3";
 const DOT: Record<IntelProvider["state"], string> = {
   "not-installed": HOLLOW,
+  installing: "animate-pulse bg-orange",
   disabled: HOLLOW,
   idle: "bg-ink-3",
   starting: "animate-pulse bg-orange",
@@ -49,6 +51,25 @@ const DOT: Record<IntelProvider["state"], string> = {
   restarting: "animate-pulse bg-orange",
   off: "bg-red",
 };
+
+/**
+ * Why a server doesn't run, where the state alone doesn't say: its switch or its install failed, it
+ * stopped, or it is one of yours whose program isn't there (nit's own have a command that installs
+ * them instead).
+ */
+export function whyNot(p: IntelProvider, failed?: string) {
+  const wrong = failed ?? p.installFailed ?? (p.state === "off" ? p.note : null);
+  const why = wrong ?? (p.state === "not-installed" && !p.install ? p.note : null);
+  if (!why) return null;
+  return (
+    <p
+      role={wrong ? "alert" : undefined}
+      className={`text-caption whitespace-normal text-pretty wrap-anywhere ${wrong ? "text-red" : "text-ink-2"}`}
+    >
+      {why}
+    </p>
+  );
+}
 
 export const Dot = ({ state }: { state: IntelProvider["state"] }) => (
   <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${DOT[state]}`} />
@@ -60,7 +81,6 @@ export const Dot = ({ state }: { state: IntelProvider["state"] }) => (
  * name and version, and a switch to turn it on or off for the repository.
  */
 export function IntelStatus({ path }: { path: string | undefined }) {
-  const clipboard = useService(IClipboardService);
   const [open, setOpen] = useState(false);
   const status = useQuery({
     queryKey: ["intel-status", path ?? ""],
@@ -94,7 +114,7 @@ export function IntelStatus({ path }: { path: string | undefined }) {
         ? `${could.name} server off`
         : "no language server configured";
 
-  const { flipped, failed, flip } = useServerSwitch(refetch);
+  const { flipped, failed, flip, install } = useServerSwitch(refetch);
 
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
@@ -126,8 +146,10 @@ export function IntelStatus({ path }: { path: string | undefined }) {
             </div>
             <ul>
               {providers.map((p) => {
-                const missing = p.state === "not-installed";
+                const installing = p.state === "installing";
+                const missing = installing || p.state === "not-installed";
                 const on = flipped[p.id] ?? p.enabled;
+                const why = whyNot(p, failed[p.id]);
                 return (
                   <li key={p.id} className="relative rounded-control px-2">
                     {/* The one answering for the open file. */}
@@ -168,19 +190,12 @@ export function IntelStatus({ path }: { path: string | undefined }) {
                         </Tooltip>
                       ) : null}
                       <span className="ml-auto flex shrink-0 items-center">
-                        {p.source !== "lsp" ? null : missing ? (
-                          p.install ? (
-                            <Tooltip side="top" label={`Copy: ${p.install}`}>
-                              <button
-                                type="button"
-                                aria-label={`Copy the command that installs the ${p.name} server`}
-                                onClick={() => clipboard.copy(p.install ?? "", "the install command")}
-                                className="flex size-6 items-center justify-center rounded-control text-ink-3 outline-none transition active:scale-97 focus-visible:bg-selected focus-visible:text-ink hover:bg-hover hover:text-ink"
-                              >
-                                <Download width={14} height={14} />
-                              </button>
-                            </Tooltip>
-                          ) : null
+                        {p.source !== "lsp" ? null : installing ? (
+                          <span aria-hidden className="text-caption text-ink-3">
+                            {STATE.installing}
+                          </span>
+                        ) : missing ? (
+                          <InstallMenu server={p} onInstall={() => void install(p)} className="size-6" />
                         ) : (
                           <Switch
                             on={on}
@@ -190,16 +205,8 @@ export function IntelStatus({ path }: { path: string | undefined }) {
                         )}
                       </span>
                     </div>
-                    {/* Why a switch didn't take, or why a server stopped, is worth words; nothing else is. */}
-                    {failed[p.id] ? (
-                      <p role="alert" title={failed[p.id]} className="pb-1.5 pl-3.5 text-caption text-pretty text-red">
-                        {failed[p.id]}
-                      </p>
-                    ) : p.state === "off" && p.note ? (
-                      <p title={p.note} className="truncate pb-1.5 pl-3.5 text-caption text-red">
-                        {p.note}
-                      </p>
-                    ) : null}
+                    {/* Worth words; nothing else is. */}
+                    {why ? <div className="pb-1.5 pl-3.5">{why}</div> : null}
                   </li>
                 );
               })}

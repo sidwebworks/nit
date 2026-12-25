@@ -1462,3 +1462,15 @@ async fn a_class_the_change_stops_building_for_some_cases_is_read_where_it_is_ch
         "{readers:#?}"
     );
 }
+
+#[test]
+fn words_of_a_language_nit_has_no_grammar_for_have_utf16_columns() {
+    let words = super::words_in;
+    let at = |name: &str, col| (name.to_owned(), col);
+    assert_eq!(
+        words("  a.foo-bar_2 = 3x;"),
+        [at("a", 2), at("foo", 4), at("bar_2", 8)]
+    );
+    assert_eq!(words("\"😀\" + café"), [at("café", 7)]);
+    assert_eq!(words(""), []);
+}

@@ -15,6 +15,7 @@ use super::state::{AppState, Shared};
 use nit_ai::guidelines::changed_paths;
 use nit_app::conf::ConfigFile;
 use nit_app::sync::lock;
+use nit_app::term;
 use nit_repo::packages::{self, Problem};
 use nit_repo::{categories, git};
 
@@ -61,7 +62,7 @@ pub(super) async fn intel_status(State(s): State<Shared>, Query(query): Q) -> Ap
     let own = own_extensions(&s.root).await;
     let changed = changed_paths(&s.patch(false).await);
     let problem = packages::problem(&s.root, &changed);
-    for server in &s.intel {
+    for server in &s.intel.now() {
         let enabled = on.iter().any(|id| id == server.id());
         // Started by an agent's question for this review, off for the repository.
         let agent = !enabled && lock(&s.agent_intel).contains(server.id());
@@ -77,14 +78,14 @@ pub(super) async fn intel_status(State(s): State<Shared>, Query(query): Q) -> Ap
         // Only now: the status looks for the server's program, and asks its version once.
         let lsp = server.status().await;
         let state = match &lsp.phase {
-            Phase::NotInstalled => "not-installed",
+            phase if !phase.has_program() => phase.word(),
             _ if !enabled && !agent => "disabled",
             phase => phase.word(),
         };
-        let usable =
-            (enabled || agent) && !matches!(lsp.phase, Phase::NotInstalled | Phase::Off(_));
+        let there = lsp.phase.has_program() && !matches!(lsp.phase, Phase::Off(_));
+        let usable = (enabled || agent) && there;
         if answering.is_none() && usable && !path.is_empty() && server.serves(path) {
-            answering = Some(lsp.id);
+            answering = Some(lsp.id.clone());
         }
         let program = lsp
             .program
@@ -104,13 +105,15 @@ pub(super) async fn intel_status(State(s): State<Shared>, Query(query): Q) -> Ap
             "version": lsp.version,
             "note": lsp.note,
             "install": lsp.install,
+            "installFailed": lsp.install_failed,
             "caution": lsp.caution,
             "warning": problem.as_ref().filter(|_| lsp.id == TYPESCRIPT).map(|p| p.warning),
         }));
     }
     providers.push(own_reading());
     let file = (!path.is_empty()).then(|| {
-        let provider = answering.or_else(|| nit_core::Lang::from_path(path).map(|_| "tree-sitter"));
+        let provider =
+            answering.or_else(|| nit_core::Lang::from_path(path).map(|_| "tree-sitter".to_owned()));
         json!({"path": path, "provider": provider})
     });
     ok(json!({"providers": providers, "file": file}))
@@ -138,25 +141,34 @@ pub fn own_reading() -> Value {
 /// or the change's files): one that is installed, off for the repository and runs nothing of the
 /// branch (no `caution`, no program inside the checkout at `root`) is started for this review
 /// when `auto` allows, and kept in `mine`; it is never turned on in the reviewer's config (`on`).
-/// One that would run the branch's build files is never started this way. Gives a line for each
-/// server the answer comes without: still loading, or off and why.
+/// One that would run the branch's build files, or that you declared, is never started this way.
+/// Gives a line for each server the answer comes without: still loading, or off and why.
 pub(super) async fn for_agent(
     servers: &[Arc<nit_lsp::Lsp>],
     root: &Path,
     paths: &[String],
     on: &[String],
-    mine: &Mutex<BTreeSet<&'static str>>,
+    mine: &Mutex<BTreeSet<String>>,
     auto: bool,
 ) -> Vec<String> {
     use nit_lsp::Phase;
     let mut notes = Vec::new();
+    // Yours and nit's own can serve the same files: what one that is on answers needs no other.
+    let mut answering = Vec::new();
+    for server in servers.iter().filter(|l| on.iter().any(|o| o == l.id())) {
+        if server.usable().await {
+            answering.push(server);
+        }
+    }
+    let unanswered = |p: &&String| !answering.iter().any(|l| l.serves(p));
     for server in servers {
         let id = server.id();
-        if on.iter().any(|o| o == id) || !paths.iter().any(|p| server.serves(p)) {
+        if on.iter().any(|o| o == id) || !paths.iter().filter(unanswered).any(|p| server.serves(p))
+        {
             continue;
         }
         let status = server.status().await;
-        if status.phase == Phase::NotInstalled {
+        if !status.phase.has_program() {
             continue;
         }
         let name = status.name;
@@ -185,7 +197,7 @@ pub(super) async fn for_agent(
                 notes.push(format!("{off} Turn it on in Settings → Languages, or let agents start it in Settings → MCP, for exact answers."));
                 continue;
             }
-            lock(mine).insert(id);
+            lock(mine).insert(id.to_owned());
             // The start runs on in the background; the question doesn't wait for it.
             let _ = server.start(Duration::ZERO).await;
         }
@@ -208,7 +220,7 @@ const TYPESCRIPT: &str = "typescript";
 /// What is wrong with the checkout's packages for the TypeScript server's types (none installed,
 /// or the main clone's while the review changes them), when that server answers for `path`.
 pub(super) async fn packages_for(s: &AppState, path: &str) -> Option<Problem> {
-    s.server_for(path).filter(|l| l.id() == TYPESCRIPT)?;
+    s.server_for(path).await.filter(|l| l.id() == TYPESCRIPT)?;
     packages::problem(&s.root, &changed_paths(&s.patch(false).await))
 }
 
@@ -220,7 +232,7 @@ pub(super) async fn install_packages(State(s): State<Shared>) -> ApiResult {
     packages::install(&s.root, &problem.install)
         .await
         .map_err(|why| fail(500, format!("{} didn't install: {why}", problem.install)))?;
-    for server in s.intel.iter().filter(|l| l.id() == TYPESCRIPT) {
+    for server in s.intel.now().iter().filter(|l| l.id() == TYPESCRIPT) {
         server.stop().await;
     }
     ok(json!({"installed": true}))
@@ -238,11 +250,42 @@ pub(super) async fn intel_switch(
     State(s): State<Shared>,
     Json(body): Json<IntelSwitch>,
 ) -> ApiResult {
-    if !s.intel.iter().any(|l| l.id() == body.id) {
+    if !s.intel.now().iter().any(|l| l.id() == body.id) {
         return Err(fail(400, "no such language server"));
     }
     s.set_intel(&body.id, body.on).await.map_err(internal)?;
     ok(json!({"enabled": s.intel_on()}))
+}
+
+#[derive(Deserialize)]
+pub(super) struct IntelInstall {
+    id: String,
+}
+
+/// Installs a language server on this machine, with nit's own command for it: the page names the
+/// server and never the command. Answers once it has started; the status says how it goes.
+pub(super) async fn intel_install(
+    State(s): State<Shared>,
+    Json(body): Json<IntelInstall>,
+) -> ApiResult {
+    let servers = s.intel.now();
+    let server = servers.iter().find(|l| l.id() == body.id);
+    let server = server.ok_or_else(|| fail(400, "no such language server"))?;
+    let name = server.id().to_owned();
+    let ended = move |failed: Option<&str>| match failed {
+        None => term::log(&format!("↓ Installed the {name} language server"), &[]),
+        Some(why) => term::log(
+            &format!("↓ The {name} language server didn't install"),
+            &[why.to_owned()],
+        ),
+    };
+    if server.install(ended).map_err(|why| fail(400, why))? {
+        term::log(
+            &format!("↓ Installing the {} language server", body.id),
+            &[],
+        );
+    }
+    ok(json!({"installing": true}))
 }
 
 /// The most files whose errors are asked for: the changed ones first, then the files holding
@@ -330,15 +373,15 @@ pub(crate) async fn introduced(s: &AppState) -> Value {
     // The servers for them start as an agent's other questions start them.
     let auto = ConfigFile::shared().get().config.ai.start_language_servers;
     let on = s.intel_on();
-    let mut notes = for_agent(&s.intel, &s.root, &asked, &on, &s.agent_intel, auto).await;
+    let mut notes = for_agent(&s.intel.now(), &s.root, &asked, &on, &s.agent_intel, auto).await;
     let mut by_server: Vec<(Arc<nit_lsp::Lsp>, Vec<String>)> = Vec::new();
     for path in &asked {
-        let Some(server) = s.server_for(path) else {
+        let Some(server) = s.server_for(path).await else {
             continue;
         };
         match by_server.iter_mut().find(|(l, _)| l.id() == server.id()) {
             Some((_, paths)) => paths.push(path.clone()),
-            None => by_server.push((Arc::clone(server), vec![path.clone()])),
+            None => by_server.push((server, vec![path.clone()])),
         }
     }
     let (mut unanswered, mut sent, mut all) = (Vec::new(), 0usize, Vec::new());
@@ -573,6 +616,47 @@ mod tests {
                 && note.ends_with("Turn it on in Settings → Languages for exact answers."),
             "{note}"
         );
+    }
+
+    /// One declared in config.toml for `ts` files, whose program is `program`.
+    fn yours(root: &Path, program: &str) -> Arc<Lsp> {
+        let languages = [("ts".to_owned(), "typescript".to_owned())].into();
+        let command = [program.to_owned()];
+        let mine =
+            nit_lsp::Declared::new("my-ts", "", &command, &languages, &serde_json::Map::new());
+        Arc::new(Lsp::new(mine.unwrap(), root))
+    }
+
+    #[tokio::test]
+    async fn a_server_you_declared_is_never_started_for_an_agent_nor_run_for_its_version() {
+        let dir = tempfile::tempdir().unwrap();
+        let mine = Mutex::new(BTreeSet::new());
+        let (paths, server) = (["a.ts".to_owned()], yours(dir.path(), "/bin/cat"));
+        let notes = for_agent(&[Arc::clone(&server)], dir.path(), &paths, &[], &mine, true).await;
+        assert!(lock(&mine).is_empty());
+        assert!(
+            notes[0].contains("You added this server in config.toml"),
+            "{notes:?}"
+        );
+        assert_eq!(server.status().await.phase, nit_lsp::Phase::Idle);
+        assert_eq!(server.status().await.version, None);
+    }
+
+    #[tokio::test]
+    async fn a_server_that_is_on_and_there_leaves_an_agent_no_other_to_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let (paths, on) = (["a.ts".to_owned()], ["my-ts".to_owned()]);
+        for (program, others) in [("/bin/cat", 0), ("/no/such/server", 1)] {
+            let mine = Mutex::new(BTreeSet::new());
+            let (ts, starts) = server(&nit_lsp::typescript(), dir.path(), "/bin/cat");
+            let servers = [yours(dir.path(), program), ts];
+            let notes = for_agent(&servers, dir.path(), &paths, &on, &mine, true).await;
+            assert_eq!(notes.len(), others, "{program}: {notes:?}");
+            assert_eq!(lock(&mine).len(), others);
+            if others > 0 {
+                assert_eq!(started(&starts).await, others);
+            }
+        }
     }
 
     #[tokio::test]

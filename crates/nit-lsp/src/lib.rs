@@ -16,11 +16,15 @@
 
 mod adapters;
 pub mod code_intel;
+mod declared;
+mod install;
 pub mod outside;
 
 pub use adapters::{
     adapters, cpp, csharp, go, java, php, python, ruby, rust, typescript, Adapter, Command,
 };
+pub use declared::{Declared, Server};
+pub use install::installing;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::Future;
@@ -120,28 +124,33 @@ impl Drop for Killed {
         // Already gone is fine: there is nothing left to stop.
         let _ = lock(&self.child).start_kill();
         if let Some(pid) = self.pid {
-            forget_server(pid);
+            forget(pid);
         }
     }
 }
 
-/// Servers running anywhere in this process, so a nit that exits without unwinding (a key
-/// press, a restart) still stops them.
+/// Servers and installs running anywhere in this process, so a nit that exits without unwinding
+/// (a key press, a restart) still stops them.
 static RUNNING: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 
-fn forget_server(pid: u32) {
+fn forget(pid: u32) {
     lock(&RUNNING).retain(|p| *p != pid);
 }
 
-/// Kills every language server this nit started, and their children: called on the way out.
+/// Kills every language server and install this nit started, and their children: called on the
+/// way out.
 pub fn stop_all() {
     for pid in std::mem::take(&mut *lock(&RUNNING)) {
-        // The group the server leads: its children (tsserver's, say) go with it. Never through the
-        // `kill` program: Ubuntu 24.04's reads only the first digit of `kill -KILL -167`, and `-1`
-        // is everything you are running.
-        if let Some(group) = i32::try_from(pid).ok().and_then(Pid::from_raw) {
-            let _ = kill_process_group(group, Signal::KILL);
-        }
+        kill_group(pid);
+    }
+}
+
+/// Kills the process group `pid` leads: its children (tsserver's, say) go with it. Never through
+/// the `kill` program: Ubuntu 24.04's reads only the first digit of `kill -KILL -167`, and `-1` is
+/// everything you are running.
+fn kill_group(pid: u32) {
+    if let Some(group) = i32::try_from(pid).ok().and_then(Pid::from_raw) {
+        let _ = kill_process_group(group, Signal::KILL);
     }
 }
 
@@ -269,7 +278,7 @@ impl Drop for AbortOnDrop {
 
 /// A language server for one checkout, started on the first question.
 pub struct Lsp {
-    adapter: Adapter,
+    adapter: Server,
     root: PathBuf,
     connect: Connect,
     head: ReadHead,
@@ -284,6 +293,8 @@ pub struct Lsp {
 pub enum Phase {
     /// No server program for this checkout.
     NotInstalled,
+    /// None yet: the command that installs one is running.
+    Installing,
     /// Installed, not started: it starts on the first question about a file it serves.
     Idle,
     Starting,
@@ -297,11 +308,18 @@ pub enum Phase {
 }
 
 impl Phase {
+    /// Whether there is a server program for this checkout.
+    #[must_use]
+    pub fn has_program(&self) -> bool {
+        !matches!(self, Self::NotInstalled | Self::Installing)
+    }
+
     /// The state in one word, for the page.
     #[must_use]
     pub fn word(&self) -> &'static str {
         match self {
             Self::NotInstalled => "not-installed",
+            Self::Installing => "installing",
             Self::Idle => "idle",
             Self::Starting => "starting",
             Self::Loading => "loading",
@@ -315,9 +333,9 @@ impl Phase {
 /// A language server's state, its program and version, and the extensions it serves.
 #[derive(Debug, Clone)]
 pub struct Status {
-    pub id: &'static str,
-    pub name: &'static str,
-    pub extensions: Vec<&'static str>,
+    pub id: String,
+    pub name: String,
+    pub extensions: Vec<String>,
     pub phase: Phase,
     /// The program that serves (or would serve) this checkout.
     pub program: Option<PathBuf>,
@@ -326,6 +344,8 @@ pub struct Status {
     pub note: Option<String>,
     /// When none is installed, just the command that installs one.
     pub install: Option<&'static str>,
+    /// When none is installed, why the last try at installing one failed.
+    pub install_failed: Option<String>,
     /// What turning it on lets run, if anything beyond reading files.
     pub caution: Option<&'static str>,
 }
@@ -366,15 +386,15 @@ impl State {
 
 impl Lsp {
     #[must_use]
-    pub fn new(adapter: Adapter, root: &Path) -> Self {
+    pub fn new(adapter: impl Into<Server>, root: &Path) -> Self {
         Self::with_connect(adapter, root, spawn())
     }
 
     #[must_use]
-    pub fn with_connect(adapter: Adapter, root: &Path, connect: Connect) -> Self {
+    pub fn with_connect(adapter: impl Into<Server>, root: &Path, connect: Connect) -> Self {
         let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_owned());
         Self {
-            adapter,
+            adapter: adapter.into(),
             root,
             connect,
             head: Arc::new(|root| Box::pin(head(root))),
@@ -394,8 +414,10 @@ impl Lsp {
     /// line. Its version is asked of the program once (`--version`), never of a server.
     pub async fn status(&self) -> Status {
         use std::sync::atomic::Ordering;
-        let program = (self.adapter.find)(&self.root).into_iter().next();
-        let phase = if program.is_none() {
+        let program = self.adapter.find(&self.root).into_iter().next();
+        let phase = if program.is_none() && install::running(self.adapter.id()) {
+            Phase::Installing
+        } else if program.is_none() {
             Phase::NotInstalled
         } else {
             // A question holds the lock only to check the server: a start runs without it.
@@ -415,6 +437,7 @@ impl Lsp {
         // A program in the checkout runs only once the reviewer has turned its server on, which
         // a server that has started (or tried to) shows.
         let version = match &program {
+            _ if !self.adapter.says_version() => None,
             Some(command) if phase != Phase::Idle || !self.inside(&command.program) => self
                 .version
                 .get_or_init(|| version_of(command, &self.root))
@@ -423,17 +446,22 @@ impl Lsp {
             _ => self.version.get().cloned().flatten(),
         };
         let note = match &phase {
-            Phase::NotInstalled => Some(self.adapter.install.to_owned()),
+            Phase::NotInstalled => Some(self.adapter.missing(&self.root)),
             Phase::Off(why) => Some(why.clone()),
             _ => None,
         };
-        let install = (phase == Phase::NotInstalled).then_some(self.adapter.install_command);
+        let install = self
+            .adapter
+            .install_command()
+            .filter(|_| phase == Phase::NotInstalled);
+        let install_failed = install::failure(self.adapter.id());
         Status {
             install,
-            caution: self.adapter.caution,
-            id: self.adapter.id,
-            name: self.adapter.name,
-            extensions: self.adapter.languages.iter().map(|(ext, _)| *ext).collect(),
+            install_failed: install_failed.filter(|_| phase == Phase::NotInstalled),
+            caution: self.adapter.caution(),
+            id: self.adapter.id().to_owned(),
+            name: self.adapter.name().to_owned(),
+            extensions: self.adapter.extensions(),
             phase,
             program: program.map(|c| c.program),
             version,
@@ -453,10 +481,37 @@ impl Lsp {
         self.adapter.language_of(path).is_some()
     }
 
-    /// Which adapter this is (`typescript`, `go`, …).
+    /// Which server this is (`typescript`, `go`, or the id you declared it under).
     #[must_use]
-    pub fn id(&self) -> &'static str {
-        self.adapter.id
+    pub fn id(&self) -> &str {
+        self.adapter.id()
+    }
+
+    /// Whether it runs `server` as declared now: a config.toml edited since says otherwise.
+    #[must_use]
+    pub fn runs(&self, server: &Server) -> bool {
+        self.adapter.same(server)
+    }
+
+    /// Starts the command that installs this server; the status says how it goes, and `ended`
+    /// hears why it failed, or nothing. Only when the reviewer asks for it. False when it is
+    /// being installed already.
+    ///
+    /// # Errors
+    /// When nit has no command for it: a server you declared.
+    pub fn install(
+        &self,
+        ended: impl FnOnce(Option<&str>) + Send + 'static,
+    ) -> Result<bool, String> {
+        self.adapter.install(&self.root, ended)
+    }
+
+    /// Whether it would answer if asked: there is a program to run, and it isn't off for this
+    /// review.
+    pub async fn usable(&self) -> bool {
+        let state = self.state.lock().await;
+        state.running.is_some()
+            || (state.off.is_none() && !self.adapter.find(&self.root).is_empty())
     }
 
     /// Stops the server, if it runs or starts, and forgets why it was off: turned off for the repository.
@@ -492,7 +547,7 @@ impl Lsp {
                 if gone {
                     // 1 s, 2 s, 4 s between tries.
                     let wait = Duration::from_secs(1 << state.restarts.min(2));
-                    let why = format!("the {} language server kept stopping", self.adapter.id);
+                    let why = format!("the {} language server kept stopping", self.adapter.id());
                     return Err(state.stopped(why, wait));
                 }
                 // A checkout or branch switch: answers for the old tree must not be given.
@@ -502,6 +557,9 @@ impl Lsp {
                 starting.done.clone()
             } else if state.retry_at.is_some_and(|at| Instant::now() < at) {
                 return Err(Answer::NotReady);
+            } else if self.adapter.find(&self.root).is_empty() {
+                // Not kept as a reason to be off: one installed later starts on the next question.
+                return Err(Answer::Unavailable(none_installed(&self.adapter)));
             } else {
                 self.begin(&mut state, head)
             }
@@ -541,7 +599,10 @@ impl Lsp {
                 Ok(Ok(running)) => state.running = Some(Arc::new(running)),
                 Ok(Err(why)) => state.off = Some(why),
                 Err(_) => {
-                    let why = format!("the {} language server took too long to start", adapter.id);
+                    let why = format!(
+                        "the {} language server took too long to start",
+                        adapter.id()
+                    );
                     let _ = state.stopped(why, Duration::from_secs(5));
                 }
             }
@@ -718,14 +779,14 @@ impl Lsp {
         if !self.serves(rel) {
             return Err(Answer::Unavailable(format!(
                 "{} serves no {rel}",
-                self.adapter.id
+                self.adapter.id()
             )));
         }
         let server = self.server(DEADLINE).await?;
         if !can(&server.capabilities) {
             return Err(Answer::Unavailable(format!(
                 "the {} language server cannot answer that",
-                self.adapter.id
+                self.adapter.id()
             )));
         }
         let Some((uri, text)) = self.sync(&server, rel) else {
@@ -802,24 +863,27 @@ impl Lsp {
     }
 }
 
+fn none_installed(server: &Server) -> String {
+    format!("no {} language server is installed", server.id())
+}
+
 /// Starts the server for `root` and shakes hands with it.
 async fn launch(
-    adapter: &Adapter,
+    adapter: &Server,
     root: &Path,
     connect: &Connect,
     commit: String,
 ) -> Result<Running, String> {
-    let declines = adapter.declines;
-    let at = root.to_owned();
-    if let Some(why) = tokio::task::spawn_blocking(move || declines(&at))
+    let (asked, at) = (adapter.clone(), root.to_owned());
+    if let Some(why) = tokio::task::spawn_blocking(move || asked.declines(&at))
         .await
         .map_err(|e| e.to_string())?
     {
         return Err(why.to_owned());
     }
-    let commands = (adapter.find)(root);
+    let commands = adapter.find(root);
     let Some(command) = commands.first() else {
-        return Err(format!("no {} language server is installed", adapter.id));
+        return Err(none_installed(adapter));
     };
     let connection = (connect)(command, root)
         .map_err(|e| format!("{} did not start: {e}", command.program.display()))?;
@@ -890,7 +954,7 @@ async fn launch(
     let result = running
         .ask::<req::Initialize>(initialize_params(root, folder, adapter), START_DEADLINE)
         .await
-        .map_err(|e| format!("the {} language server did not start: {e}", adapter.id))?;
+        .map_err(|e| format!("the {} language server did not start: {e}", adapter.id()))?;
     running
         .socket
         .notify::<note::Initialized>(lsp::InitializedParams {})
@@ -1036,14 +1100,14 @@ impl Drop for Cancel {
 fn initialize_params(
     root: &Path,
     folder: lsp::WorkspaceFolder,
-    adapter: &Adapter,
+    adapter: &Server,
 ) -> lsp::InitializeParams {
     #[allow(deprecated, reason = "root_uri is still what some servers read")]
     lsp::InitializeParams {
         process_id: Some(std::process::id()),
         root_uri: uri_of(root),
         workspace_folders: Some(vec![folder]),
-        initialization_options: Some((adapter.initialization_options)(root)),
+        initialization_options: Some(adapter.initialization_options(root)),
         client_info: Some(lsp::ClientInfo {
             name: "nit".into(),
             version: Some(env!("CARGO_PKG_VERSION").into()),
@@ -1236,18 +1300,19 @@ impl CodeIntel for Lsp {
     }
 
     async fn probe(&self) -> IntelProbe {
-        let commands = (self.adapter.find)(&self.root);
+        let commands = self.adapter.find(&self.root);
         let Some(command) = commands.first() else {
             return IntelProbe {
                 installed: false,
                 version: None,
-                note: Some(format!(
-                    "no {} language server is installed",
-                    self.adapter.id
-                )),
+                note: Some(none_installed(&self.adapter)),
             };
         };
-        let version = version_of(command, &self.root).await;
+        let version = if self.adapter.says_version() {
+            version_of(command, &self.root).await
+        } else {
+            None
+        };
         IntelProbe {
             installed: true,
             version,

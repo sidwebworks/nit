@@ -162,7 +162,7 @@ export class LookupService implements ILookupService {
             status: "ready",
           };
           this._state.set({ peek });
-          if (r.source === "tree-sitter")
+          if (r.source !== "lsp")
             void this._askAgainWhenReady(peek, isCurrent, () => this._api.definition(at, lookupTarget));
         }
         // The server's signature for the name heads the peek, as its hover card shows it.
@@ -186,7 +186,7 @@ export class LookupService implements ILookupService {
             status: "loading",
           },
         });
-        const r = await this._api.references(name);
+        const r = await this._api.references(name, { ...at, col: col ?? undefined });
         show({ peek: { ...base, kind: "references", ...r, status: "ready" } });
       }
     } catch (error) {
@@ -204,13 +204,13 @@ export class LookupService implements ILookupService {
   }
 
   /**
-   * While a peek shows nit's own answer because the file's language server was still loading, asks
-   * again once it is ready, and replaces the answer in place (it never jumps away).
+   * While a peek shows nit's own answer, or none, because the file's language server was still
+   * loading, asks again once it is ready, and replaces the answer in place (it never jumps away).
    */
   private async _askAgainWhenReady(
     peek: Peek,
     isCurrent: () => boolean,
-    ask: () => Promise<{ results: Location[]; source: string }>,
+    ask: () => Promise<{ results: Location[]; source: string | null }>,
   ) {
     const isStillShown = () =>
       isCurrent() && (this._state.get().peek === peek || this._state.get().peek?.at === peek.at);

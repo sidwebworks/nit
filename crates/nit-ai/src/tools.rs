@@ -229,7 +229,7 @@ const OPS: [(&str, &str, &str); 17] = [
     (
         "callers",
         "callers path line name: who calls it",
-        "The functions that call the function `name` on `line` of `path`, with each caller's first lines: exact, from the language server installed for the file, which nit starts on the first question unless it runs the branch's build files. While it loads, or without one, its uses by nit's reading (as references) in files of the same language, calls first, and a line saying why: ask again once it has loaded.",
+        "The functions that call the function `name` on `line` of `path`, with each caller's first lines: exact, from the language server installed for the file, which nit starts on the first question unless it runs the branch's build files or was added in config.toml. While it loads, or without one, its uses by nit's reading (as references) in files of the same language, calls first, and a line saying why: ask again once it has loaded.",
     ),
     (
         "hover",

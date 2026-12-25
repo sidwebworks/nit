@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 use tokio::sync::broadcast;
 
+use super::servers::Servers;
 use nit_ai::coreview::locate_lines;
 use nit_ai::jobs::Agent;
 use nit_app::conf::{self, ConfigFile};
@@ -109,12 +110,12 @@ pub struct AppState {
     pub nav: Navigator,
     /// Exact answers from the project's language server, when there is one; started on the
     /// first question about a file it serves.
-    /// One language server per language nit knows, shared by the reviews of one checkout. None
+    /// The language servers nit knows and those you declared, shared by a checkout's reviews. None
     /// answers until it is turned on for the repository ([`AppState::server_for`]).
-    pub intel: Vec<Arc<nit_lsp::Lsp>>,
+    pub intel: Servers,
     /// The servers an agent's question started for this review, off for the repository
     /// (`intel::for_agent`): they answer like one turned on, until the review closes.
-    pub agent_intel: Mutex<BTreeSet<&'static str>>,
+    pub agent_intel: Mutex<BTreeSet<String>>,
     pub github: github::GitHub,
     pub agent: Agent,
     /// What every open page hears, as JSON lines.
@@ -175,12 +176,24 @@ pub struct AppState {
     pub rating: tokio::sync::Mutex<()>,
 }
 
+/// The first of `servers` that would answer, else the first.
+async fn first_usable(mut servers: Vec<Arc<nit_lsp::Lsp>>) -> Option<Arc<nit_lsp::Lsp>> {
+    if servers.len() > 1 {
+        for server in &servers {
+            if server.usable().await {
+                return Some(Arc::clone(server));
+            }
+        }
+    }
+    (!servers.is_empty()).then(|| servers.swap_remove(0))
+}
+
 impl AppState {
     #[allow(clippy::too_many_arguments)]
     #[must_use]
     pub fn new(
         id: String,
-        intel: Vec<Arc<nit_lsp::Lsp>>,
+        intel: Servers,
         root: PathBuf,
         base: String,
         branch: String,
@@ -376,7 +389,7 @@ impl AppState {
     #[must_use]
     pub fn intel_live(&self) -> Vec<String> {
         let mut on = self.intel_on();
-        on.extend(lock(&self.agent_intel).iter().map(|id| (*id).to_owned()));
+        on.extend(lock(&self.agent_intel).iter().cloned());
         on
     }
 
@@ -419,7 +432,7 @@ impl AppState {
         if !on {
             // Turned off by the reviewer: an agent doesn't start it again for this review.
             lock(&self.agent_intel).retain(|i| *i != id);
-            for server in self.intel.iter().filter(|l| l.id() == id) {
+            for server in self.intel.now().iter().filter(|l| l.id() == id) {
                 server.stop().await;
             }
         }
@@ -427,13 +440,17 @@ impl AppState {
     }
 
     /// The language server that answers for `path`: one that serves it and is on for this
-    /// repository. `None` means nit's own reading answers.
-    #[must_use]
-    pub fn server_for(&self, path: &str) -> Option<&Arc<nit_lsp::Lsp>> {
+    /// repository. `None` means nit's own reading answers. When more than one does, the first
+    /// that can: one of yours that isn't there leaves the file to nit's own.
+    pub async fn server_for(&self, path: &str) -> Option<Arc<nit_lsp::Lsp>> {
         let on = self.intel_live();
-        self.intel
-            .iter()
-            .find(|l| l.serves(path) && on.iter().any(|id| id == l.id()))
+        let servers = self.intel.now().into_iter();
+        first_usable(
+            servers
+                .filter(|l| l.serves(path) && on.iter().any(|id| id == l.id()))
+                .collect(),
+        )
+        .await
     }
 
     pub fn valid_path(&self, path: &str) -> bool {

@@ -30,10 +30,11 @@ import type { AuthStatus, CommandSetting, CommandSettings, KnownAgent, Prefs } f
 import { IUpdateService, stepLabel } from "../platform/updateService";
 import { useServerSwitch } from "../platform/useServerSwitch";
 import { useService, useServices } from "../platform/useService";
-import { Dot, MOVING, STATE } from "../review/outline/IntelStatus";
+import { InstallMenu } from "../review/outline/InstallMenu";
+import { Dot, MOVING, STATE, whyNot } from "../review/outline/IntelStatus";
 import { Button } from "../ui/Button";
 import { Chip } from "../ui/Chip";
-import { Copy, Download, NavArrowLeft, NavArrowRight, WarningTriangle } from "../ui/icons";
+import { Copy, NavArrowLeft, NavArrowRight, WarningTriangle } from "../ui/icons";
 import { Spinner } from "../ui/Spinner";
 import { Switch } from "../ui/Switch";
 import { Tooltip } from "../ui/Tooltip";
@@ -1117,7 +1118,15 @@ const LANGUAGES: Record<string, string> = {
 };
 
 /** The states worth a word beside the dot; off and waiting are said by the switch. */
-const SAY = new Set<IntelProvider["state"]>(["not-installed", "starting", "loading", "ready", "restarting", "off"]);
+const SAY = new Set<IntelProvider["state"]>([
+  "not-installed",
+  "installing",
+  "starting",
+  "loading",
+  "ready",
+  "restarting",
+  "off",
+]);
 
 /**
  * Every language server nit can run, one a row: a dot and a word for its state, and a switch.
@@ -1125,7 +1134,6 @@ const SAY = new Set<IntelProvider["state"]>(["not-installed", "starting", "loadi
  * under the outline, which lists only this repository's.
  */
 export function Languages() {
-  const clipboard = useService(IClipboardService);
   const { review } = useSettingsRepo();
   const q = useQuery({
     queryKey: ["intel-status", review ?? "", "all"],
@@ -1140,7 +1148,7 @@ export function Languages() {
   const others = servers?.filter((p) => p.inUse === false) ?? [];
   // Every language nit reads with no server at all: the whole list, whatever this repository holds.
   const read = q.data?.providers.find((p) => p.source === "tree-sitter")?.languages ?? [];
-  const { flipped, failed, flip } = useServerSwitch(q.refetch, review);
+  const { flipped, failed, flip, install } = useServerSwitch(q.refetch, review);
   const server = (p: IntelProvider) => (
     <Row
       key={p.id}
@@ -1149,7 +1157,7 @@ export function Languages() {
       error={failed[p.id]}
       doc={[p.program, p.languages.map((l) => `.${l}`).join(" ")].filter(Boolean).join(" · ")}
       find={`lsp server language definition references hover ${p.program ?? ""} ${p.languages.join(" ")}`}
-      hint={p.state === "off" && p.note ? <span className="text-red">{p.note}</span> : undefined}
+      hint={whyNot(p)}
     >
       {/* A server that evaluates the branch's own build files says so before it's on;
                 one whose answers the checkout spoils says why. */}
@@ -1173,24 +1181,15 @@ export function Languages() {
           </Tooltip>
         ) : null}
       </span>
-      {p.state !== "not-installed" ? (
+      {p.state === "installing" ? null : p.state !== "not-installed" ? (
         <Switch
           on={flipped[p.id] ?? p.enabled}
           onChange={(on) => void flip(p, on)}
           label={`${p.name} server for this repository${p.caution ? `. ${p.caution}` : ""}`}
         />
-      ) : p.install ? (
-        <Tooltip side="top" label={`Copy: ${p.install}`}>
-          <button
-            type="button"
-            aria-label={`Copy the command that installs the ${p.name} server`}
-            onClick={() => clipboard.copy(p.install ?? "", "the install command")}
-            className="-mr-1.5 flex size-7 items-center justify-center rounded-control text-ink-3 transition active:scale-97 hover:bg-hover hover:text-ink"
-          >
-            <Download width={14} height={14} />
-          </button>
-        </Tooltip>
-      ) : null}
+      ) : (
+        <InstallMenu server={p} onInstall={() => void install(p)} className="-mr-1.5 size-7" />
+      )}
     </Row>
   );
   return (
@@ -1382,7 +1381,7 @@ export function Mcp() {
             configKey="ai.start-language-servers"
             label="Start a language server"
             doc="So callers, types and the blast radius are exact."
-            more="When the agent asks about a file, nit starts the language server installed for it, for that review. Never one that runs the branch's build files (Rust, Ruby, C#, Zig): turn those on in Languages."
+            more="When the agent asks about a file, nit starts the language server installed for it, for that review. Never one that runs the branch's build files (Rust, Ruby, C#, Zig) or one you added in config.toml: turn those on in Languages."
             find="lsp language server exact callers types typescript go python automatic"
           />
           <AgentSwitch

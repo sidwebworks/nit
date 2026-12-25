@@ -15,7 +15,7 @@ pub struct Adapter {
     pub name: &'static str,
     /// How to get one, when none is installed.
     pub install: &'static str,
-    /// Just the command that installs one, for the page to copy.
+    /// Just the command that installs one, for nit to run or the page to copy: words, no shell.
     pub install_command: &'static str,
     /// Extension and LSP language id.
     pub languages: &'static [(&'static str, &'static str)],
@@ -218,7 +218,7 @@ pub fn php() -> Adapter {
         declines: |_| None,
         find: |_| {
             let mut found = Vec::new();
-            if let Some(p) = on_path("phpactor") {
+            if let Some(p) = composer_program("phpactor") {
                 found.push(command(p, &["language-server"], "--version"));
             }
             if let Some(p) = on_path("intelephense") {
@@ -239,13 +239,68 @@ pub(super) fn command(program: PathBuf, args: &[&str], version_arg: &'static str
     }
 }
 
+/// Where Homebrew keeps what it installs. It leaves llvm off `PATH`, since macOS has its own.
+const HOMEBREW: &[&str] = &["/opt/homebrew", "/usr/local", "/home/linuxbrew/.linuxbrew"];
+
+/// `name` on `PATH`, or where `composer global require` puts a package's programs, which often
+/// isn't on it.
+fn composer_program(name: &str) -> Option<PathBuf> {
+    let set = |var| std::env::var_os(var).map(PathBuf::from);
+    let global = composer_homes(set("COMPOSER_HOME"), set("XDG_CONFIG_HOME"), &home())
+        .into_iter()
+        .map(|dir| dir.join("vendor/bin").join(name));
+    first_file(on_path(name).into_iter().chain(global))
+}
+
+/// Where Composer may keep its own folder, given what its variables say.
+fn composer_homes(own: Option<PathBuf>, config: Option<PathBuf>, home: &Path) -> Vec<PathBuf> {
+    let config = config.unwrap_or_else(|| home.join(".config"));
+    own.into_iter()
+        .chain([config.join("composer"), home.join(".composer")])
+        .collect()
+}
+
 /// The first of `paths` that exists.
 fn first_file(paths: impl IntoIterator<Item = PathBuf>) -> Option<PathBuf> {
     paths.into_iter().find(|p| p.is_file())
 }
 
-fn home() -> PathBuf {
+pub(super) fn home() -> PathBuf {
     std::env::var_os("HOME").map_or_default(PathBuf::from)
+}
+
+/// Every symlink followed on the way to `file`, each where it really is.
+fn links_to(file: &Path) -> Vec<PathBuf> {
+    /// As many as the system follows before it gives up.
+    const MOST: usize = 40;
+    let steps = |path: &Path| -> Vec<PathBuf> {
+        let steps = path.components().rev();
+        steps.map(|c| PathBuf::from(c.as_os_str())).collect()
+    };
+    let (mut links, mut at, mut left) = (Vec::new(), PathBuf::new(), steps(file));
+    while let Some(step) = left.pop() {
+        if step == Path::new("..") {
+            at.pop();
+            continue;
+        }
+        at.push(step);
+        let Ok(to) = std::fs::read_link(&at) else {
+            continue;
+        };
+        let name = at.file_name().unwrap_or_default().to_owned();
+        at.pop();
+        // Its folder as the disk spells it, so it compares with the checkout's.
+        links.push(
+            std::fs::canonicalize(&at)
+                .unwrap_or_else(|_| at.clone())
+                .join(name),
+        );
+        if links.len() == MOST {
+            break;
+        }
+        left.extend(steps(&to));
+    }
+    links
 }
 
 /// Folders that hold an installed environment: what is in them runs with the server.
@@ -259,17 +314,19 @@ const ENVIRONMENTS: &[&str] = &[".venv", "venv", "node_modules"];
 /// committed.
 pub(super) fn committed(root: &Path, file: &Path) -> bool {
     let real_root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_owned());
-    // As written and as it resolves: a link's own path, and where it leads.
-    let inside: Vec<PathBuf> = [
-        file.strip_prefix(root).ok().map(Path::to_path_buf),
-        std::fs::canonicalize(file)
-            .ok()
-            .and_then(|real| real.strip_prefix(&real_root).ok().map(Path::to_path_buf)),
-    ]
-    .into_iter()
-    .flatten()
-    .filter(|rel| !rel.as_os_str().is_empty())
-    .collect();
+    // As written, every link on the way, and where it leads: the branch can have added any of them.
+    let inside: Vec<PathBuf> = file
+        .strip_prefix(root)
+        .into_iter()
+        .map(Path::to_path_buf)
+        .chain(
+            links_to(file)
+                .into_iter()
+                .chain(std::fs::canonicalize(file).ok())
+                .filter_map(|real| real.strip_prefix(&real_root).ok().map(Path::to_path_buf)),
+        )
+        .filter(|rel| !rel.as_os_str().is_empty())
+        .collect();
     if inside.is_empty() {
         return false;
     }
@@ -567,7 +624,10 @@ pub fn cpp() -> Adapter {
         caution: None,
         declines: |_| None,
         find: |_| {
-            on_path("clangd")
+            let homebrew = HOMEBREW
+                .iter()
+                .map(|dir| Path::new(dir).join("opt/llvm/bin/clangd"));
+            first_file(on_path("clangd").into_iter().chain(homebrew))
                 .map(|p| command(p, &["--background-index=false"], "--version"))
                 .into_iter()
                 .collect()
@@ -700,16 +760,37 @@ fn native_typescript(root: &Path) -> Option<PathBuf> {
     .find(|exe| exe.is_file())
 }
 
-fn on_path(name: &str) -> Option<PathBuf> {
-    std::env::var_os("PATH")?
-        .to_str()?
-        .split(':')
-        .map(|dir| Path::new(dir).join(name))
-        .find(|p| p.is_file())
+pub(super) fn on_path(name: &str) -> Option<PathBuf> {
+    in_folders(std::env::var_os("PATH")?.to_str()?, name)
+}
+
+/// `name` in the first of `path`'s folders that has it. A relative one is passed over: a program
+/// runs in the checkout, where such a folder is the branch's.
+fn in_folders(path: &str, name: &str) -> Option<PathBuf> {
+    let folders = path.split(':').map(Path::new);
+    first_file(folders.filter(|d| d.is_absolute()).map(|d| d.join(name)))
+}
+
+/// `name` on `PATH`, or why there's none nit runs.
+pub(super) fn runnable(root: &Path, name: &str) -> Result<PathBuf, String> {
+    let program = on_path(name).ok_or_else(|| format!("{name} isn't on your PATH"))?;
+    // PATH can have the checkout in it.
+    uncommitted(root, program)
+}
+
+/// `program`, unless a commit put it in the checkout at `root`.
+pub(super) fn uncommitted(root: &Path, program: PathBuf) -> Result<PathBuf, String> {
+    if committed(root, &program) {
+        return Err(format!(
+            "{} is committed to this repository, so nit doesn't run it",
+            program.display()
+        ));
+    }
+    Ok(program)
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     #[test]
@@ -733,7 +814,7 @@ mod tests {
         assert_eq!(found[0].args, vec!["--stdio".to_owned()]);
     }
 
-    fn git(dir: &Path, args: &[&str]) {
+    pub(crate) fn git(dir: &Path, args: &[&str]) {
         let ok = std::process::Command::new("git")
             .args(["-c", "user.name=t", "-c", "user.email=t@t"])
             .args(["-c", "commit.gpgsign=false"])
@@ -808,6 +889,55 @@ mod tests {
         assert_eq!((typescript().find)(root)[0].program, real.join(&tsc));
         // A program outside the checkout is not the branch's.
         assert!(!committed(root, Path::new("/usr/bin/env")));
+    }
+
+    #[test]
+    fn a_committed_link_between_two_programs_of_yours_counts() {
+        let (yours, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let root = dir.path();
+        git(root, &["init", "-q"]);
+        let link = |to: &Path, at: &Path| std::os::unix::fs::symlink(to, at).unwrap();
+        link(Path::new("/usr/bin/env"), &root.join("nixd"));
+        link(&root.join("nixd"), &yours.path().join("nixd"));
+        link(root, &yours.path().join("checkout"));
+        let ways = [
+            yours.path().join("nixd"),
+            yours.path().join("checkout/nixd"),
+        ];
+        for way in &ways {
+            assert!(!committed(root, way), "{} is yours", way.display());
+        }
+        git(root, &["add", "nixd"]);
+        for way in &ways {
+            assert!(committed(root, way), "through {}", way.display());
+        }
+    }
+
+    #[test]
+    fn a_relative_folder_on_path_is_passed_over() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("nixd"), "").unwrap();
+        let path = format!("src:.:{}", dir.path().display());
+        assert_eq!(in_folders(&path, "nixd"), Some(dir.path().join("nixd")));
+        // Tests run in the crate's folder, so this file is there to be found.
+        assert_eq!(in_folders("src:.", "adapters.rs"), None);
+    }
+
+    #[test]
+    fn composers_folder_is_where_its_variables_say() {
+        let home = Path::new("/home/ann");
+        assert_eq!(
+            composer_homes(None, None, home),
+            [home.join(".config/composer"), home.join(".composer")]
+        );
+        assert_eq!(
+            composer_homes(Some("/own".into()), Some("/xdg".into()), home),
+            [
+                PathBuf::from("/own"),
+                "/xdg/composer".into(),
+                home.join(".composer")
+            ]
+        );
     }
 
     #[test]

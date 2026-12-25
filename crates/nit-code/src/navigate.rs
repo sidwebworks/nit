@@ -142,6 +142,27 @@ impl Ids {
     }
 }
 
+/// The words of `text` that could be names, each with its column in UTF-16 units.
+fn words_in(text: &str) -> Vec<(String, u32)> {
+    let mut words = Vec::new();
+    let (mut word, mut start, mut col) = (String::new(), 0, 0);
+    for c in text.chars().chain(std::iter::once('\n')) {
+        if c.is_alphanumeric() || c == '_' {
+            if word.is_empty() {
+                start = col;
+            }
+            word.push(c);
+        } else if !word.is_empty() {
+            let word = std::mem::take(&mut word);
+            if !word.starts_with(|c: char| c.is_numeric()) {
+                words.push((word, start));
+            }
+        }
+        col += if c.len_utf16() == 2 { 2 } else { 1 };
+    }
+    words
+}
+
 fn content_hash(lang: Lang, source: &str) -> u64 {
     let mut h = DefaultHasher::new();
     lang.name().hash(&mut h);
@@ -773,6 +794,17 @@ impl Navigator {
             .await?
             .identifier_at(line, col)
             .await
+    }
+
+    /// The words on a line of a file nit has no grammar for, with their columns: what a language
+    /// server can be asked about. Letters, digits and `_` only: where a language allows more in a
+    /// name (`foo-bar` in Nix), each part still stands inside it, so the server finds the whole.
+    pub async fn words(&self, path: &str, side: Side, line: u32) -> Vec<(String, u32)> {
+        let Some(source) = self.source(path, side).await.filter(|s| !too_big(s)) else {
+            return Vec::new();
+        };
+        let line = line.saturating_sub(1) as usize;
+        words_in(source.split('\n').nth(line).unwrap_or_default())
     }
 
     /// The real path an import specifier names, relative to the repo, when it is inside it.
