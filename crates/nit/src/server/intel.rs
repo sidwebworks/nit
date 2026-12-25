@@ -77,12 +77,15 @@ pub(super) async fn intel_status(State(s): State<Shared>, Query(query): Q) -> Ap
         // Only now: the status looks for the server's program, and asks its version once.
         let lsp = server.status().await;
         let state = match &lsp.phase {
-            Phase::NotInstalled => "not-installed",
+            Phase::NotInstalled | Phase::Installing => lsp.phase.word(),
             _ if !enabled && !agent => "disabled",
             phase => phase.word(),
         };
-        let usable =
-            (enabled || agent) && !matches!(lsp.phase, Phase::NotInstalled | Phase::Off(_));
+        let there = !matches!(
+            lsp.phase,
+            Phase::NotInstalled | Phase::Installing | Phase::Off(_)
+        );
+        let usable = (enabled || agent) && there;
         if answering.is_none() && usable && !path.is_empty() && server.serves(path) {
             answering = Some(lsp.id.clone());
         }
@@ -104,6 +107,7 @@ pub(super) async fn intel_status(State(s): State<Shared>, Query(query): Q) -> Ap
             "version": lsp.version,
             "note": lsp.note,
             "install": lsp.install,
+            "installFailed": lsp.install_failed,
             "caution": lsp.caution,
             "warning": problem.as_ref().filter(|_| lsp.id == TYPESCRIPT).map(|p| p.warning),
         }));
@@ -157,7 +161,7 @@ pub(super) async fn for_agent(
             continue;
         }
         let status = server.status().await;
-        if status.phase == Phase::NotInstalled {
+        if matches!(status.phase, Phase::NotInstalled | Phase::Installing) {
             continue;
         }
         let name = status.name;
@@ -244,6 +248,24 @@ pub(super) async fn intel_switch(
     }
     s.set_intel(&body.id, body.on).await.map_err(internal)?;
     ok(json!({"enabled": s.intel_on()}))
+}
+
+#[derive(Deserialize)]
+pub(super) struct IntelInstall {
+    id: String,
+}
+
+/// Installs a language server on this machine, with nit's own command for it: the page names the
+/// server and never the command. Answers once it has started; the status says how it goes.
+pub(super) async fn intel_install(
+    State(s): State<Shared>,
+    Json(body): Json<IntelInstall>,
+) -> ApiResult {
+    let servers = s.intel.now();
+    let server = servers.iter().find(|l| l.id() == body.id);
+    let server = server.ok_or_else(|| fail(400, "no such language server"))?;
+    server.install().map_err(|why| fail(400, why))?;
+    ok(json!({"installing": true}))
 }
 
 /// The most files whose errors are asked for: the changed ones first, then the files holding

@@ -94,6 +94,7 @@ pub fn router(state: Shared) -> Router {
         .route("/api/intel/status", get(intel::intel_status))
         .route("/api/introduced", get(intel::introduced_route))
         .route("/api/intel/switch", post(intel::intel_switch))
+        .route("/api/intel/install", post(intel::intel_install))
         .route("/api/packages/install", post(intel::install_packages))
         .route("/api/outside", get(code::outside))
         .route("/api/type-definition", get(code::type_definition))

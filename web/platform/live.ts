@@ -87,7 +87,7 @@ export async function untilReady(
       const now = await status(path).catch(() => null);
       const id = now?.file?.provider;
       const server = now?.providers.find((p) => p.id === id && p.source === "lsp");
-      if (!server || ["not-installed", "disabled", "off"].includes(server.state)) return false;
+      if (!server || ["not-installed", "installing", "disabled", "off"].includes(server.state)) return false;
       if (server.state === "ready") return still();
       throw new Error("Still starting"); // asked again `every` ms later, 30 times at most
     },

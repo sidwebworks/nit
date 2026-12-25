@@ -15,7 +15,7 @@ pub struct Adapter {
     pub name: &'static str,
     /// How to get one, when none is installed.
     pub install: &'static str,
-    /// Just the command that installs one, for the page to copy.
+    /// Just the command that installs one, for nit to run or the page to copy: words, no shell.
     pub install_command: &'static str,
     /// Extension and LSP language id.
     pub languages: &'static [(&'static str, &'static str)],
@@ -218,7 +218,7 @@ pub fn php() -> Adapter {
         declines: |_| None,
         find: |_| {
             let mut found = Vec::new();
-            if let Some(p) = on_path("phpactor") {
+            if let Some(p) = composer_program("phpactor") {
                 found.push(command(p, &["language-server"], "--version"));
             }
             if let Some(p) = on_path("intelephense") {
@@ -239,12 +239,26 @@ pub(super) fn command(program: PathBuf, args: &[&str], version_arg: &'static str
     }
 }
 
+/// Where Homebrew keeps what it installs. It leaves llvm off `PATH`, since macOS has its own.
+const HOMEBREW: &[&str] = &["/opt/homebrew", "/usr/local", "/home/linuxbrew/.linuxbrew"];
+
+/// `name` on `PATH`, or where `composer global require` puts a package's programs, which often
+/// isn't on it.
+fn composer_program(name: &str) -> Option<PathBuf> {
+    let folders = std::env::var_os("COMPOSER_HOME")
+        .map(PathBuf::from)
+        .into_iter()
+        .chain([home().join(".config/composer"), home().join(".composer")]);
+    let global = folders.map(|dir| dir.join("vendor/bin").join(name));
+    first_file(on_path(name).into_iter().chain(global))
+}
+
 /// The first of `paths` that exists.
 fn first_file(paths: impl IntoIterator<Item = PathBuf>) -> Option<PathBuf> {
     paths.into_iter().find(|p| p.is_file())
 }
 
-fn home() -> PathBuf {
+pub(super) fn home() -> PathBuf {
     std::env::var_os("HOME").map_or_default(PathBuf::from)
 }
 
@@ -567,7 +581,10 @@ pub fn cpp() -> Adapter {
         caution: None,
         declines: |_| None,
         find: |_| {
-            on_path("clangd")
+            let homebrew = HOMEBREW
+                .iter()
+                .map(|dir| Path::new(dir).join("opt/llvm/bin/clangd"));
+            first_file(on_path("clangd").into_iter().chain(homebrew))
                 .map(|p| command(p, &["--background-index=false"], "--version"))
                 .into_iter()
                 .collect()

@@ -35,6 +35,8 @@ export interface Nit {
   url: string;
   /** The folder its config.toml is in, so a test can make it read-only. */
   configDir: string;
+  /** The first folder on its PATH, so a test can put a program there. */
+  binDir: string;
   /**
    * Opens a review of `repo` against `base` (main) and returns the link that signs a browser in
    * and lands on it: it works once, within two minutes.
@@ -90,6 +92,7 @@ export async function startNit(github: string): Promise<Nit> {
   return {
     url: `http://nit.localhost:${port}`,
     configDir: join(config, "nit"),
+    binDir: bin,
     review(repo, base = "main") {
       const said = nit(repo.dir, [base]);
       const link = said.match(/http:\/\/\S+\/auth\/\S+/)?.[0];

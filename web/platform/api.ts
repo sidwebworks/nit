@@ -506,6 +506,9 @@ export const api = {
     request<IntelStatus>("GET", `${at(review)}/api/intel/status?${q({ path, all: all ? 1 : undefined })}`),
   intelSwitch: (id: string, on: boolean, review?: string | null) =>
     request<{ enabled: string[] }>("POST", `${at(review)}/api/intel/switch`, { id, on }),
+  /** Starts installing a server on this machine, with nit's own command for it; `intelStatus` says how it goes. */
+  intelInstall: (id: string, review?: string | null) =>
+    request<{ installing: boolean }>("POST", `${at(review)}/api/intel/install`, { id }),
 };
 
 /** A code-intelligence provider as `/api/intel/status` reports it. */
@@ -519,7 +522,7 @@ export type IntelProvider = {
   source: "lsp" | "tree-sitter";
   languages: string[];
   /** `disabled`: installed, not turned on for this repository (reviews start in syntax mode). */
-  state: "not-installed" | "disabled" | "idle" | "starting" | "loading" | "ready" | "restarting" | "off";
+  state: "not-installed" | "installing" | "disabled" | "idle" | "starting" | "loading" | "ready" | "restarting" | "off";
   /** Turned on for this repository. */
   enabled: boolean;
   /** Off for the repository, and started by an agent's question for this review. */
@@ -529,8 +532,10 @@ export type IntelProvider = {
   version: string | null;
   /** Why it is off, or how to install one. */
   note: string | null;
-  /** When none is installed, just the command that installs one, to copy. */
+  /** When none is installed, just the command that installs one, to run or copy. */
   install: string | null;
+  /** When none is installed, why the last try at installing one failed. */
+  installFailed?: string | null;
   /** What turning it on lets run (the branch's own build files), when anything beyond reading. */
   caution?: string | null;
   /** What about the checkout makes its answers poor (packages not installed), if anything. */

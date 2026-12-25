@@ -17,6 +17,7 @@
 mod adapters;
 pub mod code_intel;
 mod declared;
+mod install;
 pub mod outside;
 
 pub use adapters::{
@@ -286,6 +287,8 @@ pub struct Lsp {
 pub enum Phase {
     /// No server program for this checkout.
     NotInstalled,
+    /// None yet: the command that installs one is running.
+    Installing,
     /// Installed, not started: it starts on the first question about a file it serves.
     Idle,
     Starting,
@@ -304,6 +307,7 @@ impl Phase {
     pub fn word(&self) -> &'static str {
         match self {
             Self::NotInstalled => "not-installed",
+            Self::Installing => "installing",
             Self::Idle => "idle",
             Self::Starting => "starting",
             Self::Loading => "loading",
@@ -328,6 +332,8 @@ pub struct Status {
     pub note: Option<String>,
     /// When none is installed, just the command that installs one.
     pub install: Option<&'static str>,
+    /// When none is installed, why the last try at installing one failed.
+    pub install_failed: Option<String>,
     /// What turning it on lets run, if anything beyond reading files.
     pub caution: Option<&'static str>,
 }
@@ -397,7 +403,9 @@ impl Lsp {
     pub async fn status(&self) -> Status {
         use std::sync::atomic::Ordering;
         let program = self.adapter.find(&self.root).into_iter().next();
-        let phase = if program.is_none() {
+        let phase = if program.is_none() && install::running(self.adapter.id()) {
+            Phase::Installing
+        } else if program.is_none() {
             Phase::NotInstalled
         } else {
             // A question holds the lock only to check the server: a start runs without it.
@@ -433,8 +441,10 @@ impl Lsp {
             .adapter
             .install_command()
             .filter(|_| phase == Phase::NotInstalled);
+        let install_failed = install::failure(self.adapter.id());
         Status {
             install,
+            install_failed: install_failed.filter(|_| phase == Phase::NotInstalled),
             caution: self.adapter.caution(),
             id: self.adapter.id().to_owned(),
             name: self.adapter.name().to_owned(),
@@ -468,6 +478,21 @@ impl Lsp {
     #[must_use]
     pub fn runs(&self, server: &Server) -> bool {
         self.adapter.same(server)
+    }
+
+    /// Starts the command that installs this server; the status says how it goes. Only when the
+    /// reviewer asks for it.
+    ///
+    /// # Errors
+    /// When nit has no command for it: a server you declared.
+    pub fn install(&self) -> Result<(), String> {
+        match &self.adapter {
+            Server::Known(adapter) => {
+                install::start(adapter, &self.root);
+                Ok(())
+            }
+            Server::Yours(_) => Err("nit doesn't know how to install a server you added".into()),
+        }
     }
 
     /// Stops the server, if it runs or starts, and forgets why it was off: turned off for the repository.
