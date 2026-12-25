@@ -31,7 +31,7 @@ import { IUpdateService, stepLabel } from "../platform/updateService";
 import { useServerSwitch } from "../platform/useServerSwitch";
 import { useService, useServices } from "../platform/useService";
 import { InstallMenu } from "../review/outline/InstallMenu";
-import { Dot, MOVING, STATE } from "../review/outline/IntelStatus";
+import { Dot, MOVING, STATE, whyNot } from "../review/outline/IntelStatus";
 import { Button } from "../ui/Button";
 import { Chip } from "../ui/Chip";
 import { Copy, NavArrowLeft, NavArrowRight, WarningTriangle } from "../ui/icons";
@@ -1158,14 +1158,12 @@ export function Languages() {
       doc={[p.program, p.languages.map((l) => `.${l}`).join(" ")].filter(Boolean).join(" · ")}
       find={`lsp server language definition references hover ${p.program ?? ""} ${p.languages.join(" ")}`}
       hint={
-        p.state === "off" && p.note ? (
-          <span className="text-red">{p.note}</span>
-        ) : p.installFailed ? (
+        p.installFailed ? (
           <span role="alert" className="block whitespace-normal wrap-anywhere text-red">
             {p.installFailed}
           </span>
-        ) : p.state === "not-installed" && !p.install ? (
-          p.note
+        ) : whyNot(p) ? (
+          <span className={p.state === "off" ? "text-red" : undefined}>{whyNot(p)}</span>
         ) : undefined
       }
     >

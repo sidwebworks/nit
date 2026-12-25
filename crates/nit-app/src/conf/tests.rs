@@ -108,7 +108,7 @@ fn keys_and_language_servers_are_checked() {
     assert_eq!(ok.config.keys["search"].len(), 3);
     assert_eq!(ok.config.repo["github.com/a/b"].language_servers, ["rust"]);
     let bad = read(
-        "[keys]\nno-such-action = [\"h\"]\nsearch = [\"Hyper+j\"]\n\n[repo.x]\nlanguage-servers = [\"cobol\"]\n",
+        "[keys]\nno-such-action = [\"h\"]\nsearch = [\"Hyper+j\"]\n\n[repo.x]\nlanguage-servers = [\"cobol\", \"rust\"]\n",
         &Loaded::default(),
     );
     let keys: Vec<&str> = bad.problems.iter().map(|p| p.key.as_str()).collect();
@@ -120,14 +120,11 @@ fn keys_and_language_servers_are_checked() {
             "repo.x.language-servers"
         ]
     );
-    assert!(
-        bad.config.keys.is_empty()
-            && bad
-                .config
-                .repo
-                .get("x")
-                .is_none_or(|r| r.language_servers.is_empty())
-    );
+    assert!(bad.config.keys.is_empty());
+    let said = &bad.problems[2].message;
+    assert!(said.starts_with("no language server \"cobol\""), "{said}");
+    // The ones nit knows stay on.
+    assert_eq!(bad.config.repo["x"].language_servers, ["cobol", "rust"]);
 }
 
 #[test]
@@ -157,33 +154,9 @@ fn a_server_you_declare_can_be_turned_on_and_half_of_one_says_what_is_missing() 
     );
     assert_eq!(half.config.declared_servers(), []);
     let keys: Vec<&str> = half.problems.iter().map(|p| p.key.as_str()).collect();
-    assert_eq!(keys, ["repo.x.language-servers", "language-servers.nix"]);
-    assert_eq!(half.problems[1].line, Some(1));
-    assert!(half.problems[1].message.contains("needs the extensions"));
-}
-
-#[test]
-fn a_server_nit_does_not_know_leaves_the_others_on() {
-    let on = "[repo.x]\nlanguage-servers = [\"nix\", \"rust\"]\n";
-    let typo =
-        "[language-servers.nix]\ncommand = [\"nixd\"]\nextensions = { \".nix\" = \"nix\" }\n";
-    let declared = typo.replace(".nix\"", "nix\"");
-    let both = read(&format!("{declared}{on}"), &Loaded::default());
-    assert!(both.problems.is_empty(), "{:?}", both.problems);
-    // Half of one, or one taken away: as nit starts, and as the file changes under it.
-    for text in [format!("{typo}{on}"), on.to_owned()] {
-        for last in [&Loaded::default(), &both] {
-            let now = read(&text, last);
-            assert_eq!(now.config.repo["x"].language_servers, ["rust"]);
-            let said = &now.problems[0];
-            assert_eq!(said.key, "repo.x.language-servers");
-            assert!(said.message.starts_with("no language server \"nix\" ("));
-        }
-    }
-    // Not a list of ids at all: nothing in it to keep.
-    let wrong = read("[repo.x]\nlanguage-servers = [1, \"rust\"]\n", &both);
-    assert_eq!(wrong.problems.len(), 1);
-    assert_eq!(wrong.config.repo["x"].language_servers, ["nix", "rust"]);
+    assert_eq!(keys, ["language-servers.nix", "repo.x.language-servers"]);
+    assert_eq!(half.problems[0].line, Some(1));
+    assert!(half.problems[0].message.contains("needs the extensions"));
 }
 
 #[test]
@@ -200,6 +173,21 @@ fn turning_a_declared_server_on_keeps_its_table() {
         f.get().config.repo["github.com/a/b"].language_servers,
         ["nix"]
     );
+}
+
+#[test]
+fn turning_a_server_on_beside_one_with_a_mistake_keeps_both() {
+    let dir = tempfile::tempdir().unwrap();
+    let (st, f) = (store(dir.path()), file(dir.path()));
+    let text =
+        "[language-servers.nix]\ncommand = [\"nixd\"]\n\n[repo.x]\nlanguage-servers = [\"nix\"]\n";
+    std::fs::write(f.path(), text).unwrap();
+    f.set(&st, "repo.x.language-servers", &json!(["nix", "rust"]))
+        .unwrap();
+    // As after a restart: nothing was read before.
+    let again = ConfigFile::at(f.path().to_owned()).get();
+    assert_eq!(again.config.repo["x"].language_servers, ["nix", "rust"]);
+    assert_eq!(again.problems.len(), 2, "{:?}", again.problems);
 }
 
 #[test]

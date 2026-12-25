@@ -52,6 +52,11 @@ const DOT: Record<IntelProvider["state"], string> = {
   off: "bg-red",
 };
 
+/** Why a server doesn't run, where the state alone doesn't say: it stopped, or it is one of yours
+ * whose program isn't there (nit's own have a command that installs them instead). */
+export const whyNot = (p: IntelProvider) =>
+  p.state === "off" || (p.state === "not-installed" && !p.install) ? p.note : null;
+
 export const Dot = ({ state }: { state: IntelProvider["state"] }) => (
   <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${DOT[state]}`} />
 );
@@ -191,13 +196,11 @@ export function IntelStatus({ path }: { path: string | undefined }) {
                       <p role="alert" className="pb-1.5 pl-3.5 text-caption text-pretty wrap-anywhere text-red">
                         {failed[p.id] ?? p.installFailed}
                       </p>
-                    ) : p.state === "off" && p.note ? (
-                      <p title={p.note} className="truncate pb-1.5 pl-3.5 text-caption text-red">
-                        {p.note}
-                      </p>
-                    ) : missing && !p.install && p.note ? (
-                      <p title={p.note} className="truncate pb-1.5 pl-3.5 text-caption text-ink-2">
-                        {p.note}
+                    ) : whyNot(p) ? (
+                      <p
+                        className={`pb-1.5 pl-3.5 text-caption text-pretty wrap-anywhere ${missing ? "text-ink-2" : "text-red"}`}
+                      >
+                        {whyNot(p)}
                       </p>
                     ) : null}
                   </li>

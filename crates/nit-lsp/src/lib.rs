@@ -433,7 +433,7 @@ impl Lsp {
             _ => self.version.get().cloned().flatten(),
         };
         let note = match &phase {
-            Phase::NotInstalled => Some(self.adapter.missing()),
+            Phase::NotInstalled => Some(self.adapter.missing(&self.root)),
             Phase::Off(why) => Some(why.clone()),
             _ => None,
         };
