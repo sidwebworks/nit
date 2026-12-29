@@ -498,6 +498,35 @@ async fn a_scan_that_prints_nothing_fails_with_its_last_words_unless_there_was_n
 }
 
 #[tokio::test]
+async fn a_scanner_that_crashes_says_its_panic_not_its_stack() {
+    let dir = tempfile::tempdir().unwrap();
+    let e = sarif::run(
+        dir.path(),
+        "Trivy",
+        &sh("echo 'scanning' >&2; echo 'panic: runtime error: invalid memory address' >&2; echo '[signal SIGSEGV]' >&2; echo 'goroutine 1 [running]:' >&2; echo 'runtime/asm_arm64.s:1039 +0x4' >&2; echo 'created by net/http/internal/http2' >&2; exit 2"),
+        &[],
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(
+        e,
+        "Trivy stopped with code 2: panic: runtime error: invalid memory address"
+    );
+    let e = sarif::run(
+        dir.path(),
+        "Gitleaks",
+        &sh("echo 'fatal error: concurrent map writes' >&2; echo 'goroutine 7 [running]:' >&2; exit 2"),
+        &[],
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(
+        e,
+        "Gitleaks stopped with code 2: fatal error: concurrent map writes"
+    );
+}
+
+#[tokio::test]
 async fn a_scan_stopped_takes_its_whole_process_group_with_it() {
     let dir = tempfile::tempdir().unwrap();
     let pid_file = dir.path().join("pid");

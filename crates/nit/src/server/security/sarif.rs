@@ -208,7 +208,7 @@ impl Drop for Group {
     }
 }
 
-/// How many of a failed scanner's last lines of stderr say why it failed.
+/// How many of a failed scanner's last lines of stderr say why it failed, when it didn't crash.
 const LAST_WORDS: usize = 3;
 
 /// Runs `command` in `root`, in a process group of its own, and gives what it printed. A scanner
@@ -248,16 +248,22 @@ pub(crate) async fn run(
         if status.code().is_some_and(|c| nothing_to_scan.contains(&c)) {
             return Ok(String::new());
         }
-        // Its last few lines, not one: some say the cause first and then how to find out more
-        // (mise's shims), some log first and say the cause last (Trivy's FATAL).
+        // A Go program that crashed (every scanner is one) says why on its first `panic:` or
+        // `fatal error:` line, with its stack after it: that line. Else its last few lines, not
+        // one: some say the cause first and then how to find out more (mise's shims), some log
+        // first and say the cause last (Trivy's FATAL).
         let lines: Vec<&str> = err
             .lines()
             .map(str::trim_end)
             .filter(|l| !l.is_empty())
             .collect();
-        let said = match lines.len() {
-            0 => "it printed nothing".to_owned(),
-            n => lines[n.saturating_sub(LAST_WORDS)..].join("\n"),
+        let crash = lines
+            .iter()
+            .find(|l| l.starts_with("panic: ") || l.starts_with("fatal error: "));
+        let said = match (crash, lines.len()) {
+            (Some(line), _) => (*line).to_owned(),
+            (None, 0) => "it printed nothing".to_owned(),
+            (None, n) => lines[n.saturating_sub(LAST_WORDS)..].join("\n"),
         };
         return Err(match status.code() {
             Some(code) => format!("{name} stopped with code {code}: {said}"),
