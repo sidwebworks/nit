@@ -63,6 +63,20 @@ test("colour vision and reduced motion are on the page at once, and still after 
   await expect.poll(look).toBe("red-green less");
 });
 
+test("in a phone's width a theme's list goes under its name, inside the page", async ({ nit, shop, page }) => {
+  await shop.open({ "a.ts": "a\n" }, { "a.ts": "b\n" });
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.goto(`${nit.url}/settings?page=appearance`);
+  for (const scheme of ["light", "dark"]) {
+    const name = await page.getByText(`${scheme === "light" ? "Light" : "Dark"} theme`, { exact: true }).boundingBox();
+    const list = await page.getByRole("combobox", { name: `${scheme} theme`, exact: true }).boundingBox();
+    if (!name || !list) throw new Error(`no ${scheme} theme row`);
+    expect(list.y).toBeGreaterThanOrEqual(name.y + name.height);
+    expect(list.x + list.width).toBeLessThanOrEqual(390);
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});
+
 test("a setting's config key is a button that says what it copies", async ({ nit, shop, page }) => {
   await shop.open({ "a.ts": "a\n" }, { "a.ts": "b\n" });
   await page.goto(`${nit.url}/settings?page=appearance`);

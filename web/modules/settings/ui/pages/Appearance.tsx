@@ -50,13 +50,14 @@ function ThemeRow({ scheme }: { scheme: ColorScheme }) {
       find="colour color scheme"
       changed={value !== defaultTheme}
       onReset={() => set(defaultTheme)}
+      wide
     >
       {/* One control: the list, with a step either side to walk it while the example follows. */}
-      <div className="flex h-7 items-center rounded-control bg-field p-0.5 inset-ring inset-ring-line">
+      <div className="flex h-7 w-full items-center rounded-control bg-field p-0.5 inset-ring inset-ring-line">
         <button type="button" aria-label="Previous theme" className={STEP} onClick={() => step(-1)}>
           <NavArrowLeft width={14} height={14} />
         </button>
-        <Select label={`${scheme} theme`} value={value} options={options} onChange={set} width="h-6! w-[240px]" bare />
+        <Select label={`${scheme} theme`} value={value} options={options} onChange={set} width="h-6! flex-1" bare />
         <button type="button" aria-label="Next theme" className={STEP} onClick={() => step(1)}>
           <NavArrowRight width={14} height={14} />
         </button>
