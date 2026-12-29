@@ -19,6 +19,9 @@ diffs-container {
   --diffs-bg-selection-number-override: var(--blue-tint);
   --diffs-addition-color-override: var(--green);
   --diffs-deletion-color-override: var(--red);
+  /* A changed line's number: its side's colour, pulled toward the text enough to read on its wash. */
+  --diffs-fg-number-addition-override: color-mix(in oklab, var(--green) 80%, var(--ink));
+  --diffs-fg-number-deletion-override: color-mix(in oklab, var(--red) 80%, var(--ink));
   /* A changed line's wash steps back and its changed words stand clear of it, so what changed
      in the line reads at a glance and the wash doesn't fight green or red syntax colours. The
      line overrides are the colour the library mixes into the page (20% in dark, 12% in light),
