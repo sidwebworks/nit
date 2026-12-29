@@ -60,7 +60,6 @@ export function TitleBar() {
       <button
         type="button"
         onClick={() => setState({ palette: "all" })}
-        aria-label="Search files and commands"
         className={`flex h-7 w-52 shrink-0 items-center gap-1.5 rounded-control bg-field pr-1 pl-2 text-body text-ink-3 hover:bg-hover hover:text-ink-2 @max-5xl/title:hidden ${unknown}`}
       >
         <Search width={14} height={14} />

@@ -73,7 +73,8 @@ test("a command that crashes offers its log, and three crashes turn its plugin o
   try {
     await shop.open({ "a.ts": "one\n" }, { "a.ts": "two\n" });
     await runFromPalette();
-    const fault = page.getByRole("button", { name: "Go" });
+    // Exact: the title bar's search button is "Go to… ⌘K".
+    const fault = page.getByRole("button", { name: "Go", exact: true });
     await fault.click();
     const failed = page.getByRole("dialog", { name: "Go failed" });
     await expect(failed.getByText(/^crashy\/plugin\.lua:\d+: attempt to index nil with 'field'$/)).toBeVisible();

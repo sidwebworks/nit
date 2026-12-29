@@ -13,7 +13,10 @@ const feat = {
 
 test("the review's level says why it's rated so, and a risk in it opens where it is", async ({ shop, page }) => {
   await shop.open(base, feat);
-  await page.getByRole("button", { name: "Quick review, 2 risks" }).click();
+  // Named as it reads: the level, then the line counts it shows.
+  const rating = page.getByRole("button", { name: /^Quick review\b.*, 2 risks$/ });
+  await expect(rating).toHaveAccessibleName(/^Quick review\s*\+\d/);
+  await rating.click();
 
   await expect(page.getByText("2 lines to read in 1 file of 302 changed")).toBeVisible();
   // checkout.ts imports it and calls it.
@@ -25,7 +28,7 @@ test("the review's level says why it's rated so, and a risk in it opens where it
 
 test("the file list marks the file whose change reaches other places", async ({ shop, page }) => {
   await shop.open(base, feat);
-  await expect(page.getByRole("button", { name: "Quick review, 2 risks" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Quick review\b.*, 2 risks$/ })).toBeVisible();
 
   await expect(fileRow(page, "pay.ts")).toContainText("↗2");
 });
@@ -63,9 +66,9 @@ test("the Launchpad shows the review you are on: its level, its risks and how fa
 
 test("a change nit finds no risk in says so, beside its green ring", async ({ shop, page }) => {
   await shop.open({ "docs/pay.md": "Cards\n" }, { "docs/pay.md": "Cards and cash\n" });
-  await page.getByRole("button", { name: "Quick review, no risks found" }).click();
+  await page.getByRole("button", { name: /^Quick review\b.*, no risks found$/ }).click();
 
-  await expect(page.getByText("No risks found")).toBeVisible();
+  await expect(page.getByText("No risks found", { exact: true })).toBeVisible();
 });
 
 test("looking for hidden risks opens the AI pane on its co-review, which without AI says how to add it", async ({
@@ -73,7 +76,7 @@ test("looking for hidden risks opens the AI pane on its co-review, which without
   page,
 }) => {
   await shop.open(base, feat);
-  await page.getByRole("button", { name: "Quick review, 2 risks" }).click();
+  await page.getByRole("button", { name: /^Quick review\b.*, 2 risks$/ }).click();
   await page.getByRole("menuitem", { name: "Look for hidden risks" }).click();
 
   await expect(page.getByRole("complementary", { name: "Beside the code" })).toContainText(

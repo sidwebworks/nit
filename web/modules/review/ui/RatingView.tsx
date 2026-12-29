@@ -26,6 +26,7 @@ import {
   readLine,
   riskChip,
   riskLine,
+  risksLabel,
   riskWhy,
 } from "../rating";
 
@@ -200,8 +201,8 @@ export const Bars = ({ level }: { level?: Rating["level"] }) => (
   </span>
 );
 
-/** The size of the change itself: generated files, tests and docs don't count. */
-function Changed() {
+/** The size of the change itself, in lines added and removed: generated files, tests and docs don't count. */
+function useChangedLines() {
   const files = useStore((s) => s.files);
   const categories = useStore((s) => s.categories);
   let add = 0;
@@ -212,24 +213,27 @@ function Changed() {
     add += n.add;
     del += n.del;
   }
-  return <LineCounts add={add} del={del} />;
+  return { add, del };
 }
 
 /** Where the level comes in, as wide as the commonest one: what is beside it stays where it is. */
-const RatingPlace = () => (
-  <span className={statusItem("text-ink-3 hover:bg-transparent")}>
-    <Bars />
-    <span className="grid shrink-0">
-      <span className="col-start-1 row-start-1">Rating…</span>
-      <span aria-hidden className="invisible col-start-1 row-start-1">
-        {LEVEL.light} review
+function RatingPlace() {
+  const lines = useChangedLines();
+  return (
+    <span className={statusItem("text-ink-3 hover:bg-transparent")}>
+      <Bars />
+      <span className="grid shrink-0">
+        <span className="col-start-1 row-start-1">Rating…</span>
+        <span aria-hidden className="invisible col-start-1 row-start-1">
+          {LEVEL.light} review
+        </span>
+      </span>
+      <span className="ml-1 @max-4xl/status:hidden">
+        <LineCounts {...lines} />
       </span>
     </span>
-    <span className="ml-1 @max-4xl/status:hidden">
-      <Changed />
-    </span>
-  </span>
-);
+  );
+}
 
 /**
  * The level in the review's header. It opens the breakdown, whose risks open where they are;
@@ -241,18 +245,23 @@ export function RatingButton() {
   const rating = useRatingAnswer();
   const look = useLookForRisks();
   const isEmpty = useStore((s) => s.files.length === 0);
+  const { add, del } = useChangedLines();
   if (isEmpty || rating === null) return null;
   if (!rating) return <RatingPlace />;
   const said = rating.risks.map((r) => (r.kind === "callers" ? usesElsewhere(r.uses) : riskChip(r))).join(", ");
+  // What "+12 −3" counts, which the bar shows with no unit.
+  const lines = [add ? `${count(add)} added` : "", del ? `${count(del)} removed` : ""].filter(Boolean).join(", ");
   const trigger = (
-    <Tooltip label={levelLabel(rating)} side="top">
-      <Menu.Trigger aria-label={levelLabel(rating)} className={statusItem()}>
+    <Tooltip label={lines ? `${levelLabel(rating)}. Lines: ${lines}` : levelLabel(rating)} side="top">
+      {/* Named by what it shows, so the name starts as it reads, then the risks the colour says. */}
+      <Menu.Trigger className={statusItem()}>
         <Bars level={rating.level} />
         <span className="shrink-0">{LEVEL[rating.level]} review</span>
         <span className="ml-1 @max-4xl/status:hidden">
-          <Changed />
+          <LineCounts add={add} del={del} />
         </span>
         {said ? <span className="ml-1 max-w-72 truncate text-orange-ink @max-5xl/status:hidden">{said}</span> : null}
+        <span className="sr-only">, {risksLabel(rating)}</span>
       </Menu.Trigger>
     </Tooltip>
   );

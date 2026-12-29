@@ -91,10 +91,12 @@ export function parts(r: Rating): { key: string; label: string; lines: number }[
   ].filter((p) => p.lines > 0);
 }
 
+/** What the ring's colour says: "2 risks", or "no risks found". */
+export const risksLabel = (r: Rating) => (r.risks.length ? counted(r.risks.length, "risk") : "no risks found");
+
 /** The ring's tooltip and name: its level and what its colour says, "Heavy review, 2 risks". */
 export function levelLabel(r: Rating): string {
-  const risks = r.risks.length ? counted(r.risks.length, "risk") : "no risks found";
-  return `${LEVEL[r.level]} review, ${risks}`;
+  return `${LEVEL[r.level]} review, ${risksLabel(r)}`;
 }
 
 export const NO_RISKS_WHY =
