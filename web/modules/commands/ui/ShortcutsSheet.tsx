@@ -14,6 +14,7 @@ import { useService } from "~/shared/state/service";
 import { IconButton } from "~/ui/Button";
 import { EmptyList } from "~/ui/EmptyState";
 import { Field } from "~/ui/Field";
+import { useFocusBefore } from "~/ui/focus";
 import { Search, Undo, Xmark } from "~/ui/icons";
 import { fromHotkey, keyLabel, mac } from "~/ui/keys";
 import { Kbd } from "~/ui/Tooltip";
@@ -159,8 +160,14 @@ const COLUMNS = "columns-2 gap-10 max-md:columns-1";
  * stands: the cheat sheet and the place to rebind (⌘/, or "Keyboard shortcuts" in the palette).
  */
 export function ShortcutsSheet() {
-  const keybindings = useService(IKeybindingService);
   const open = useShortcutsSheetOpen();
+  return open ? <ShortcutsWindow /> : null;
+}
+
+/** The sheet while it is open: drawn anew each time, so it starts unfiltered. */
+function ShortcutsWindow() {
+  const keybindings = useService(IKeybindingService);
+  const before = useFocusBefore();
   const actions = useActions();
   const [filter, setFilter] = useState("");
   const errors = useKeyErrors();
@@ -171,7 +178,6 @@ export function ShortcutsSheet() {
   // Pointing at a key lights its rows, and at a row its keys.
   const [pointed, setPointed] = useState<readonly Use[]>([]);
   const [lit, setLit] = useState<readonly string[]>([]);
-  if (!open) return null;
   // A binding for an id no action has (renamed, or mistyped in config.toml) has no row of its own.
   const stray = Object.entries(errors).filter(([id]) => !actions.some((a) => a.id === id));
   const q = filter.trim().toLowerCase();
@@ -197,7 +203,6 @@ export function ShortcutsSheet() {
       onOpenChange={(o) => {
         // Esc while recording cancels the recording, not the sheet.
         if (!o && document.querySelector("[data-recording]")) return;
-        if (!o) setFilter("");
         keybindings.openShortcutsSheet(o);
       }}
     >
@@ -205,6 +210,7 @@ export function ShortcutsSheet() {
         <Dialog.Backdrop className="veil fixed inset-0 z-50" />
         <Dialog.Popup
           data-modal
+          finalFocus={() => before ?? false}
           onKeyDown={(e) => setHeld(heldIn(e))}
           onKeyUp={(e) => setHeld(heldIn(e))}
           onBlur={() => setHeld([])}

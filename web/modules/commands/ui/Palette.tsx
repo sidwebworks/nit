@@ -6,6 +6,7 @@ import { basename, roundFrom } from "~/shared/lib/words";
 import { useEvent, useService } from "~/shared/state/service";
 import { setState, useStore } from "~/shared/state/state";
 import { EmptyList } from "~/ui/EmptyState";
+import { useFocusBefore } from "~/ui/focus";
 import { paintMatches } from "~/ui/fuzzy-match";
 import { Code, CodeBracketsSquare, GitCompare, KeyCommand, NumberedListLeft, Page, Search } from "~/ui/icons";
 import { Spinner } from "~/ui/marks";
@@ -161,6 +162,10 @@ function PaletteWindow({ mode: opened }: { mode: Opened }) {
   useEffect(() => () => void CSS.highlights?.delete("nit-palette"), []);
   const hold = useHeldHeight(listRef, isComing);
 
+  // Dismissed (Esc, a click outside), the focus goes back where it was; a row that ran leaves it
+  // where its command puts it.
+  const before = useFocusBefore();
+  const dismissed = useRef(false);
   const close = () => setState({ palette: null });
   const run = (it: Item | undefined) => {
     if (!it || changingTo) return;
@@ -199,6 +204,7 @@ function PaletteWindow({ mode: opened }: { mode: Opened }) {
           details.cancel();
           return setAsking(null);
         }
+        dismissed.current = true;
         close();
       }}
     >
@@ -208,6 +214,7 @@ function PaletteWindow({ mode: opened }: { mode: Opened }) {
           data-modal
           aria-label={DIALOG_NAMES[mode] ?? "Command palette"}
           initialFocus={inputRef}
+          finalFocus={() => (dismissed.current && before ? before : false)}
           className="fixed top-11 inset-x-0 mx-auto z-50 flex max-h-[min(520px,70vh)] w-[600px] max-w-[calc(100vw-32px)] flex-col overflow-hidden rounded-window bg-overlay shadow-modal outline-none"
         >
           <SearchRow
