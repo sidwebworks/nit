@@ -199,6 +199,7 @@ function RowName({
         <button
           type="button"
           title="Copy the config key"
+          aria-label={`Copy the config key ${configKey}`}
           onClick={() => clipboard.copy(configKey, "the config key")}
           className="min-w-0 truncate font-mono text-micro text-ink-3 opacity-0 group-focus-within/row:opacity-100 group-hover/row:opacity-100"
         >

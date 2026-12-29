@@ -62,3 +62,9 @@ test("colour vision and reduced motion are on the page at once, and still after 
   await page.reload();
   await expect.poll(look).toBe("red-green less");
 });
+
+test("a setting's config key is a button that says what it copies", async ({ nit, shop, page }) => {
+  await shop.open({ "a.ts": "a\n" }, { "a.ts": "b\n" });
+  await page.goto(`${nit.url}/settings?page=appearance`);
+  await expect(page.getByRole("button", { name: "Copy the config key appearance.theme" })).toHaveCount(1);
+});
