@@ -343,8 +343,12 @@ export const DIFF_CSS = `
 [data-line][data-nit-who] { --who: var(--ink-3); box-shadow: inset 2px 0 0 var(--who), inset 0 0 0 999px color-mix(in oklch, var(--who) 14%, transparent); }
 [data-line][data-nit-who="0"] { --who: var(--who-0); } [data-line][data-nit-who="1"] { --who: var(--who-1); } [data-line][data-nit-who="2"] { --who: var(--who-2); }
 [data-line][data-nit-who="3"] { --who: var(--who-3); } [data-line][data-nit-who="4"] { --who: var(--who-4); } [data-line][data-nit-who="5"] { --who: var(--who-5); }
-/* Who and when, after the code: drawn, not text, so copying the code leaves it out. */
-[data-line][data-nit-blame]::after { content: attr(data-nit-blame); margin-left: 4ch; font-family: var(--diffs-header-font-family); font-size: 12px; letter-spacing: 0; color: var(--ink-3); opacity: 0.75; white-space: pre; user-select: none; pointer-events: none; }
+/* Who and when, after the code: drawn, not text, so copying the code leaves it out. It adds no
+   height, so a split view's columns stay paired (each lays out its own rows): line-height 0 keeps
+   the sans label from growing the mono line, and on an empty line (Pierre's <br>) it sits at the
+   row's top instead of on a line of its own. */
+[data-line][data-nit-blame]::after { content: attr(data-nit-blame); margin-left: 4ch; font-family: var(--diffs-header-font-family); font-size: 12px; line-height: 0; letter-spacing: 0; color: var(--ink-3); opacity: 0.75; white-space: pre; user-select: none; pointer-events: none; }
+[data-line][data-nit-blame]:has(> br:only-child)::after { position: absolute; inset-block-start: 0; line-height: inherit; }
 [data-line][data-nit-blame-hover]::after { opacity: 1; color: var(--ink-2); text-decoration: underline; text-underline-offset: 3px; }
 [data-line][data-nit-blame-hover] { cursor: pointer; }
 [data-line][data-selected-line] { box-shadow: inset 2px 0 0 var(--blue), inset 0 0 0 999px var(--blue-tint); }

@@ -111,3 +111,19 @@ test("inline blame says who last changed a run of lines, and its commit is a cli
   await page.goto(`${nit.url}/settings?page=diff`);
   await expect(page.getByRole("switch", { name: "Inline blame" })).toHaveAttribute("aria-checked", "true");
 });
+
+test("inline blame keeps a split view's rows side by side, an empty line's too", async ({ shop, page }) => {
+  // The branch adds an empty line: on the new side it starts a run of its own, so it has a label.
+  await shop.open({ "a.ts": "one\ntwo\nthree\n" }, { "a.ts": "one\n\ntwo\nthree\n" });
+  await expect(page.getByRole("button", { name: "Split" })).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("button", { name: "Inline blame" }).click();
+  await expect(newLine(page, 2)).toHaveAttribute("data-nit-blame", /· /);
+
+  const old = await page.locator('[data-deletions] [data-line="2"]').boundingBox();
+  const now = await newLine(page, 3).boundingBox();
+  expect(now?.y).toBeCloseTo(old?.y ?? Number.NaN, 0);
+  const heights = await page
+    .locator("[data-line]")
+    .evaluateAll((rows) => rows.map((r) => r.getBoundingClientRect().height));
+  for (const h of heights) expect(h).toBeCloseTo(heights[0], 1);
+});
