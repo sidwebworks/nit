@@ -1,4 +1,4 @@
-import { expect, test } from "../test.ts";
+import { expect, fileRow, test } from "../test.ts";
 
 test("the pages, the panes and a repository with no changes are one window: nothing covers the code", async ({
   shop,
@@ -31,4 +31,34 @@ test("the pages, the panes and a repository with no changes are one window: noth
   await files.getByRole("button", { name: /Totals/ }).click();
   await expect(page.getByText("Not in this review")).toBeVisible();
   await expect(files.getByRole("button", { name: /Totals/ })).toBeVisible();
+});
+
+test("a side pane in a narrow window holds the keyboard, and Esc gives it back to its button", async ({
+  shop,
+  page,
+}) => {
+  await shop.open({ "a.ts": "one\n", "b.ts": "two\n" }, { "a.ts": "ONE\n", "b.ts": "TWO\n" });
+  await page.setViewportSize({ width: 1000, height: 800 });
+  const toggle = page.getByRole("button", { name: /^Show the left pane/ });
+  await toggle.click();
+  const files = page.getByRole("dialog", { name: "Files" });
+  await expect(files).toBeVisible();
+  // Tab never lands on the window under the veil. Past the pane's last control it may go to the
+  // browser's own controls (body here), as a modal <dialog>'s does.
+  for (let i = 0; i < 8; i++) {
+    await page.keyboard.press("Tab");
+    expect(
+      await files.evaluate((d) => d.contains(document.activeElement) || document.activeElement === document.body),
+    ).toBe(true);
+  }
+  await fileRow(page, "b.ts").focus();
+  await page.keyboard.press("Escape");
+  await expect(files).toBeHidden();
+  await expect(toggle).toBeFocused();
+
+  // Picking a file closes it too, and leaves the focus to the code.
+  await toggle.click();
+  await fileRow(page, "b.ts").click();
+  await expect(files).toBeHidden();
+  await expect(toggle).not.toBeFocused();
 });

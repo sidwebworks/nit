@@ -215,18 +215,21 @@ function ReviewWindow() {
   const pane = useStore((s) => `${s.rev}:${currentFileOf(s)?.name}:${s.view}:${s.browse?.path}:${s.page}`);
   return (
     <div className="flex h-full flex-col">
-      {focus ? null : <TitleBar />}
-      <StaleBar />
-      <div className="flex min-h-0 flex-1">
-        {focus ? <FocusRail /> : null}
-        {files && !narrow ? <LeftPane /> : null}
-        {/* A file that can't be drawn leaves the rest of the review: another file, your comments. */}
-        <CatchBoundary getResetKey={() => pane} errorComponent={BrokenPane}>
-          <MiddlePane />
-        </CatchBoundary>
-        {right && !narrow ? <RightPane /> : null}
+      {/* Under a side pane's overlay nothing takes the focus or a click: the pane has them. */}
+      <div inert={narrow && (files || right)} className="flex min-h-0 flex-1 flex-col">
+        {focus ? null : <TitleBar />}
+        <StaleBar />
+        <div className="flex min-h-0 flex-1">
+          {focus ? <FocusRail /> : null}
+          {files && !narrow ? <LeftPane /> : null}
+          {/* A file that can't be drawn leaves the rest of the review: another file, your comments. */}
+          <CatchBoundary getResetKey={() => pane} errorComponent={BrokenPane}>
+            <MiddlePane />
+          </CatchBoundary>
+          {right && !narrow ? <RightPane /> : null}
+        </div>
+        {focus ? null : <StatusBar />}
       </div>
-      {focus ? null : <StatusBar />}
       {files && narrow ? (
         <Overlay side="left">
           <LeftPane />

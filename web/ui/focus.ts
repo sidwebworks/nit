@@ -1,4 +1,4 @@
-import { type RefObject, useEffect } from "react";
+import { type RefObject, useEffect, useState } from "react";
 import { retryEachFrame } from "~/shared/lib/async";
 import { onDom } from "~/shared/lib/event";
 import { DisposableStore, type IDisposable } from "~/shared/lib/lifecycle";
@@ -50,6 +50,19 @@ export function followHand(): IDisposable {
   for (const type of ["pointermove", "pointerdown"] as const)
     listening.add(onDom(window, type, mark(false), { capture: true, passive: true }));
   return listening;
+}
+
+/**
+ * What had the focus as a dialog first drew: where focus goes back when it is dismissed. Read
+ * while it renders, before an `autoFocus` field in it takes the focus (Base UI reads it after
+ * that, finds its own field, and gives the focus to nothing). Null when the page had it.
+ */
+export function useFocusBefore() {
+  const [before] = useState(() => {
+    const el = document.activeElement;
+    return el instanceof HTMLElement && el !== document.body ? el : null;
+  });
+  return before;
 }
 
 /** Pierre mounts what it draws a frame or two late: focusing it is tried this many frames. */

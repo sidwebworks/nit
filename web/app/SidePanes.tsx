@@ -1,5 +1,5 @@
 import { lazyRouteComponent } from "@tanstack/react-router";
-import { type ReactNode, Suspense } from "react";
+import { type ReactNode, Suspense, useEffect, useRef } from "react";
 import { AgentPane } from "~/modules/ai/ui/AgentPanel";
 import { CommentsPane } from "~/modules/comments/ui/ReviewSheet";
 import { ChangedFiles } from "~/modules/files/ui/FileList";
@@ -7,11 +7,13 @@ import { PeoplePane } from "~/modules/people/ui/People";
 import { INavigationService } from "~/modules/review/navigation-service";
 import { SearchList } from "~/modules/search/ui/Search";
 import { OutlinePanel } from "~/modules/symbols/ui/Outline";
+import { scheduleAtNextFrame } from "~/shared/lib/async";
 import { DEFAULT_WIDTHS, ILayoutService, MIN_PANEL_WIDTH_PX } from "~/shared/services/layout-service";
 import { type Pane, paneOf, showPane } from "~/shared/sheets";
 import { useService } from "~/shared/state/service";
 import { readyGitHub, setState, useStore } from "~/shared/state/state";
 import { EmptyLine } from "~/ui/EmptyState";
+import { useFocusBefore } from "~/ui/focus";
 import { ChatLines, CodeBracketsSquare, FolderOpen, GitCompare, Search, Sparks, Users } from "~/ui/icons";
 import { Resizer } from "~/ui/Resizer";
 import { PaneHeader } from "~/ui/Tabs";
@@ -126,25 +128,57 @@ export function RightPane() {
 }
 
 /**
- * A side panel in a narrow window: over the code, against its own edge, with the rest dimmed.
- * A click on the dimmed part or Esc closes it; it opens with no animation, from a key.
+ * A side panel in a narrow window: over the code, against its own edge, with the rest dimmed and
+ * inert (ReviewWindow). It opens with no animation, from a key, and takes the focus. A click on the
+ * dimmed part or Esc closes it and gives the focus back to what had it; a file or symbol picked
+ * in it closes it too, and leaves the focus to the code.
  */
 export function Overlay({ side, children }: { side: "left" | "right"; children: ReactNode }) {
+  const panel = useRef<HTMLDivElement>(null);
+  const before = useFocusBefore();
+  const dismissed = useRef(false);
+  const dismiss = () => {
+    dismissed.current = true;
+    setState({ overlay: null, ...(side === "right" ? { beside: null } : {}) });
+  };
+  useEffect(() => {
+    // Unless something in it took the focus already: Search's field.
+    const moving = scheduleAtNextFrame(() => {
+      if (!panel.current?.contains(document.activeElement)) panel.current?.focus({ preventScroll: true });
+    });
+    return () => {
+      moving.dispose();
+      if (dismissed.current && before?.isConnected) before.focus({ preventScroll: true });
+    };
+  }, [before]);
   return (
     <div className={`fixed inset-0 z-40 flex ${side === "right" ? "justify-end" : ""}`}>
       <button
         type="button"
         tabIndex={-1}
         aria-label="Close the panel"
-        onClick={() =>
-          setState({
-            overlay: null,
-            ...(side === "right" ? { beside: null } : {}),
-          })
-        }
+        onClick={dismiss}
         className="absolute inset-0 bg-(--veil)"
       />
-      <div className="relative flex h-full shadow-modal">{children}</div>
+      <div
+        ref={panel}
+        role="dialog"
+        aria-modal="true"
+        aria-label={SIDES[side].name}
+        tabIndex={-1}
+        onKeyDown={(e) => {
+          // Not from a field, which takes Esc itself (Search, the outline's filter), nor from a menu
+          // portaled out of the panel. Stopped here: closeNearest would close the next thing.
+          const target = e.target as HTMLElement;
+          if (e.key !== "Escape" || e.defaultPrevented || !panel.current?.contains(target)) return;
+          if (target.closest("input, textarea, [contenteditable=true]")) return;
+          e.stopPropagation();
+          dismiss();
+        }}
+        className="relative flex h-full shadow-modal outline-none"
+      >
+        {children}
+      </div>
     </div>
   );
 }
