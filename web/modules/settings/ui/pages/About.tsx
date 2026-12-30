@@ -2,7 +2,6 @@ import { detectPlatform } from "@tanstack/react-hotkeys";
 import { useQuery } from "@tanstack/react-query";
 import icon from "~/assets/icon.svg";
 import { FROM_SOURCE } from "~/modules/updates/offer";
-import { useUpdateProgress } from "~/modules/updates/ui/UpdateBadge";
 import { IUpdateService, stepLabel } from "~/modules/updates/update-service";
 import { api } from "~/shared/server/api";
 import type { AboutNit } from "~/shared/server/nit";
@@ -67,7 +66,6 @@ const INSTALLED = {
 function Updates({ about: a }: { about: AboutNit }) {
   const updates = useService(IUpdateService);
   const updateFailed = useStore((s) => s.updateFailed);
-  useUpdateProgress();
   return (
     <Row
       label="Updates"

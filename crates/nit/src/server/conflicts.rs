@@ -8,15 +8,18 @@ use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use nit_core::Chunk;
+use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::api::{fail, ok, q, ApiResult, Q};
+use super::api::{fail, ok, q, ApiError, ApiResult, Q};
+use super::ops::PathInput;
 use super::sides::{image_type, picture_headers};
 use super::state::Shared;
 use nit_app::conf::file::ConfigFile;
 use nit_app::types::FileCategory;
+use nit_repo::categories;
+use nit_repo::proposals::{self, Checks};
 use nit_repo::resolve::{self, Take, Unmerged, UnmergedKind};
-use nit_repo::{categories, proposals};
 
 fn regions(chunks: &[Chunk]) -> usize {
     chunks
@@ -25,25 +28,23 @@ fn regions(chunks: &[Chunk]) -> usize {
         .count()
 }
 
-/// What is unmerged, one path's sides, and whether a resolution still has markers.
+/// What is unmerged, and a side's picture. One path's sides and checking a resolution are asked
+/// over `/api/v1/events` (`conflict.file`, `conflict.staged`, `conflict.check`).
 pub(super) fn routes() -> Router<Shared> {
     Router::new()
-        .route("/api/conflicts", get(conflicts))
-        .route("/api/conflicts/file", get(file))
-        .route("/api/conflicts/picture", get(picture))
-        .route("/api/conflicts/check", post(check))
-        .route("/api/conflicts/staged", get(staged))
+        .route("/conflicts", get(conflicts))
+        .route("/conflicts/picture", get(picture))
 }
 
 /// The writes that settle a path, start it over, stage it, or start or abort a merge.
 pub(super) fn writing_routes() -> Router<Shared> {
     Router::new()
-        .route("/api/conflicts/resolve", post(resolve))
-        .route("/api/conflicts/start-over", post(start_over))
-        .route("/api/conflicts/generated", post(generated_file))
-        .route("/api/conflicts/stage", post(stage))
-        .route("/api/conflicts/merge", post(start_merge))
-        .route("/api/conflicts/abort", post(abort_merge))
+        .route("/conflicts/resolve", post(resolve))
+        .route("/conflicts/start-over", post(start_over))
+        .route("/conflicts/generated", post(generated_file))
+        .route("/conflicts/stage", post(stage))
+        .route("/conflicts/merge", post(start_merge))
+        .route("/conflicts/abort", post(abort_merge))
 }
 
 /// Which of `paths` a tool writes, by the review's own answer: .gitattributes, the reader's
@@ -143,7 +144,7 @@ pub(super) struct ConflictPath {
     made: Option<resolve::Made>,
 }
 
-async fn unmerged(s: &Shared, path: &str) -> Result<Unmerged, super::api::ApiError> {
+async fn unmerged(s: &Shared, path: &str) -> Result<Unmerged, ApiError> {
     resolve::unmerged(&s.root)
         .await
         .into_iter()
@@ -151,12 +152,13 @@ async fn unmerged(s: &Shared, path: &str) -> Result<Unmerged, super::api::ApiErr
         .ok_or_else(|| fail(409, "This file is no longer in conflict."))
 }
 
-/// One unmerged path: its sides merged by lines, and who last changed it on each.
-pub(super) async fn file(State(s): State<Shared>, Query(query): Q) -> ApiResult {
+/// `conflict.file`: one unmerged path: its sides merged by lines, and who last changed it on
+/// each.
+pub(super) async fn file(s: Shared, input: PathInput) -> Result<ConflictFile, ApiError> {
     let operation = resolve::operation(&s.root)
         .await
         .ok_or_else(|| fail(409, "The merge ended outside nit."))?;
-    let path = unmerged(&s, q(&query, "path")).await?;
+    let path = unmerged(&s, &input.path).await?;
     let made_by_tool = generated(&s, std::slice::from_ref(&path.path)).await;
     let made_by_tool = made_by_tool.contains(&path.path);
     let file = resolve::file(&s.root, &operation, &path, made_by_tool).await;
@@ -166,20 +168,20 @@ pub(super) async fn file(State(s): State<Shared>, Query(query): Q) -> ApiResult 
         chunks
             .iter()
             .map(|c| match c {
-                Chunk::Same(same) => ConflictChunk::Same { same },
+                Chunk::Same(same) => ConflictChunk::Same { same: same.clone() },
                 Chunk::Conflict {
                     base,
                     ours,
                     theirs,
                     lines,
                 } => ConflictChunk::Conflict {
-                    base,
-                    ours,
-                    theirs,
+                    base: base.clone(),
+                    ours: ours.clone(),
+                    theirs: theirs.clone(),
                     lines: *lines,
                     rule: rules.next().and_then(Option::as_ref).map(|p| ConflictRule {
                         name: p.rule,
-                        text: &p.text,
+                        text: p.text.clone(),
                     }),
                 },
             })
@@ -190,25 +192,25 @@ pub(super) async fn file(State(s): State<Shared>, Query(query): Q) -> ApiResult 
         Some(_) if !made_by_tool => proposals::remade(&s.root, &path.path).await,
         _ => None,
     };
-    ok(ConflictFile {
-        path: &path.path,
+    Ok(ConflictFile {
         kind: path.kind(),
+        path: path.path,
         chunks,
         generated: made_by_tool,
         remade,
-        versions: file.versions.as_ref(),
-        seen: &file.seen,
-        last: &file.last,
+        versions: file.versions,
+        seen: file.seen,
+        last: file.last,
     })
 }
 
-/// One unmerged path (`/api/conflicts/file`). `chunks` is null when a side is missing or binary.
+/// One unmerged path (`conflict.file`). `chunks` is null when a side is missing or binary.
 #[derive(Debug, serde::Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
-pub(super) struct ConflictFile<'a> {
-    path: &'a str,
+pub(super) struct ConflictFile {
+    path: String,
     kind: UnmergedKind,
-    chunks: Option<Vec<ConflictChunk<'a>>>,
+    chunks: Option<Vec<ConflictChunk>>,
     /// A tool writes this file: its chunks are null, and it takes a side whole.
     generated: bool,
     /// Set when the file's own history says a tool writes it, though nothing calls it generated:
@@ -216,45 +218,44 @@ pub(super) struct ConflictFile<'a> {
     /// side had. A guess, for the reader to confirm.
     remade: Option<proposals::Remade>,
     /// Without `chunks`, what each side has instead: ours, theirs.
-    versions: Option<&'a [resolve::Version; 2]>,
+    versions: Option<[resolve::Version; 2]>,
     /// The working file as read: sent back with a write, which is refused if it changed.
-    seen: &'a str,
+    seen: String,
     /// The last commit that changed the path on each side: ours, theirs.
-    last: &'a [Option<resolve::Label>; 2],
+    last: [Option<resolve::Label>; 2],
 }
 
 /// A run of a merged file: lines the merge settles, or lines each side changed its own way.
 #[derive(Debug, serde::Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(untagged)]
-pub(super) enum ConflictChunk<'a> {
+pub(super) enum ConflictChunk {
     Same {
-        same: &'a str,
+        same: String,
     },
     Conflict {
-        base: &'a str,
-        ours: &'a str,
-        theirs: &'a str,
+        base: String,
+        ours: String,
+        theirs: String,
         /// Where the region starts (1-based) in the base, in ours and in theirs.
         lines: [usize; 3],
         /// What a rule resolves it to, when one applies: same, reformat, apart or entries.
-        rule: Option<ConflictRule<'a>>,
+        rule: Option<ConflictRule>,
     },
 }
 
 #[derive(Debug, serde::Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
-pub(super) struct ConflictRule<'a> {
+pub(super) struct ConflictRule {
     name: &'static str,
-    text: &'a str,
+    text: String,
 }
 
-/// What the result of a path nit resolved changes on each side.
-pub(super) async fn staged(State(s): State<Shared>, Query(query): Q) -> ApiResult {
-    let staged = resolve::staged(&s.root, q(&query, "path"))
+/// `conflict.staged`: what the result of a path nit resolved changes on each side.
+pub(super) async fn staged(s: Shared, input: PathInput) -> Result<resolve::Staged, ApiError> {
+    resolve::staged(&s.root, &input.path)
         .await
-        .map_err(|why| fail(409, why))?;
-    ok(staged)
+        .map_err(|why| fail(409, why))
 }
 
 /// The picture a side has (`side`, ours or theirs) of a path in conflict, or had of one resolved.
@@ -339,17 +340,22 @@ pub(super) async fn start_over(State(s): State<Shared>, Json(body): Json<Value>)
     ok(json!({"ok": true}))
 }
 
-/// What code can tell is wrong with a result before it is written.
-pub(super) async fn check(State(s): State<Shared>, Json(body): Json<Value>) -> ApiResult {
-    let path = unmerged(&s, body["path"].as_str().unwrap_or_default()).await?;
-    let (root, text) = (
-        s.root.clone(),
-        body["text"].as_str().unwrap_or_default().to_owned(),
-    );
+/// `conflict.check`: a result for an unmerged path, before it is written.
+#[derive(Debug, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "ConflictCheckInput"))]
+pub struct CheckInput {
+    pub path: String,
+    pub text: String,
+}
+
+/// `conflict.check`: what code can tell is wrong with a result before it is written.
+pub(super) async fn check(s: Shared, input: CheckInput) -> Result<Checks, ApiError> {
+    let path = unmerged(&s, &input.path).await?;
+    let (root, text) = (s.root.clone(), input.text);
     let checks = tokio::task::spawn_blocking(move || resolve::check(&root, &path, &text))
         .await
         .unwrap_or_default();
-    ok(checks)
+    Ok(checks)
 }
 
 #[cfg(test)]
@@ -398,22 +404,22 @@ mod tests {
     #[test]
     fn a_chunk_is_settled_lines_or_a_conflict() {
         let chunks = [
-            ConflictChunk::Same { same: "a\n" },
+            ConflictChunk::Same { same: "a\n".into() },
             ConflictChunk::Conflict {
-                base: "b\n",
-                ours: "c\n",
-                theirs: "d\n",
+                base: "b\n".into(),
+                ours: "c\n".into(),
+                theirs: "d\n".into(),
                 lines: [2, 2, 3],
                 rule: None,
             },
             ConflictChunk::Conflict {
-                base: "",
-                ours: "x\n",
-                theirs: "y\n",
+                base: String::new(),
+                ours: "x\n".into(),
+                theirs: "y\n".into(),
                 lines: [4, 4, 5],
                 rule: Some(ConflictRule {
                     name: "apart",
-                    text: "x\ny\n",
+                    text: "x\ny\n".into(),
                 }),
             },
         ];

@@ -142,17 +142,3 @@ function Failed({ reason }: { reason: string }) {
 const Title = ({ children }: { children: ReactNode }) => (
   <PopupTitle className="min-w-0 tabular-nums">{children}</PopupTitle>
 );
-
-const PROGRESS_EVERY_MS = 2000;
-
-/** While nit updates, asks how it goes: a page with no live connection hears of it no other way. */
-export function useUpdateProgress() {
-  const updates = useService(IUpdateService);
-  const updating = useStore((s) => s.updating !== null);
-  useEffect(() => {
-    if (!updating) return;
-    void updates.loadStatus();
-    const asking = disposableInterval(() => void updates.loadStatus(), PROGRESS_EVERY_MS);
-    return () => asking.dispose();
-  }, [updating, updates]);
-}

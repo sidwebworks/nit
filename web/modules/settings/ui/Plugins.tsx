@@ -31,15 +31,17 @@ const NO_REVIEW = "Run nit in a repository to see your plugins.";
 const commandsOf = (n: number) => `${n} command${n === 1 ? "" : "s"}`;
 
 /** The smallest plugin.lua there is, for the empty page. */
-const EXAMPLE = `return nit.plugin({
+const EXAMPLE = `local nit = require("nit")
+
+nit.plugin {
   name = "hello",
   version = "0.1.0",
-  commands = {
-    { id = "hello.say", title = "Say hello", run = function(ctx)
-      ctx:log("info", "hello")
-    end },
-  },
-})`;
+  description = "Says hello.",
+}
+
+nit.command("say", function(ctx)
+  ctx:log("info", "hello")
+end)`;
 
 /**
  * Asks for the plugins again, and in a review offers their commands again: a plugin turned on, off
@@ -137,7 +139,7 @@ function NoPlugins() {
         <div>
           <p className="text-body font-medium text-ink">No plugins yet</p>
           <p className="text-caption text-ink-3">
-            A plugin is a folder with a plugin.lua in it, in nit's plugins folder.
+            A plugin is a folder with plugin.lua in it, in nit's plugins folder.
           </p>
         </div>
       </div>

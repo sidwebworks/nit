@@ -43,9 +43,14 @@ test("a reload in Settings opens on Settings, with no review before it, and stay
   const held = new Promise<void>((resolve) => {
     answer = resolve;
   });
-  await page.route(/\/api\/review/, async (route) => {
-    await held;
-    await route.continue();
+  // The review is read over the page's connection: its requests wait there.
+  await page.routeWebSocket(/\/api\/v1\/events$/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage(async (message) => {
+      const frame = JSON.parse(String(message));
+      if (frame.type === "request" && String(frame.op).startsWith("review.")) await held;
+      server.send(message);
+    });
   });
 
   await page.goto(`${review}?file=pay.ts&panel=settings&page=connections`);

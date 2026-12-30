@@ -171,19 +171,52 @@ export type SchemasMatchTheWire = AllTrue<
 export const reasonOf = (error: unknown, otherwise = String(error)) =>
   error instanceof Error ? error.message : otherwise;
 
+/** The code a status has when the server names none (the contract's defaults). */
+const CODE_OF_STATUS: Record<number, string> = {
+  400: "bad_request",
+  401: "signed_out",
+  402: "locked",
+  403: "forbidden",
+  404: "not_found",
+  409: "conflict",
+  410: "gone",
+  412: "precondition_failed",
+  415: "unsupported_media_type",
+  422: "unprocessable",
+  428: "precondition_required",
+  429: "rate_limited",
+  500: "internal",
+  502: "upstream_failed",
+  503: "unavailable",
+  504: "upstream_timeout",
+};
+
+/** The statuses that are transient when the server doesn't say. */
+const TRANSIENT_STATUSES = new Set([408, 429, 502, 503, 504]);
+
+export const codeOfStatus = (status: number) => CODE_OF_STATUS[status] ?? (status >= 500 ? "internal" : "bad_request");
+export const isTransientStatus = (status: number) => TRANSIENT_STATUSES.has(status);
+
 /** nit's server answered a request with an error: its reason, and for a report, what was asked of it. */
 export class Refused extends Error {
   readonly _tag = "Refused";
+  /** The problem's stable code: `review_changed`, `agent_busy`. */
+  readonly code: string;
+  /** The same request may succeed later. */
+  readonly isTransient: boolean;
   constructor(
     message: string,
-    /** The request, without what was asked about: `GET /api/file`. */
+    /** The request, without what was asked about: `GET /api/v1/reviews/file`, or an operation's name. */
     readonly asked: string,
     readonly status: number,
     /** It needs GitHub, and no sign-in was found. */
     readonly signedOut = false,
+    problem: { code?: string; isTransient?: boolean } = {},
   ) {
     super(message);
     this.name = "Refused";
+    this.code = problem.code ?? codeOfStatus(status);
+    this.isTransient = problem.isTransient ?? isTransientStatus(status);
   }
 }
 
@@ -196,6 +229,34 @@ export class Locked extends Error {
   ) {
     super(message);
   }
+}
+
+/**
+ * The licence state a `locked` problem carries. Read as a string, or as `{ locked }` as older
+ * answers had it.
+ */
+const lockedReason = (locked: unknown): string => {
+  if (typeof locked === "string") return locked;
+  const inner = (locked as { locked?: unknown } | null | undefined)?.locked;
+  return typeof inner === "string" ? inner : "";
+};
+
+/**
+ * Why the server didn't do what it was asked, from its problem (`application/problem+json`, the
+ * same over HTTP and in a WebSocket frame): `code` is what code reads, `detail` is for people.
+ * `status` is the HTTP status, for a body that isn't a problem at all (a proxy's page, an empty
+ * answer), so every field is read as possibly missing.
+ */
+export function refusalOf(status: number, body: unknown, asked: string): Refused | Locked {
+  const problem = (body !== null && typeof body === "object" ? body : {}) as Partial<Nit.Problem>;
+  const said = typeof problem.status === "number" ? problem.status : status;
+  const message = problem.detail || problem.title || `HTTP ${said}`;
+  if (said === 402 || problem.code === "locked")
+    return new Locked(problem.detail || "AI features are part of nit Pro.", lockedReason(problem.locked));
+  return new Refused(message, asked, said, problem.signedOut === true, {
+    code: problem.code,
+    isTransient: problem.isTransient,
+  });
 }
 
 /** What was asked reads GitHub, and nit isn't signed in to it. */
@@ -215,10 +276,20 @@ export const rememberAsked = (error: unknown, asked: string) => {
 export const askedOf = (error: unknown) =>
   error instanceof Refused ? error.asked : error instanceof Error ? (unanswered.get(error) ?? null) : null;
 
+/** The page's connection to nit's server (`events.ts`) couldn't be opened, so what it asked wasn't sent. */
+export class NotConnected extends Error {
+  constructor() {
+    super("nit didn't answer: the page couldn't connect to it.");
+    this.name = "NotConnected";
+  }
+}
+
 /**
- * The page couldn't reach nit's server: a request that failed, or a part of the page that didn't
- * load (as Chrome, Firefox and Safari each say it). Anything else broke in the page itself.
+ * The page couldn't reach nit's server: a request that failed, its connection that didn't open, or
+ * a part of the page that didn't load (as Chrome, Firefox and Safari each say it). Anything else
+ * broke in the page itself.
  */
 export const isUnreachable = (error: unknown) =>
-  error instanceof TypeError &&
-  /failed to fetch|networkerror|load failed|dynamically imported module|module script failed/i.test(error.message);
+  error instanceof NotConnected ||
+  (error instanceof TypeError &&
+    /failed to fetch|networkerror|load failed|dynamically imported module|module script failed/i.test(error.message));

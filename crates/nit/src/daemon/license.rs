@@ -1,6 +1,5 @@
 //! The licence, as the page shows and changes it, and the daily check that it still stands.
 
-use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -63,13 +62,13 @@ async fn license_reply(d: Arc<Daemon>) -> Response {
     }
 }
 
-/// Which edition this nit is. `?check` asks Dodo about the key now, not at the next daily check:
-/// Settings' Check again, so a subscription renewed a minute ago turns Pro back on at once.
+/// Which edition this nit is. `?fresh=1` asks Dodo about the key now, not at the next daily
+/// check: Settings' Check again, so a subscription renewed a minute ago turns Pro back on at once.
 pub(super) async fn license_status(
     State(d): State<Arc<Daemon>>,
-    Query(query): Query<HashMap<String, String>>,
+    Query(fresh): Query<crate::server::Fresh>,
 ) -> Response {
-    if query.contains_key("check") {
+    if fresh.asked() {
         d.license.validate(true).await;
     }
     license_reply(d).await

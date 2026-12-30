@@ -1,10 +1,9 @@
 //! The context store, for this review: the agents' tool answers nit keeps (by everything an
 //! answer rests on, so one is given again only for the same code read the same way), and the
 //! programs agents ran over the tools (`execute`). Settings shows both and forgets them
-//! (`/api/context`). They stay in nit's store on this machine, by repository.
+//! (`/context`). They stay in nit's store on this machine, by repository.
 
 use axum::extract::State;
-use axum::Json;
 use nit_ai::tools::execute::Executed;
 use nit_app::term;
 use nit_app::types::now_ms;
@@ -83,13 +82,16 @@ pub(super) async fn context(State(s): State<Shared>) -> ApiResult {
 }
 
 /// Forgets the kept answers, `{"what": "programs"}` the programs agents ran instead.
-pub(super) async fn forget(State(s): State<Shared>, body: Option<Json<Value>>) -> ApiResult {
+/// `DELETE /context/{what}`: forgets the kept `answers`, or the `programs` agents ran.
+pub(super) async fn forget(
+    State(s): State<Shared>,
+    axum::extract::Path(what): axum::extract::Path<String>,
+) -> ApiResult {
     let repo = repo_key(&s);
-    let programs = body.is_some_and(|Json(b)| b["what"] == "programs");
-    if programs {
-        s.store.forget_executions(&repo).map_err(internal)?;
-    } else {
-        s.store.forget_facts(&repo).map_err(internal)?;
+    match what.as_str() {
+        "programs" => s.store.forget_executions(&repo).map_err(internal)?,
+        "answers" => s.store.forget_facts(&repo).map_err(internal)?,
+        _ => return Err(super::api::fail(404, "only answers and programs are kept")),
     }
     ok(json!({"ok": true}))
 }

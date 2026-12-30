@@ -9,18 +9,20 @@ use axum::response::IntoResponse;
 use serde_json::json;
 
 use super::api::{fail, ok, q, ApiError, ApiResult, Q};
+use super::ops::SidesInput;
 use super::state::{AppState, Shared};
 use nit_app::types::FileContents;
 use nit_code::pixeldiff::{self, Unreadable};
 use nit_repo::git;
 
-pub(super) async fn file(State(s): State<Shared>, Query(query): Q) -> ApiResult {
-    let (path, prev) = s.sides_in(&query)?;
+/// `file.read`: a file's text on both sides.
+pub(super) async fn file(s: Shared, input: SidesInput) -> Result<FileContents, ApiError> {
+    let (path, prev) = input.sides(&s)?;
     // Worded as JavaScript's String(error) worded it.
     let old = git::read_at_ref(&s.root, &s.merge_base(), prev)
         .await
         .map_err(|e| fail(400, format!("Error: {e}")))?;
-    ok(FileContents {
+    Ok(FileContents {
         old,
         new: git::read_working(&s.root, path).await,
     })
@@ -71,28 +73,42 @@ async fn side_bytes(s: &AppState, old: bool, path: &str) -> Result<Option<Vec<u8
 }
 
 /// How large a file is on each side, in bytes; null on a side that doesn't have it.
-pub(super) async fn sizes(State(s): State<Shared>, Query(query): Q) -> ApiResult {
-    let (path, prev) = s.sides_in(&query)?;
-    let (old, new) = tokio::try_join!(side_bytes(&s, true, prev), side_bytes(&s, false, path))?;
-    let size = |bytes: Option<Vec<u8>>| bytes.map(|b| b.len());
-    ok(json!({"old": size(old), "new": size(new)}))
+#[derive(Debug, serde::Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct FileSizes {
+    old: Option<usize>,
+    new: Option<usize>,
 }
 
-/// What a lockfile's change does to its packages, both sides read as `sizes` reads them. Null
-/// when nit doesn't read the file, or a side doesn't parse: its lines are shown instead.
-pub(super) async fn lockfile(State(s): State<Shared>, Query(query): Q) -> ApiResult {
-    let (path, prev) = s.sides_in(&query)?;
+/// `file.sizes`.
+pub(super) async fn sizes(s: Shared, input: SidesInput) -> Result<FileSizes, ApiError> {
+    let (path, prev) = input.sides(&s)?;
+    let (old, new) = tokio::try_join!(side_bytes(&s, true, prev), side_bytes(&s, false, path))?;
+    let size = |bytes: Option<Vec<u8>>| bytes.map(|b| b.len());
+    Ok(FileSizes {
+        old: size(old),
+        new: size(new),
+    })
+}
+
+/// `file.lockfile`: what a lockfile's change does to its packages, both sides read as `sizes`
+/// reads them. Null when nit doesn't read the file, or a side doesn't parse: its lines are shown
+/// instead.
+pub(super) async fn lockfile(
+    s: Shared,
+    input: SidesInput,
+) -> Result<Option<nit_repo::lockfile::Changes>, ApiError> {
+    let (path, prev) = input.sides(&s)?;
     if !nit_repo::lockfile::is_lockfile(path) {
-        return ok(json!(null));
+        return Ok(None);
     }
     let (old, new) = tokio::try_join!(side_bytes(&s, true, prev), side_bytes(&s, false, path))?;
     let path = path.to_owned();
-    let changes = tokio::task::spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || {
         nit_repo::lockfile::changes(&path, old.as_deref(), new.as_deref())
     })
     .await
-    .map_err(|e| fail(500, e.to_string()))?;
-    ok(json!(changes))
+    .map_err(|e| fail(500, e.to_string()))
 }
 
 pub(super) async fn image(State(s): State<Shared>, Query(query): Q) -> ApiResult {

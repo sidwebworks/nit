@@ -1,10 +1,9 @@
 //! The search of the lines a change removed: the one part of the base a search of the folder
 //! can't find, because they are no longer on disk.
 
-use axum::extract::{Query, State};
-use serde_json::json;
+use serde::Deserialize;
 
-use super::api::{ok, q, ApiResult, Q};
+use super::api::ApiError;
 use super::state::Shared;
 
 /// A line of the base the change removed: its file there, and its line there.
@@ -84,18 +83,36 @@ fn removed_lines(patch: &str, wanted: &regex::Regex, limit: usize) -> Vec<Remove
     found
 }
 
-/// The lines the change removed from the base that hold the text: what a search of the folder
-/// can't find, because they are no longer in it.
-pub(super) async fn search_removed(State(s): State<Shared>, Query(query): Q) -> ApiResult {
-    let text = q(&query, "q").trim();
+/// `search.removed`: text or an expression, with capitals exact or with `case` always.
+#[derive(Debug, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct RemovedInput {
+    pub q: String,
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional))]
+    pub regex: Option<bool>,
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional))]
+    pub case: Option<bool>,
+}
+
+/// `search.removed`: the lines the change removed from the base that hold the text: what a search
+/// of the folder can't find, because they are no longer in it. None for a query under 3 bytes or
+/// over 500.
+pub(super) async fn search_removed(
+    s: Shared,
+    input: RemovedInput,
+) -> Result<Vec<Removed>, ApiError> {
+    let text = input.q.trim();
     if text.len() < 3 || text.len() > 500 {
-        return ok(json!([]));
+        return Ok(Vec::new());
     }
-    let Some(wanted) = matcher(text, q(&query, "regex") == "1", q(&query, "case") == "1") else {
-        return ok(json!([]));
+    let regex = input.regex.unwrap_or(false);
+    let Some(wanted) = matcher(text, regex, input.case.unwrap_or(false)) else {
+        return Ok(Vec::new());
     };
     let patch = s.patch(false).await;
-    ok(json!(removed_lines(&patch, &wanted, 200)))
+    Ok(removed_lines(&patch, &wanted, 200))
 }
 
 #[cfg(test)]

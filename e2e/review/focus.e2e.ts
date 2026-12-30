@@ -54,9 +54,18 @@ test("Settings has the panes and focus mode: a pane put away stays so, and a rev
   await expect(setting("Open in focus mode")).toHaveAttribute("aria-checked", "true");
 
   // Focused from its first frame: no bar is there while it loads, only to go.
-  await page.route(/\/api\/(?!live)/, async (route) => {
-    await new Promise((resolve) => setTimeout(resolve, 1_500));
+  const late = () => new Promise((resolve) => setTimeout(resolve, 1_500));
+  await page.route(/\/api\/v1\//, async (route) => {
+    await late();
     await route.continue();
+  });
+  // The review is read over the page's connection: what it asks there is as late.
+  await page.routeWebSocket(/\/api\/v1\/events$/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage(async (message) => {
+      await late();
+      server.send(message);
+    });
   });
   await page.goto(review);
   const loading = await page.evaluate(() => ({

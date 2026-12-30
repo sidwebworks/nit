@@ -43,12 +43,12 @@ pub struct Desk {
     /// `comments` calls waiting for one now.
     waiting: usize,
     /// The comments you are still writing: not the agent's yet.
-    pub(super) writing: Writing,
+    pub(crate) writing: Writing,
 }
 
 /// The comments being written, by the page they are open in.
 #[derive(Default)]
-pub(super) struct Writing {
+pub(crate) struct Writing {
     by_page: HashMap<u64, Open>,
     pages: u64,
 }
@@ -61,13 +61,13 @@ struct Open {
 
 impl Writing {
     /// A number for a page that connected, to say what it has open under.
-    pub(super) fn page(&mut self) -> u64 {
+    pub(crate) fn page(&mut self) -> u64 {
         self.pages += 1;
         self.pages
     }
 
     /// All that `page` has open now, or closed with its last words not saved yet.
-    pub(super) fn says(&mut self, page: u64, ids: Vec<String>) {
+    pub(crate) fn says(&mut self, page: u64, ids: Vec<String>) {
         self.by_page.remove(&page);
         if !ids.is_empty() {
             self.by_page.insert(page, Open { ids, left: None });
@@ -75,7 +75,7 @@ impl Writing {
     }
 
     /// `page` closed, or lost its connection.
-    pub(super) fn left(&mut self, page: u64, now: Instant) {
+    pub(crate) fn left(&mut self, page: u64, now: Instant) {
         self.by_page.retain(|_, open| open.holds(now));
         if let Some(open) = self.by_page.get_mut(&page) {
             open.left = Some(now);

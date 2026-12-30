@@ -467,11 +467,15 @@ pub(super) fn with_file_comments(mut result: Posted, on_file: &[String]) -> Post
 ///
 /// A review nit starts is on `commit`, the pull request's newest as its lines were placed in: a
 /// push while they go doesn't move them onto other lines.
+///
+/// `posted` is told each comment's id as soon as GitHub took it, before the next is sent: a
+/// draft removed then is never posted a second time, however the rest of the post ends.
 pub(super) async fn post(
     c: &Ctx,
     review: &Review,
     single: bool,
     commit: Option<&str>,
+    posted: &(dyn Fn(&str) + Sync),
 ) -> Result<Posted, ApiError> {
     let mut v = c.vars();
     v["author"] = json!(c.viewer);
@@ -518,12 +522,12 @@ pub(super) async fn post(
         .iter()
         .map(|d| async move { (d.id.as_str(), add_comment(c, review_id, d).await) })
         .collect();
-    let outcomes: Vec<(&str, Result<bool, ApiError>)> =
-        stream::iter(tasks).buffer_unordered(4).collect().await;
+    let mut outcomes = stream::iter(tasks).buffer_unordered(4);
     let mut result = Posted::default();
-    for (id, outcome) in outcomes {
+    while let Some((id, outcome)) = outcomes.next().await {
         match outcome {
             Ok(as_file) => {
+                posted(id);
                 if as_file {
                     result.as_file_comments.push(id.to_owned());
                 }
@@ -570,6 +574,7 @@ pub(super) async fn send(
     root: &Path,
     review: Review,
     single: bool,
+    posted: &(dyn Fn(&str) + Sync),
 ) -> Result<Posted, ApiError> {
     let (owner, name, number) = (&c.repo.owner, &c.repo.name, c.pr.number);
     // Not the head this review connected at: placed in that one, lines could be off by a push.
@@ -582,7 +587,7 @@ pub(super) async fn send(
     let mut result = if single && placed.review.comments.is_empty() {
         Posted::default()
     } else {
-        post(c, &placed.review, single, head.as_deref()).await?
+        post(c, &placed.review, single, head.as_deref(), posted).await?
     };
     result.unchecked = placed.unchecked;
     Ok(with_file_comments(result, &placed.on_file))

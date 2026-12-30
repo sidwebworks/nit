@@ -11,12 +11,14 @@ mod conflicts;
 mod context;
 mod desk;
 mod drafts;
+pub mod event_log;
 mod github;
+pub(crate) mod idempotency;
 pub mod intel;
 pub(crate) mod languages;
 mod learned;
-mod live;
 pub mod marks;
+pub mod ops;
 mod page;
 pub mod people;
 mod plugins;
@@ -34,6 +36,7 @@ pub(crate) mod typescript;
 pub mod watch;
 
 use std::future::Future;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use axum::extract::Request;
@@ -42,7 +45,7 @@ use axum::response::IntoResponse;
 use axum::routing::{delete, get, post, put};
 use axum::Router;
 
-pub use api::{fail, internal, ok, told, ApiError, ApiResult};
+pub use api::{fail, internal, ok, ApiError, ApiResult, Fresh, Problem};
 pub use code::intel;
 pub use page::{asset, boot_script, editor_theme, index, panel};
 pub use rating::{kept as kept_rating, rated};
@@ -75,97 +78,88 @@ pub fn router(state: Shared) -> Router {
 }
 
 /// [`router`], where `is_copy` says whether the review is in nit's copy of a repository.
+///
+/// The review's API is at `/api/…` here: the daemon hands it `/api/v1/reviews/<id>/…` with that
+/// prefix put in its place (`daemon/routes.rs`). Anything else is the page, at `/r/<id>/…`.
 fn routes<F>(state: Shared, is_copy: F) -> Router
 where
     F: Fn() -> bool + Clone + Send + Sync + 'static,
 {
     Router::new()
-        .route("/api/review", get(review::review))
-        .route("/api/review/parts", get(review::patch_parts))
-        .route("/api/viewed-text", get(review::viewed_text))
-        .route("/api/file", get(sides::file))
-        .route("/api/image", get(sides::image))
-        .route("/api/sizes", get(sides::sizes))
-        .route("/api/lockfile", get(sides::lockfile))
-        .route("/api/image-diff", get(sides::image_diff))
-        .route("/api/drafts", put(drafts::save_draft))
-        .route("/api/drafts/{id}", delete(drafts::delete_draft))
-        .route("/api/drafts/{id}/reply", post(desk::reply))
-        .route("/api/drafts/{id}/changes", get(desk::changes))
-        .route("/api/desk", get(desk::state))
-        .route("/api/boot.js", get(page::boot_js))
-        .route("/api/editor-theme", get(page::editor_theme))
-        .route("/api/symbols", get(code::symbols))
-        .route("/api/files", get(code::files))
-        .route("/api/files/all", get(code::all_files))
-        .route("/api/commits", get(code::commits))
-        .route("/api/commits/sizes", get(code::commit_sizes))
-        .route("/api/commits/patch", get(code::commit_patch))
-        .route("/api/blame", get(code::blame))
-        .route("/api/token-diff", get(code::token_diff))
-        .route("/api/impact", get(code::impact))
-        .route("/api/rating", get(rating::rating))
-        .route("/api/merge", get(code::merge))
-        .route("/api/identifiers", get(code::identifiers))
-        .route("/api/definition", get(code::definition))
-        .route("/api/references", get(code::references))
-        .route("/api/hover", get(code::hover))
-        .route("/api/package", get(code::package))
-        .route("/api/intel/status", get(intel::intel_status))
-        .route("/api/introduced", get(intel::introduced_route))
-        .route("/api/intel/switch", post(intel::intel_switch))
-        .route("/api/intel/install", post(intel::intel_install))
-        .route("/api/outside", get(code::outside))
-        .route("/api/type-definition", get(code::type_definition))
-        .route("/api/implementations", get(code::implementations))
-        .route("/api/callers", get(code::callers))
-        .route("/api/search", get(code::search))
-        .route("/api/search/removed", get(search::search_removed))
-        .route("/api/github", get(github::github_state))
-        .route("/api/github/review", post(github::github_review))
-        .route(
-            "/api/github/threads/{id}/resolve",
-            post(github::github_resolve),
-        )
-        .route(
-            "/api/learned",
-            get(learned::learned).delete(learned::forget),
-        )
-        .route(
-            "/api/context",
-            get(context::context).delete(context::forget),
-        )
-        .route("/api/asks", get(drafts::asks))
-        .route("/api/asks/{id}", delete(drafts::delete_ask))
-        .route("/api/live", get(live::live))
-        .route("/api/open-in-editor", post(settings::open_in_editor))
-        .route("/api/reveal", post(settings::reveal))
-        .route("/api/viewed", post(review::set_viewed))
-        .merge(settings::routes())
-        .merge(languages::routes())
-        .merge(agent::routes())
-        .merge(conflicts::routes())
-        .merge(people::routes())
-        .merge(plugins::routes())
-        .merge(security::routes())
-        .merge(writing(is_copy))
+        .nest("/api", api(&state, is_copy))
+        .route("/mcp/{token}", axum::routing::any(agent::mcp))
         .fallback(get(page::page))
         .with_state(state)
 }
 
-/// What changes the folder under review: its files, its git state or its packages. A route that
-/// writes goes here, so a review in nit's copy of a repository refuses it.
-fn writing<F>(is_copy: F) -> Router<Shared>
+/// The review's resources (`plans/http-api-v1.md`). What the page asks while it reads the review
+/// is not here: it goes over `/api/v1/events` ([`ops`]).
+fn api<F>(state: &Shared, is_copy: F) -> Router<Shared>
 where
     F: Fn() -> bool + Clone + Send + Sync + 'static,
 {
-    let routes = Router::new()
-        .route("/api/drafts/{id}/apply", post(drafts::apply_suggestion))
-        .route("/api/revert", post(drafts::revert_change))
-        .route("/api/packages/install", post(intel::install_packages))
+    Router::new()
+        .route("/desk", get(desk::state))
+        .route("/image", get(sides::image))
+        .route("/image-diff", get(sides::image_diff))
+        .route(
+            "/drafts/{id}",
+            put(drafts::save_draft).delete(drafts::delete_draft),
+        )
+        .route("/drafts/{id}/changes", get(desk::changes))
+        .route("/intel/status", get(intel::intel_status))
+        .route("/intel/servers/{id}/enabled", put(intel::intel_switch))
+        .route("/intel/servers/{id}/install", post(intel::intel_install))
+        .route("/github", get(github::github_state))
+        .route("/github/threads/{id}/resolved", put(github::github_resolve))
+        .route("/learned", get(learned::learned).delete(learned::forget))
+        .route("/learned/dismissals", delete(learned::forget_dismissals))
+        .route("/context", get(context::context))
+        .route("/context/{what}", delete(context::forget))
+        .route("/asks", get(drafts::asks))
+        .route("/asks/{id}", delete(drafts::delete_ask))
+        .route("/open-in-editor", post(settings::open_in_editor))
+        .route("/reveal", post(settings::reveal))
+        .route("/viewed", put(review::set_viewed))
+        .merge(settings::routes())
+        .merge(languages::routes())
+        .merge(agent::routes())
+        .merge(conflicts::routes())
+        .merge(plugins::routes())
+        .merge(security::routes())
+        .merge(keyed(state, keyed_routes()))
+        .merge(read_only_where(keyed(state, writing()), is_copy))
+        .fallback(|| async { fail(404, "nit has no such API route").into_response() })
+}
+
+/// What starts work or posts somewhere: each needs an `Idempotency-Key`, so an answer lost on
+/// the way can be asked for again without doing the work twice ([`idempotency`]).
+fn keyed_routes() -> Router<Shared> {
+    Router::new()
+        .route("/drafts/{id}/replies", post(desk::reply))
+        .route("/github/reviews", post(github::github_review))
+        .merge(agent::keyed_routes())
+        .merge(plugins::keyed_routes())
+        .merge(security::keyed_routes())
+}
+
+fn keyed(state: &Shared, routes: Router<Shared>) -> Router<Shared> {
+    routes.route_layer(middleware::from_fn_with_state(
+        Arc::clone(state),
+        idempotency::guard::<Shared>,
+    ))
+}
+
+/// What changes the folder under review: its files, its git state or its packages. A route that
+/// writes goes here, so a review in nit's copy of a repository refuses it ([`read_only_where`]),
+/// before its key is looked at.
+fn writing() -> Router<Shared> {
+    Router::new()
+        .route("/drafts/{id}/apply", post(drafts::apply_suggestion))
+        .route("/reverts", post(drafts::revert_change))
+        .route("/packages/install", post(intel::install_packages))
         .merge(agent::writing_routes())
-        .merge(conflicts::writing_routes());
-    read_only_where(routes, is_copy)
+        .merge(conflicts::writing_routes())
 }
 
 /// A review in nit's copy of a repository (`nit_repo::copies`) is for reading: `routes` are
@@ -183,6 +177,7 @@ where
                     403,
                     "This is nit's copy of the repository, for reading: nothing is written in it. Clone the repository to change it.",
                 )
+                .code("read_only_copy")
                 .into_response();
             }
             next.run(req).await
@@ -194,7 +189,9 @@ where
 mod tests {
     use super::*;
     use axum::body::Body;
+    use axum::http::header;
     use nit_repo::git;
+    use serde_json::{json, Value};
     use tower::ServiceExt;
 
     /// A repository with `a.txt`, and `out`: a link to a folder beside it, outside it.
@@ -218,45 +215,70 @@ mod tests {
         root
     }
 
-    async fn status(routes: &Router, request: Request) -> u16 {
-        routes
-            .clone()
-            .oneshot(request)
+    async fn answer(routes: &Router, request: Request) -> (u16, Value) {
+        let response = routes.clone().oneshot(request).await.unwrap();
+        let status = response.status().as_u16();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
             .await
-            .unwrap()
-            .status()
-            .as_u16()
+            .unwrap();
+        (
+            status,
+            serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+        )
     }
 
     fn get(uri: &str) -> Request {
         Request::get(uri).body(Body::empty()).unwrap()
     }
 
+    fn post(uri: &str) -> Request {
+        Request::post(uri)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from("{}"))
+            .unwrap()
+    }
+
+    /// What request `op` answers for the review `s`: its output, or its problem's status.
+    async fn ask(s: &Shared, op: &str, input: Value) -> Result<Value, u16> {
+        let found = ops::REVIEW.get(op).unwrap_or_else(|| panic!("no {op}"));
+        found
+            .run(Arc::clone(s), input, Arc::new(nit_app::progress::unsaid))
+            .await
+            .map_err(|e| e.status.as_u16())
+    }
+
     #[tokio::test]
     async fn a_file_is_read_only_from_inside_the_repository() {
         let dir = tempfile::tempdir().unwrap();
         let root = repository(dir.path()).await;
-        let routes = router(state::for_tests(&root, dir.path()).await);
-        assert_eq!(status(&routes, get("/api/file?path=a.txt")).await, 200);
+        let s = state::for_tests(&root, dir.path()).await;
+        assert!(ask(&s, "file.read", json!({"path": "a.txt"})).await.is_ok());
         for prev in ["out/secret.txt", "../outside/secret.txt", "/etc/hosts"] {
-            let asked = get(&format!("/api/file?path=a.txt&prev={prev}"));
-            assert_eq!(status(&routes, asked).await, 400, "prev={prev}");
+            let asked = ask(&s, "file.read", json!({"path": "a.txt", "prev": prev})).await;
+            assert_eq!(asked, Err(400), "prev={prev}");
         }
-        let asked = get("/api/file?path=out/secret.txt");
-        assert_eq!(status(&routes, asked).await, 400);
+        let asked = ask(&s, "file.read", json!({"path": "out/secret.txt"})).await;
+        assert_eq!(asked, Err(400));
     }
 
     #[tokio::test]
     async fn the_base_side_is_read_only_from_inside_the_repository() {
         let dir = tempfile::tempdir().unwrap();
         let root = repository(dir.path()).await;
-        let routes = router(state::for_tests(&root, dir.path()).await);
-        assert_eq!(status(&routes, get("/api/symbols?path=a.txt")).await, 200);
+        let s = state::for_tests(&root, dir.path()).await;
+        let routes = router(Arc::clone(&s));
+        assert!(ask(&s, "file.symbols", json!({"path": "a.txt"}))
+            .await
+            .is_ok());
         for prev in ["out/secret.txt", "../outside/secret.txt", "/etc/hosts"] {
-            let asked = get(&format!("/api/symbols?path=a.txt&prev={prev}"));
-            assert_eq!(status(&routes, asked).await, 400, "symbols prev={prev}");
+            let asked = ask(&s, "file.symbols", json!({"path": "a.txt", "prev": prev})).await;
+            assert_eq!(asked, Err(400), "symbols prev={prev}");
             let asked = get(&format!("/api/image-diff?path=a.png&prev={prev}.png"));
-            assert_eq!(status(&routes, asked).await, 400, "image diff prev={prev}");
+            assert_eq!(
+                answer(&routes, asked).await.0,
+                400,
+                "image diff prev={prev}"
+            );
         }
     }
 
@@ -265,17 +287,66 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = repository(dir.path()).await;
         let routes = routes(state::for_tests(&root, dir.path()).await, || true);
-        // One of each kind of route that writes.
+        // One of each kind of route that writes: refused before its key is looked at.
         for path in [
             "/api/drafts/x/apply",
-            "/api/revert",
+            "/api/reverts",
             "/api/packages/install",
             "/api/agent/apply",
             "/api/conflicts/resolve",
         ] {
-            let asked = Request::post(path).body(Body::empty()).unwrap();
-            assert_eq!(status(&routes, asked).await, 403, "{path}");
+            let (status, problem) = answer(&routes, post(path)).await;
+            assert_eq!(status, 403, "{path}");
+            assert_eq!(problem["code"], "read_only_copy", "{path}");
         }
-        assert_eq!(status(&routes, get("/api/file?path=a.txt")).await, 200);
+        assert_eq!(answer(&routes, get("/api/desk")).await.0, 200);
+    }
+
+    #[tokio::test]
+    async fn what_starts_work_needs_a_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = repository(dir.path()).await;
+        let routes = router(state::for_tests(&root, dir.path()).await);
+        for path in [
+            "/api/drafts/x/apply",
+            "/api/github/reviews",
+            "/api/plugins/runs",
+            "/api/security/scans",
+            "/api/coreview",
+        ] {
+            let (status, problem) = answer(&routes, post(path)).await;
+            assert_eq!(status, 400, "{path}");
+            assert_eq!(problem["code"], "idempotency_key_required", "{path}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_api_answers_with_problems_and_the_page_elsewhere() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = repository(dir.path()).await;
+        let routes = router(state::for_tests(&root, dir.path()).await);
+        // A route that moved to `/api/v1/events` is not here any more, and says so as JSON.
+        let (status, problem) = answer(&routes, get("/api/file?path=a.txt")).await;
+        assert_eq!((status, &problem["code"]), (404, &json!("not_found")));
+        // Marking a file viewed says which patch the page read.
+        let viewed = Request::put("/api/viewed")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(r#"{"paths":["a.txt"],"viewed":true}"#))
+            .unwrap();
+        let (status, problem) = answer(&routes, viewed).await;
+        assert_eq!(
+            (status, &problem["code"]),
+            (428, &json!("precondition_required"))
+        );
+        let viewed = Request::put("/api/viewed")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::IF_MATCH, "\"not-the-patch\"")
+            .body(Body::from(r#"{"paths":["a.txt"],"viewed":true}"#))
+            .unwrap();
+        let (status, problem) = answer(&routes, viewed).await;
+        assert_eq!((status, &problem["code"]), (412, &json!("review_changed")));
+        // The page itself.
+        let page = routes.clone().oneshot(get("/")).await.unwrap();
+        assert_ne!(page.status(), 404);
     }
 }

@@ -1,5 +1,5 @@
 import { chmodSync } from "node:fs";
-import { expect, onRequest, test } from "../test.ts";
+import { expect, onRequest, problem, test } from "../test.ts";
 
 test("a setting nit can't save goes back and says why, and Try again saves it once it can", async ({
   shop,
@@ -34,10 +34,10 @@ test("a switch moves at once and stays while nit saves it, and one nit can't sav
   await shop.open({ "a.ts": "a\n" }, { "a.ts": "b\n" });
   let saves = 0;
   let isRefused = false;
-  await onRequest(page, "PUT", "**/api/config", async (route) => {
+  await onRequest(page, "PUT", "**/api/v1/config/*", async (route) => {
     saves++;
     await new Promise((resolve) => setTimeout(resolve, 600));
-    if (isRefused) await route.fulfill({ status: 500, json: { error: "The disk is full" } });
+    if (isRefused) await route.fulfill(problem(500, "The disk is full", "internal"));
     else await route.continue();
   });
   await page.goto(`${nit.url}/settings?page=mcp`);

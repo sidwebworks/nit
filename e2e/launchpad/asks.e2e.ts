@@ -1,14 +1,28 @@
 import type { Page } from "@playwright/test";
-import { expect, onRequest, test } from "../test.ts";
+import { expect, onRequest, problem, test } from "../test.ts";
 
-/** What the page asks nit from now on, as "GET /api/config", without which review it was about. */
+/** What the page asks nit from now on, as "GET /api/v1/config", without which review it was about. */
 async function asked(page: Page) {
   const all: string[] = [];
-  await page.route(/\/api\//, async (route) => {
-    all.push(`${route.request().method()} ${new URL(route.request().url()).pathname.replace(/^\/r\/[^/]+/, "")}`);
+  await page.route(/\/api\/v1\//, async (route) => {
+    const path = new URL(route.request().url()).pathname.replace(/^\/api\/v1\/reviews\/[^/]+/, "/api/v1/reviews/*");
+    all.push(`${route.request().method()} ${path}`);
     await route.continue();
   });
   return all;
+}
+
+/** The frames the page sends on its connection (`/api/v1/events`), passed on to nit. */
+async function framesSent(page: Page) {
+  const frames: { type: string; topic?: string }[] = [];
+  await page.routeWebSocket(/\/api\/v1\/events$/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((message) => {
+      frames.push(JSON.parse(String(message)));
+      server.send(message);
+    });
+  });
+  return frames;
 }
 
 /** Those asked for more than once: what a route loaded, its page must draw with. */
@@ -24,14 +38,14 @@ test("home and Settings ask nit for each thing they show once", async ({ shop, n
   await expect(row).toHaveAttribute("data-ready", "true");
   await new Promise((resolve) => setTimeout(resolve, 600));
   expect(twice(all)).toEqual([]);
-  expect(all).toContain("GET /api/launchpad");
+  expect(all).toContain("GET /api/v1/launchpad");
 
   all.length = 0;
   await page.goto(new URL("/settings", nit.url).href);
   await expect(page.getByRole("heading", { name: "Appearance" }).first()).toBeVisible();
   await new Promise((resolve) => setTimeout(resolve, 600));
   expect(twice(all)).toEqual([]);
-  expect(all).toContain("GET /api/config");
+  expect(all).toContain("GET /api/v1/config");
 });
 
 test("a review that couldn't be archived stays listed, says why, and Try again archives it", async ({
@@ -43,8 +57,8 @@ test("a review that couldn't be archived stays listed, says why, and Try again a
   const row = page.locator(`a[href$="${new URL(page.url()).pathname}"]`);
   await page.goto(nit.url);
   let refusals = 1;
-  await onRequest(page, "POST", "**/api/launchpad/*/archive", async (route) => {
-    if (refusals-- > 0) await route.fulfill({ status: 500, json: { error: "The disk is full" } });
+  await onRequest(page, "PUT", "**/api/v1/launchpad/*/archived", async (route) => {
+    if (refusals-- > 0) await route.fulfill(problem(500, "The disk is full", "internal"));
     else await route.continue();
   });
   await row.hover();
@@ -63,30 +77,23 @@ test("a review drawn ahead of a click tells nit nothing until it is seen", async
   await page.goto(nit.url);
   // The browser driver draws no page ahead: this is what such a page sees.
   await page.addInitScript(() => {
-    const page = window as typeof window & { isAhead: boolean; sockets: number };
+    const page = window as typeof window & { isAhead: boolean };
     page.isAhead = true;
-    page.sockets = 0;
     Object.defineProperty(document, "prerendering", { get: () => page.isAhead });
-    const Real = window.WebSocket;
-    window.WebSocket = class extends Real {
-      constructor(url: string | URL) {
-        super(url);
-        page.sockets++;
-      }
-    };
   });
-  const sockets = () => page.evaluate(() => (window as typeof window & { sockets: number }).sockets);
   const all = await asked(page);
+  const frames = await framesSent(page);
   await page.goto(review);
   await expect(page.locator("diffs-container").first()).toBeVisible();
+  // The review is read over the page's connection; nothing else is said on it, nor sent.
   expect(all.filter((a) => !a.startsWith("GET"))).toEqual([]);
-  expect(await sockets()).toBe(0);
+  expect(frames.filter((f) => f.type !== "request")).toEqual([]);
 
   await page.evaluate(() => {
     (window as typeof window & { isAhead: boolean }).isAhead = false;
     document.dispatchEvent(new Event("prerenderingchange"));
     return null;
   });
-  await expect.poll(sockets).toBe(1);
-  expect(all).toContain("POST /api/focus");
+  await expect.poll(() => frames.some((f) => f.type === "presence")).toBe(true);
+  await expect.poll(() => frames.some((f) => f.type === "subscribe" && f.topic?.startsWith("review:"))).toBe(true);
 });

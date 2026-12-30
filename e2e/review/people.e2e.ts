@@ -95,7 +95,8 @@ test("inline blame says who last changed a run of lines, and its commit is a cli
   // The words are drawn, not text: copying the line leaves them out.
   expect(await line.textContent()).toBe("TWO");
 
-  // The pointer on the words shows the commit; a click shows it among the review's commits.
+  // The pointer on the words shows the commit; a click opens the commit in a popover, which can
+  // show it among the review's commits without leaving this page.
   const end = await line.evaluate((row) => {
     const text = document.createRange();
     text.selectNodeContents(row);
@@ -104,9 +105,32 @@ test("inline blame says who last changed a run of lines, and its commit is a cli
   });
   await page.mouse.move(end.x + 50, end.y);
   const card = page.getByRole("tooltip");
-  await expect(card).toContainText("click to show it in Commits");
+  await expect(card).toContainText("click for the commit");
   await page.mouse.click(end.x + 50, end.y);
+  const commit = page.getByRole("dialog", { name: /^Commit / });
+  await expect(commit).toBeVisible();
+  await expect(commit).toContainText("a.ts");
+  const path = new URL(page.url()).pathname;
+  await commit.getByRole("button", { name: "Show in Commits" }).click();
   await expect(page.getByRole("region", { name: "Commits" })).toBeVisible();
+  expect(new URL(page.url()).pathname).toBe(path);
+
+  // A line from before the change names a commit this review doesn't list: its popover offers
+  // to review it alone, and opening the popover doesn't leave the page.
+  await page.getByRole("tab", { name: /^Files/ }).click();
+  const oldEnd = await newLine(page, 3).evaluate((row) => {
+    const text = document.createRange();
+    text.selectNodeContents(row);
+    const box = [...text.getClientRects()].at(-1)!;
+    return { x: box.right, y: box.top + box.height / 2 };
+  });
+  await page.mouse.move(oldEnd.x + 50, oldEnd.y);
+  await page.mouse.click(oldEnd.x + 50, oldEnd.y);
+  const before = page.getByRole("dialog", { name: /^Commit / });
+  await expect(before.getByRole("button", { name: "Review it alone" })).toBeVisible();
+  expect(new URL(page.url()).pathname).toBe(path);
+  await page.keyboard.press("Escape");
+  await expect(before).toBeHidden();
 
   await page.goto(`${nit.url}/settings?page=diff`);
   await expect(page.getByRole("switch", { name: "Inline blame" })).toHaveAttribute("aria-checked", "true");

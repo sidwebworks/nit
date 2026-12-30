@@ -10,7 +10,8 @@ use axum::Json;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::api::{fail, internal, ok, q, ApiResult, Q};
+use super::api::{fail, internal, ok, q, ApiError, ApiResult, Q};
+use super::ops::NoInput;
 use super::servers::Lineup;
 use super::state::{AppState, Shared};
 use nit_app::conf::file::ConfigFile;
@@ -430,7 +431,6 @@ pub(super) async fn install_packages(State(s): State<Shared>) -> ApiResult {
 
 #[derive(Deserialize)]
 pub(super) struct IntelSwitch {
-    id: String,
     on: bool,
 }
 
@@ -438,29 +438,25 @@ pub(super) struct IntelSwitch {
 /// question about a file it serves.
 pub(super) async fn intel_switch(
     State(s): State<Shared>,
+    axum::extract::Path(id): axum::extract::Path<String>,
     Json(body): Json<IntelSwitch>,
 ) -> ApiResult {
-    if !s.intel.now().iter().any(|l| l.id() == body.id) {
-        return Err(fail(400, "no such language server"));
+    if !s.intel.now().iter().any(|l| l.id() == id) {
+        return Err(fail(404, "no such language server"));
     }
-    s.set_intel(&body.id, body.on).await.map_err(internal)?;
+    s.set_intel(&id, body.on).await.map_err(internal)?;
     ok(json!({"enabled": s.intel_on()}))
-}
-
-#[derive(Deserialize)]
-pub(super) struct IntelInstall {
-    id: String,
 }
 
 /// Installs a language server on this machine, with nit's own command for it: the page names the
 /// server and never the command. Answers once it has started; the status says how it goes.
 pub(super) async fn intel_install(
     State(s): State<Shared>,
-    Json(body): Json<IntelInstall>,
+    axum::extract::Path(id): axum::extract::Path<String>,
 ) -> ApiResult {
     let servers = s.intel.now();
-    let server = servers.iter().find(|l| l.id() == body.id);
-    let server = server.ok_or_else(|| fail(400, "no such language server"))?;
+    let server = servers.iter().find(|l| l.id() == id);
+    let server = server.ok_or_else(|| fail(404, "no such language server"))?;
     let name = server.id().to_owned();
     let ended = move |failed: Option<&str>| match failed {
         None => term::log(&format!("↓ Installed the {name} language server"), &[]),
@@ -470,10 +466,7 @@ pub(super) async fn intel_install(
         ),
     };
     if server.install(ended).map_err(|why| fail(400, why))? {
-        term::log(
-            &format!("↓ Installing the {} language server", body.id),
-            &[],
-        );
+        term::log(&format!("↓ Installing the {id} language server"), &[]);
     }
     ok(json!({"installing": true}))
 }
@@ -501,17 +494,22 @@ fn unresolved(problem: &nit_lsp::Problem) -> bool {
     .any(|m| problem.message.contains(m))
 }
 
-/// `GET /api/introduced`: the errors the change introduces, for the diff's gutter and the file
+/// `change.introduced`: the errors the change introduces, for the diff's gutter and the file
 /// list, as [`introduced`] gives them to an agent.
-pub(super) async fn introduced_route(State(s): State<Shared>) -> ApiResult {
-    ok(introduced(&s).await)
+pub(super) async fn change_introduced(s: Shared, _: NoInput) -> Result<Introduced, ApiError> {
+    Ok(judged(&s).await)
+}
+
+/// The errors this change introduces, as an agent's tool reads them.
+pub(crate) async fn introduced(s: &AppState) -> Value {
+    json!(judged(s).await)
 }
 
 /// The errors this change introduces, as the language servers see them: in the changed files and
 /// the files that use what changed, only those on a line the change touched (`changed`) or at a
 /// use of a changed name (`use`). `cantTell` when the checkout can't be judged (its packages
 /// aren't installed, or most errors are unresolved imports); `notes` for servers loading or off.
-pub(crate) async fn introduced(s: &AppState) -> Value {
+async fn judged(s: &AppState) -> Introduced {
     let patch = s.patch(false).await;
     let files = s.nav.diff_files(&patch).await;
     let changed = changed_paths(&patch);
@@ -519,14 +517,14 @@ pub(crate) async fn introduced(s: &AppState) -> Value {
     // setup's, and an answer from them would blame the author.
     if let Some(problem) = packages::problem(&s.root, &changed) {
         let reason = problem.warning.trim_end_matches('.').to_owned() + ".";
-        return json!(Introduced::NotInstalled {
+        return Introduced::NotInstalled {
             cant_tell: format!(
                 "can't tell which errors are the change's: {reason} Install them with `{}`, then ask again.",
                 problem.install
             ),
             reason,
             install: problem.install,
-        });
+        };
     }
     let added: HashMap<String, std::collections::HashSet<u32>> = files
         .iter()
@@ -597,27 +595,27 @@ pub(crate) async fn introduced(s: &AppState) -> Value {
     let all = merged(all);
     let broken = all.iter().filter(|p| unresolved(p)).count();
     if broken >= MOST_UNRESOLVED || (broken > 0 && broken * 2 > all.len()) {
-        return json!(Introduced::Unresolved {
+        return Introduced::Unresolved {
             cant_tell: format!("can't tell which errors are the change's: {broken} of {} errors are imports that don't resolve, so this checkout's packages aren't all here. Install them (the page's packages card, or the project's install) and ask again.", all.len()),
             reason: format!("{broken} of {} errors are imports that don't resolve: the packages aren't all installed.", all.len()),
             notes: said(&servers, notes),
-        });
+        };
     }
     // A server that answered isn't loading for this question, whatever it said when it started.
     if sent > 0 {
         servers.retain(|n| !matches!(n, ServerNote::Loading { .. }));
     }
     let (errors, other) = attributed(all, &added, &uses);
-    json!(Introduced::Judged {
+    Introduced::Judged {
         errors,
         other,
         answered: sent.saturating_sub(unanswered.len()),
         unanswered,
         notes: said(&servers, notes),
-    })
+    }
 }
 
-/// The errors the change introduces, by the language servers (`/api/introduced`).
+/// The errors the change introduces, by the language servers (`change.introduced`).
 #[derive(Debug, serde::Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(untagged, rename_all_fields = "camelCase")]

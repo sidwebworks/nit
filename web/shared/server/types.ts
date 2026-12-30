@@ -16,7 +16,7 @@ export const LENSES = Object.entries({
   risks: "Hidden risks",
 } satisfies Record<Lens, string>).map(([id, label]) => ({ id: id as Lens, label }));
 
-/** A change to put back in a file: `/api/revert`'s body less the path, which the call names. */
+/** A change to put back in a file: `POST /api/v1/reviews/{id}/reverts`'s body less the path, which the call names. */
 export type Revert = Omit<RevertBody, "path">;
 
 /** A commit with what it changed, as the commits page shows it. */

@@ -8,7 +8,7 @@ test("a licence the keychain holds back is said once, asked for until it is answ
   await shop.open({ "a.ts": "a\n" }, { "a.ts": "b\n" });
   let isHeld = true;
   let asks = 0;
-  await page.route(/\/api\/license(\?.*)?$/, async (route) => {
+  await page.route(/\/api\/v1\/license(\?.*)?$/, async (route) => {
     asks++;
     const license = JSON.parse(await (await route.fetch()).text());
     await route.fulfill({
@@ -38,7 +38,7 @@ test("a review of a Community nit says what is Pro's, and Check again takes that
   await shop.open({ "a.ts": "a\n" }, { "a.ts": "b\n" });
   const review = page.url();
   let isPro = false;
-  await page.route(/\/api\/license(\?.*)?$/, async (route) => {
+  await page.route(/\/api\/v1\/license(\?.*)?$/, async (route) => {
     const license = JSON.parse(await (await route.fetch()).text());
     const edition = isPro ? { edition: "pro", reason: "local" } : { edition: "community", locked: "no-key" };
     await route.fulfill({ json: { ...license, edition } });

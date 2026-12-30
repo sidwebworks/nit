@@ -4,7 +4,6 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getRouteApi, useNavigate } from "@tanstack/react-router";
 import { type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from "react";
 import { ErrorScreen } from "~/modules/report/ui/ErrorScreen";
-import { useUpdateProgress } from "~/modules/updates/ui/UpdateBadge";
 import { IUpdateService } from "~/modules/updates/update-service";
 import { disposableTimeout } from "~/shared/lib/async";
 import { ago } from "~/shared/lib/date";
@@ -112,12 +111,11 @@ function useFetchedAhead(previewed: Entry | undefined) {
   }, [clone, number]);
 }
 
-/** Nit's own news, which a review hears on its live connection: this page has none, so it asks. */
+/** nit's status as the page loads. What changes after comes on the page's connection (`ILiveService`). */
 function useNews() {
   const about = useQuery(aboutQuery).data;
   const updates = useService(IUpdateService);
   const loginOffer = useService(ILoginOfferService);
-  useUpdateProgress();
   useEffect(() => {
     if (about) updates.applyStatus(about);
   }, [about, updates]);

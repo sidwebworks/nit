@@ -11,7 +11,8 @@ use axum::Json;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::spec::{resolve, specs, Spec};
+use super::operations::{self, Operations};
+use super::spec::{resolve, resolve_alone, specs, Spec};
 use super::{folder, spec_or_404, Daemon, Open};
 use crate::server::{self, fail, ok, ApiResult};
 use crate::this_nit::VERSION;
@@ -175,16 +176,10 @@ pub(super) async fn review_map(
 /// are the ones it last gave.
 pub(super) async fn waiting(
     State(d): State<Arc<Daemon>>,
-    Query(asked): Query<WaitingQuery>,
+    Query(fresh): Query<crate::server::Fresh>,
 ) -> Json<Waiting> {
-    Json(find_waiting(&d, asked.fresh).await)
-}
-
-#[derive(Deserialize)]
-pub(super) struct WaitingQuery {
-    /// Asked by hand: GitHub is asked now, however new the kept answer is.
-    #[serde(default)]
-    fresh: bool,
+    // Asked by hand: GitHub is asked now, however new the kept answer is.
+    Json(find_waiting(&d, fresh.asked()).await)
 }
 
 /// `/api/launchpad/waiting`: the pull requests that wait for you, as the Launchpad lists them.
@@ -376,16 +371,22 @@ pub(super) fn reviews(spec: &Spec, host: &str, repo: &str) -> bool {
             .is_some_and(|r| r.eq_ignore_ascii_case(repo))
 }
 
-/// Opens a review from the Launchpad, in a clone nit has reviewed before.
+/// `POST /api/v1/opens`: opens a review from the Launchpad, in a clone nit has reviewed before,
+/// as an `open-review` operation: its steps and the review's id are told as it goes.
 pub(super) async fn open_here(
     State(d): State<Arc<Daemon>>,
-    Query(told): Query<Told>,
     Json(body): Json<OpenBody>,
 ) -> ApiResult {
     if !specs().iter().any(|s| s.clone == body.clone) {
         return Err(fail(400, "nit hasn't reviewed in that folder"));
     }
-    Ok(open_in(d, body.clone, body.target, &told).await)
+    let daemon = Arc::clone(&d);
+    let op = Operations::start(&d, "open-review", move |say| async move {
+        opened(daemon, body.clone, body.target, &*say)
+            .await
+            .map_err(|e| fail(400, NitError::of(&e).one_line()))
+    });
+    Ok(operations::accepted(&op))
 }
 
 /// Fetches a pull request whose row is on show, so opening it has only to check it out. The page
@@ -403,8 +404,8 @@ pub(super) struct OtherBody {
     target: String,
 }
 
-/// Opens another review in the folder of the review a page is on: a branch, a commit or a pull
-/// request, as `nit <target>` there would. What a review with nothing in it offers.
+/// Opens another review in the clone of the review a page is on: a branch on its own, a commit on
+/// its own, or a pull request. A review with nothing in it offers these.
 pub(super) async fn open_other(
     State(d): State<Arc<Daemon>>,
     UrlPath(id): UrlPath<String>,
@@ -416,7 +417,10 @@ pub(super) async fn open_other(
         return Err(fail(400, "Name a branch, a commit or a pull request."));
     }
     let target = Some(target.to_owned());
-    Ok(open_in(d, open.spec.clone, target, &Told::default()).await)
+    let id = opened(d, open.spec.clone, target, &unsaid)
+        .await
+        .map_err(|e| fail(400, NitError::of(&e).one_line()))?;
+    ok(id)
 }
 
 /// What a review can be compared with: what it is now (`base`), its pull request's own base, the
@@ -480,47 +484,18 @@ pub(super) async fn change_base(
     ok(json!({"id": opened.spec.id}))
 }
 
-/// Whether the page follows the steps (`?progress`).
-#[derive(Deserialize, Default)]
-pub(super) struct Told {
-    progress: Option<String>,
-}
-
-impl Told {
-    pub(super) fn wants_progress(&self) -> bool {
-        self.progress.is_some()
-    }
-}
-
-/// The review of `target` in `clone`, opened: its id, or why it couldn't be, in one line. A page
-/// that follows is told each step on the way.
-async fn open_in(d: Arc<Daemon>, clone: PathBuf, target: Option<String>, told: &Told) -> Response {
-    answer(told, async move |say: Arc<Say>| {
-        let spec = resolve(&clone, target.as_deref(), None, None, &*say).await?;
-        Ok(json!({"id": d.open(spec).await?.spec.id}))
-    })
-    .await
-}
-
-/// `work`'s answer, or why it failed in one line (a 400). A page that follows (`?progress`) is
-/// told each step on the way, then the same answer as a last line.
-pub(super) async fn answer<W, F>(told: &Told, work: W) -> Response
-where
-    W: FnOnce(Arc<Say>) -> F + Send + 'static,
-    F: std::future::Future<Output = anyhow::Result<Value>> + Send,
-{
-    if told.wants_progress() {
-        return server::told(move |say| async move {
-            work(say)
-                .await
-                .unwrap_or_else(|e| json!({"error": NitError::of(&e).one_line()}))
-                .to_string()
-        });
-    }
-    match work(Arc::new(unsaid)).await {
-        Ok(answer) => Json(answer).into_response(),
-        Err(e) => fail(400, NitError::of(&e).one_line()).into_response(),
-    }
+/// The review of `target` in `clone`, opened: `{ id }`, each step told to `say` on the way.
+async fn opened(
+    d: Arc<Daemon>,
+    clone: PathBuf,
+    target: Option<String>,
+    say: &Say,
+) -> anyhow::Result<Value> {
+    let spec = match target.as_deref() {
+        Some(target) => resolve_alone(&clone, target, say).await?,
+        None => resolve(&clone, None, None, None, say).await?,
+    };
+    Ok(json!({"id": d.open(spec).await?.spec.id}))
 }
 
 /// The page's refresh after the code changed underneath it: a pull request's worktree is brought

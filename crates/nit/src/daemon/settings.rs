@@ -25,7 +25,7 @@ pub(super) fn routes() -> Router<Arc<Daemon>> {
     settings::routes()
         // No repository to run a language server for: nit's own reading alone.
         .route(
-            "/api/intel/status",
+            "/intel/status",
             get(|| async {
                 ok(intel::IntelStatus {
                     providers: vec![intel::own_reading()],
@@ -33,9 +33,9 @@ pub(super) fn routes() -> Router<Arc<Daemon>> {
                 })
             }),
         )
-        .route("/api/language-servers", get(crate::server::languages::mine))
+        .route("/language-servers", get(crate::server::languages::mine))
         .route(
-            "/api/security/scanners",
+            "/security/scanners",
             get(
                 |axum::extract::State(d): axum::extract::State<Arc<Daemon>>| {
                     crate::server::security::listed(Arc::clone(&d.plugins))

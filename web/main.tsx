@@ -14,15 +14,17 @@ import { IDraftsService } from "./modules/comments/drafts-service";
 import { loadHighlighting } from "./modules/highlight/ui/CodeBlock";
 import { IGitHubService } from "./modules/pull-request/github-service";
 import { ReportPanel } from "./modules/report/ui/ReportPanel";
+import { ILiveService } from "./modules/review/live-service";
 import { INavigationService } from "./modules/review/navigation-service";
 import { IReviewService } from "./modules/review/review-service";
 import { WhatsNew } from "./modules/updates/ui/WhatsNew";
 import { IUpdateService, mayReload } from "./modules/updates/update-service";
 import { createPages } from "./router";
-import { disposableInterval, settledWithin } from "./shared/lib/async";
+import { settledWithin } from "./shared/lib/async";
 import { onDom } from "./shared/lib/event";
 import type { Kept } from "./shared/lib/storage";
-import { api, base, onDidNotReach } from "./shared/server/api";
+import { base, onDidNotReach } from "./shared/server/api";
+import { browserPresence, events } from "./shared/server/events";
 import { commitsQuery, mergeQuery, queryClient } from "./shared/server/query";
 import { IConnectionService } from "./shared/services/connection-service";
 import { ownerAvatar } from "./shared/services/host-links";
@@ -93,18 +95,11 @@ pageLifetime.add(
   }),
 );
 
-// nit's server notifies you on your device only while no nit page is the window in front: this
-// one says when it is, and again every half minute while it stays there (the server forgets a
-// page that went quiet).
-const sayFocus = () => void api.focus(document.hasFocus());
-pageLifetime.add(onDom(window, "focus", sayFocus));
-pageLifetime.add(onDom(window, "blur", sayFocus));
-pageLifetime.add(
-  disposableInterval(() => {
-    if (document.hasFocus()) sayFocus();
-  }, 30_000),
-);
-pageLifetime.add(onceShown(sayFocus));
+// nit's server notifies you on your device only while no nit page is the window in front, and
+// watches a review only while a page of it is seen: this page says both on its connection, once
+// it is shown. The server forgets it when the connection closes.
+pageLifetime.add(onceShown(() => pageLifetime.add(events.tellPresence(browserPresence()))));
+pageLifetime.add(events);
 
 // The settings screen's code size, for Pierre's shadow roots (style.css reads --code-size).
 // Colour vision and less motion are marks on the page, as nit's boot script (theme-boot.js) set them.
@@ -188,6 +183,10 @@ async function startPage({ kept, services }: Awaited<typeof pageMade>) {
       .then(() => pageLifetime.add(onceShown(() => void services.get(IDraftsService).restoreBackups())));
     // What the window shows as you leave it is what a reload starts from (last-seen.ts).
     pageLifetime.add(onDom(window, "pagehide", () => rememberReview(kept)));
+  } else {
+    // The Launchpad and Settings hear nit's own news (updates, notifications). A review's page
+    // hears it with the review's events (App.tsx).
+    pageLifetime.add(onceShown(() => pageLifetime.add(services.get(ILiveService).connect())));
   }
 
   // The page's first code and data, then the page: until then index.html's own frame stays.

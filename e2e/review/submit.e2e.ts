@@ -85,7 +85,8 @@ test("a page reloaded while its review posts leaves nothing half done: the revie
 
 test("a review whose answer is lost is found on GitHub, and isn't offered again", async ({ shop, github, page }) => {
   const { submit } = await writeReview({ shop, page });
-  await page.route(/\/api\/github\/review$/, async (route) => {
+  // Each try (the first, and the retries with its key) reaches nit, and its answer is lost.
+  await page.route(/\/api\/v1\/reviews\/[^/]+\/github\/reviews$/, async (route) => {
     await route.fetch();
     await route.abort();
   });
@@ -97,7 +98,7 @@ test("a review whose answer is lost is found on GitHub, and isn't offered again"
 
 test("a review that never got an answer says it may have posted, and keeps the text", async ({ shop, page }) => {
   const { submit, summary } = await writeReview({ shop, page });
-  await page.route(/\/api\/github\/review$/, (route) => route.abort());
+  await page.route(/\/api\/v1\/reviews\/[^/]+\/github\/reviews$/, (route) => route.abort());
   await submit.click();
   const said = page.getByRole("alert").filter({ hasText: "This may have posted." });
   await expect(said).toContainText("Check the pull request before you try again.");

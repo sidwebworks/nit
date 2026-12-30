@@ -4,10 +4,10 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use axum::extract::State;
 use serde_json::{json, Value};
 
-use super::api::{ok, ApiResult};
+use super::api::ApiError;
+use super::ops::NoInput;
 use super::state::{AppState, Shared};
 use nit_app::types::{Draft, FileCategory, Severity, Verdict};
 use nit_code::patch::{self, changed_paths, FileDiff, Kind, Part};
@@ -32,8 +32,9 @@ pub fn kept(store: &nit_app::store::Store, review: &str) -> Option<Rating> {
     serde_json::from_value(store.setting(&rating_key(review))["rating"].clone()).ok()
 }
 
-pub(super) async fn rating(State(s): State<Shared>) -> ApiResult {
-    ok(json!(rated(&s).await))
+/// `change.rating`.
+pub(super) async fn rating(s: Shared, _: NoInput) -> Result<Rating, ApiError> {
+    Ok(rated(&s).await)
 }
 
 /// The review's rating now: what nit measured, kept while the patch is the same, with what a

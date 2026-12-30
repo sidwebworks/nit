@@ -64,8 +64,16 @@ fn kept_proposal(
     Some(proposal)
 }
 
-pub(super) async fn save_draft(State(s): State<Shared>, Json(body): Json<Value>) -> ApiResult {
+/// `PUT /drafts/{id}`: the draft whole, as the page has it.
+pub(super) async fn save_draft(
+    State(s): State<Shared>,
+    UrlPath(id): UrlPath<String>,
+    Json(body): Json<Value>,
+) -> ApiResult {
     let d = parse_draft(&s, &body).ok_or_else(|| fail(400, "invalid draft"))?;
+    if d.id != id {
+        return Err(fail(400, "the draft's id is not the one in its address"));
+    }
     // What the reviewer just did with a proposal, if anything: what later co-reviews learn from.
     let before = s.store.draft(&d.id).map_err(internal)?;
     match nit_ai::learned::on_save(before.as_ref(), &d, now_ms()) {

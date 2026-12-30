@@ -18,7 +18,10 @@ fn nit_ts_is_written_from_the_rust_types() {
         .add::<crate::daemon::launchpad::Launchpad>()
         .add::<crate::daemon::launchpad::Waiting>()
         .add::<crate::daemon::license::LicenseStatus>()
-        .add::<crate::daemon::update::AboutNit>();
+        .add::<crate::daemon::update::AboutNit>()
+        .add::<crate::daemon::operations::Operation>()
+        .add::<crate::daemon::events::ClientFrame>()
+        .add::<crate::daemon::events::ServerFrame>();
     write_or_fail(
         "web/shared/server/nit.ts",
         &format!("{HEADER}{}\n{}", types.imports(), types.written()),

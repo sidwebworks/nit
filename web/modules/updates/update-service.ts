@@ -1,7 +1,7 @@
 import { type QueryClient, useQuery } from "@tanstack/react-query";
 import { Effect } from "effect";
 import { type Actor, type ActorOptions, createActor, createAsyncLogic, setup, types, waitFor } from "xstate";
-import { Disposable, toDisposable } from "~/shared/lib/lifecycle";
+import { Disposable, noop, toDisposable } from "~/shared/lib/lifecycle";
 import { keepInSession, readSession, tabStorage } from "~/shared/lib/storage";
 import type { Refused, Unsure } from "~/shared/server/answers";
 import { api } from "~/shared/server/api";
@@ -52,7 +52,7 @@ export function stepLabel(step: Pick<UpdateProgress, "stage" | "done" | "total">
 export interface IUpdateService {
   /** What the server holds, read as a page loads: the offer, an update under way, or one just done. */
   applyStatus(status: AboutNit): void;
-  /** Asks the server for that: as a review opens, and while an update runs on a page with no live connection. */
+  /** Asks the server for that: as a page opens, and when it isn't sure what the server said. */
   loadStatus(): Promise<void>;
   /** The nit serving the page said hello: after a restart onto another build, the page reloads once. */
   handleHello(build: string): void;
@@ -121,11 +121,7 @@ export const browserUpdateEnvironment: UpdateEnvironment = {
   readTold: () => readSession(TOLD_KEY),
   writeTold: (version) => void keepInSession(TOLD_KEY, version),
   // Not kept only means another page says so too.
-  postNotesSeen: () =>
-    fetch("/api/changes/seen", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }).then(
-      () => undefined,
-      () => undefined,
-    ),
+  postNotesSeen: () => api.notesSeen().then(noop, noop),
   getStatus: () => api.about(),
   // The server's own route: every review shares one nit.
   postUpdate: () => api.startUpdate(),

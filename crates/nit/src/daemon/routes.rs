@@ -10,17 +10,16 @@ use axum::extract::{Path as UrlPath, Query, Request, State};
 use axum::http::{header, Method, StatusCode};
 use axum::middleware::Next;
 use axum::response::{Html, IntoResponse, Redirect, Response};
-use axum::routing::{get, post};
+use axum::routing::{any, get, post, put};
 use axum::{middleware, Json, Router};
 use serde_json::{json, Value};
 use tower::ServiceExt;
 
-use super::{launchpad, license, notify, services_menu, update, Daemon, LINK_TTL};
+use super::{launchpad, license, notify, operations, services_menu, update, Daemon, LINK_TTL};
 use crate::app::forge_link::ForgeLink;
 use crate::app::hosts;
-use crate::server::{self, fail};
+use crate::server::{self, fail, idempotency};
 use crate::this_nit::address;
-use nit_app::error::NitError;
 use nit_app::sync::lock;
 use nit_app::text::escape_markup;
 
@@ -30,9 +29,19 @@ pub(super) fn router(d: Arc<Daemon>) -> Router {
         .route("/settings", get(launchpad::launchpad_page))
         // The menu bar icon's panel (`menubar.rs`): a small page of its own.
         .route("/menubar", get(launchpad::panel_page))
+        .route("/auth/{token}", get(auth))
+        .nest("/api/v1", api(&d))
+        .fallback(dispatch)
+        .layer(middleware::from_fn_with_state(Arc::clone(&d), guard))
+        .with_state(d)
+}
+
+/// nit's own API (`plans/http-api-v1.md`), and a review's, which is handed to that review.
+fn api(d: &Arc<Daemon>) -> Router<Arc<Daemon>> {
+    Router::new()
         // The settings before first paint, for the dev server's page (`vite.config.ts`).
         .route(
-            "/api/boot.js",
+            "/boot.js",
             get(|State(d): State<Arc<Daemon>>| async move {
                 (
                     [(header::CONTENT_TYPE, "text/javascript")],
@@ -40,59 +49,106 @@ pub(super) fn router(d: Arc<Daemon>) -> Router {
                 )
             }),
         )
-        .route("/api/editor-theme", get(server::editor_theme))
+        .route("/editor-theme", get(server::editor_theme))
         .merge(super::settings::routes())
-        .route("/auth/{token}", get(auth))
-        .route("/api/launchpad", get(launchpad::launchpad))
-        .route("/api/launchpad/waiting", get(launchpad::waiting))
-        .route("/api/launchpad/{id}/map", get(launchpad::review_map))
+        .route("/events", get(super::events::connect))
+        .route("/operations/{id}", get(operations::read))
+        .route("/launchpad", get(launchpad::launchpad))
+        .route("/launchpad/waiting", get(launchpad::waiting))
+        .route("/launchpad/{id}/map", get(launchpad::review_map))
+        .route("/launchpad/{id}/archived", put(launchpad::archive_review))
+        .route("/launchpad/{id}/read", post(launchpad::read_review))
+        .route("/opens/ahead", post(launchpad::open_ahead))
+        .route("/about", get(update::about))
+        .route("/log", get(update::log_tail))
+        .route("/changes", get(changes_here))
+        .route("/changes/seen", put(changes_seen))
+        .route("/changes/{version}", get(changes_of))
+        .route("/notifications", get(notify::status))
+        .route("/notifications/ask", post(notify::ask))
+        .route("/notifications/test", post(notify::test))
+        .route("/notifications/system", post(notify::system_settings))
+        .route("/services-menu", get(services_menu::status))
+        .route("/services-menu/shortcut", put(services_menu::use_shortcut))
         .route(
-            "/api/launchpad/{id}/archive",
-            post(launchpad::archive_review),
-        )
-        .route("/api/launchpad/{id}/read", post(launchpad::read_review))
-        .route("/api/open", post(launchpad::open_here))
-        .route("/api/open/ahead", post(launchpad::open_ahead))
-        .route("/api/open-link", post(super::links::open_link))
-        .route("/api/update", post(update::update_now))
-        .route("/api/about", get(update::about))
-        .route("/api/log", get(update::log_tail))
-        .route("/api/changes", get(changes_here))
-        .route("/api/changes/seen", post(changes_seen))
-        .route("/api/changes/{version}", get(changes_of))
-        .route("/api/focus", post(focus))
-        .route("/api/notifications", get(notify::status))
-        .route("/api/notifications/ask", post(notify::ask))
-        .route("/api/notifications/test", post(notify::test))
-        .route("/api/notifications/system", post(notify::system_settings))
-        .route("/api/services-menu", get(services_menu::status))
-        .route(
-            "/api/services-menu/shortcut",
-            post(services_menu::use_shortcut),
-        )
-        .route(
-            "/api/services-menu/system",
+            "/services-menu/system",
             post(services_menu::system_settings),
         )
-        .route("/api/service", post(update::login_service))
-        .route("/api/service/declined", post(update::login_declined))
-        .route("/r/{id}/api/refresh", post(launchpad::refresh_review))
-        .route("/r/{id}/api/open", post(launchpad::open_other))
-        .route("/r/{id}/api/bases", get(launchpad::bases))
-        .route("/r/{id}/api/base", post(launchpad::change_base))
-        .route("/api/license", get(license::license_status))
-        .route("/api/license/activate", post(license::license_activate))
-        .route("/api/license/deactivate", post(license::license_deactivate))
-        .fallback(dispatch)
-        .layer(middleware::from_fn_with_state(Arc::clone(&d), guard))
-        .with_state(d)
+        .route("/login-service", put(update::login_service))
+        .route("/login-service/declined", put(update::login_declined))
+        .route(
+            "/license",
+            get(license::license_status)
+                .put(license::license_activate)
+                .delete(license::license_deactivate),
+        )
+        .route("/reviews/{id}/bases", get(launchpad::bases))
+        .merge(keyed(d))
+        .route("/reviews/{id}", any(to_review))
+        .route("/reviews/{id}/{*rest}", any(to_review))
+        .fallback(|| async { fail(404, "nit has no such API route").into_response() })
 }
 
-/// A page says whether it is the window in front (`{"focused": …}`): nit never notifies about
-/// what you are looking at.
-async fn focus(State(d): State<Arc<Daemon>>, Json(body): Json<serde_json::Value>) -> Response {
-    d.notifier.set_focused(body["focused"] == true);
-    Json(json!({"ok": true})).into_response()
+/// What starts work or opens a review: each needs an `Idempotency-Key`.
+fn keyed(d: &Arc<Daemon>) -> Router<Arc<Daemon>> {
+    Router::new()
+        .route("/opens", post(launchpad::open_here))
+        .route("/link-opens", post(super::links::open_link))
+        .route("/updates", post(update::update_now))
+        .route("/reviews/{id}/refresh", post(launchpad::refresh_review))
+        .route("/reviews/{id}/opens", post(launchpad::open_other))
+        .route("/reviews/{id}/bases", post(launchpad::change_base))
+        .route_layer(middleware::from_fn_with_state(
+            Arc::clone(d),
+            idempotency::guard::<Arc<Daemon>>,
+        ))
+}
+
+impl idempotency::Ledger for Arc<Daemon> {
+    fn store(&self) -> &nit_app::store::Store {
+        &self.settings
+    }
+    fn scope(&self) -> String {
+        "nit".to_owned()
+    }
+}
+
+/// `/api/v1/reviews/<id>/…`: the review's own API, at `/api/…` in its router, opening it again
+/// if it was closed.
+async fn to_review(State(d): State<Arc<Daemon>>, req: Request) -> Response {
+    // Under `nest`, the path no longer has `/api/v1`.
+    let path = req.uri().path().to_owned();
+    let Some(rest) = path.strip_prefix("/reviews/") else {
+        return fail(404, "nit has no such API route").into_response();
+    };
+    let (id, tail) = rest.split_once('/').unwrap_or((rest, ""));
+    let open = match d.review(id).await {
+        None => return super::no_such_review().into_response(),
+        Some(Err(e)) => return super::unavailable(&e).into_response(),
+        Some(Ok(open)) => open,
+    };
+    *lock(&open.state.last_used) = Instant::now();
+    let query = req.uri().query().map_or_default(|q| format!("?{q}"));
+    let Ok(uri) = format!("/api/{tail}{query}").parse() else {
+        return fail(400, "bad path").into_response();
+    };
+    let asked = format!("/api/{tail}");
+    match server::timed(&asked, open.router.oneshot(forwarded(req, uri))).await {
+        Ok(response) => response,
+        Err(never) => match never {},
+    }
+}
+
+/// `req` at `uri`, with its method, headers and body only. What routing put on it here (the `{id}`
+/// and `{*rest}` it matched) would be read by the review's own routes as theirs.
+fn forwarded(req: Request, uri: axum::http::Uri) -> Request {
+    let (parts, body) = req.into_parts();
+    let mut forwarded = Request::new(body);
+    *forwarded.method_mut() = parts.method;
+    *forwarded.uri_mut() = uri;
+    *forwarded.version_mut() = parts.version;
+    *forwarded.headers_mut() = parts.headers;
+    forwarded
 }
 
 /// An agent's tools at `/r/<id>/mcp/<token>`: the job's token is its key, not the cookie.
@@ -118,7 +174,7 @@ async fn guard(State(d): State<Arc<Daemon>>, req: Request, next: Next) -> Respon
         .and_then(|h| h.to_str().ok())
         .unwrap_or_default();
     if !allowed.iter().any(|a| a == host) {
-        return fail(403, "bad host").into_response();
+        return fail(403, "bad host").code("bad_host").into_response();
     }
     let path = req.uri().path();
     if agent_path(path) {
@@ -141,21 +197,24 @@ async fn guard(State(d): State<Arc<Daemon>>, req: Request, next: Next) -> Respon
     }
     if let Some(origin) = headers.get(header::ORIGIN).and_then(|h| h.to_str().ok()) {
         if !allowed.iter().any(|a| origin == format!("http://{a}")) {
-            return fail(403, "bad origin").into_response();
+            return fail(403, "bad origin").code("bad_origin").into_response();
         }
     }
     // A GET sent from another page carries no origin, and at `localhost` every local server's
     // page is the same site, so the cookie goes with it: nit's API answers its own pages only.
     if path.contains("/api/") && !from_this_site(headers) {
-        return fail(403, "bad origin").into_response();
+        return fail(403, "bad origin").code("bad_origin").into_response();
     }
     let json_body = headers
         .get(header::CONTENT_TYPE)
         .and_then(|h| h.to_str().ok())
         .is_some_and(|t| t.starts_with("application/json"));
     // Reading changes nothing: a HEAD (the size of a picture, `ImageDiff.tsx`) goes as a GET does.
-    if !matches!(*req.method(), Method::GET | Method::HEAD) && !json_body {
-        return fail(415, "expected JSON").into_response();
+    // A DELETE has no body, and no form can send one: another site's page can't either.
+    if !matches!(*req.method(), Method::GET | Method::HEAD | Method::DELETE) && !json_body {
+        return fail(415, "expected JSON")
+            .code("expected_json")
+            .into_response();
     }
     let open = path.starts_with("/auth/") || path.starts_with("/assets/");
     if !open && !d.signed_in(headers) {
@@ -192,11 +251,7 @@ const SIGN_IN: &str =
 /// What a browser without the cookie gets: a line for the page's requests, a page for a person.
 fn signed_out(api: bool, title: &str) -> Response {
     if api {
-        return (
-            StatusCode::UNAUTHORIZED,
-            Json(json!({"error": format!("{title}. {SIGN_IN}")})),
-        )
-            .into_response();
+        return fail(401, format!("{title}. {SIGN_IN}")).into_response();
     }
     let sign_in = escape_markup(SIGN_IN).replace("nit in", "<code>nit</code> in");
     message_page(StatusCode::UNAUTHORIZED, title, &[sign_in])
@@ -277,9 +332,10 @@ pub(super) async fn auth(
     ([(header::SET_COOKIE, cookie)], Redirect::to(&to)).into_response()
 }
 
-/// `/r/<id>/…` goes to that review's own routes, opening it again if it was closed. Anything else
-/// is one of the page's files. An agent's `/mcp/` never opens one: its token is checked by the
-/// review, and a job's review is open while the job runs.
+/// `/r/<id>/…` is the review's page, opened again if it was closed: its API is at
+/// `/api/v1/reviews/<id>/…` ([`to_review`]). Anything else is one of the page's files. An agent's
+/// `/mcp/` never opens one: its token is checked by the review, and a job's review is open while
+/// the job runs.
 async fn dispatch(State(d): State<Arc<Daemon>>, mut req: Request) -> Response {
     let path = req.uri().path().to_owned();
     let Some(rest) = path.strip_prefix("/r/") else {
@@ -300,35 +356,30 @@ async fn dispatch(State(d): State<Arc<Daemon>>, mut req: Request) -> Response {
         // The page's own requests are relative to the review's folder.
         return Redirect::permanent(&format!("/r/{rest}/{query}")).into_response();
     };
+    // A tab from before `/api/v1`: its page reloads once it hears the new build's hello.
+    if tail.starts_with("api/") {
+        return fail(410, "This page is from an older nit. Reload it.")
+            .code("gone")
+            .into_response();
+    }
     let found = if tail.starts_with("mcp/") {
         lock(&d.reviews).get(id).cloned().map(Ok)
     } else {
         d.review(id).await
     };
     let open = match found {
-        None => return not_found(tail.starts_with("api/") || tail.starts_with("mcp/")),
+        None => return not_found(tail.starts_with("mcp/")),
         Some(Err(e)) => {
+            if tail.starts_with("mcp/") {
+                return super::unavailable(&e).into_response();
+            }
             // A tab opened on it gets nit's own page, which asks for the review and says why it
             // can't be read in its window, with the way back to all reviews.
-            if !tail.starts_with("api/") {
-                return if tail.is_empty() {
-                    server::index(&d.settings).into_response()
-                } else {
-                    server::asset(&format!("/{tail}")).into_response()
-                };
-            }
-            let title = super::cannot_open(&e);
-            let said = e.downcast_ref::<NitError>().map_or_else(
-                || title.clone(),
-                |n| {
-                    [Some(format!("{title}.")), n.detail.clone(), n.hint.clone()]
-                        .into_iter()
-                        .flatten()
-                        .collect::<Vec<_>>()
-                        .join(" ")
-                },
-            );
-            return fail(410, said).into_response();
+            return if tail.is_empty() {
+                server::index(&d.settings).into_response()
+            } else {
+                server::asset(&format!("/{tail}")).into_response()
+            };
         }
         Some(Ok(open)) => open,
     };
@@ -437,6 +488,33 @@ mod tests {
             cookie.starts_with("nit=;") && cookie.contains("Max-Age=0"),
             "{cookie}"
         );
+    }
+
+    #[tokio::test]
+    async fn a_forwarded_request_reads_only_the_reviews_own_path() {
+        use axum::extract::Path;
+        use tower::ServiceExt;
+        let review: Router = Router::new().route(
+            "/api/drafts/{id}",
+            axum::routing::put(|Path(id): Path<String>| async move { id }),
+        );
+        let daemon: Router = Router::new().route(
+            "/reviews/{id}/{*rest}",
+            any(move |req: Request| {
+                let review = review.clone();
+                async move {
+                    let uri = "/api/drafts/c_1".parse().unwrap();
+                    review.oneshot(forwarded(req, uri)).await.unwrap()
+                }
+            }),
+        );
+        let asked = Request::put("/reviews/abc/drafts/c_1")
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let answer = daemon.oneshot(asked).await.unwrap();
+        assert_eq!(answer.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(answer.into_body(), 100).await.unwrap();
+        assert_eq!(&body[..], b"c_1");
     }
 
     #[test]

@@ -123,6 +123,8 @@ pub struct AppState {
     pub agent: Agent,
     /// What every open page hears, as JSON lines.
     pub live: broadcast::Sender<String>,
+    /// The same, numbered and the latest kept: a page that reconnects resumes from it.
+    pub events: Arc<super::event_log::EventLog>,
     /// The port nit serves on.
     pub port: u16,
     /// The repository as config.toml names it in `[repo."…"]`: its origin, or its path.
@@ -238,8 +240,10 @@ impl AppState {
             agent,
             live,
         } = parts;
+        let events = super::event_log::EventLog::follow(&live);
         let state = Self {
             id,
+            events,
             intel,
             agent_intel: Mutex::new(BTreeSet::new()),
             root,
@@ -545,19 +549,6 @@ impl AppState {
 
     pub fn valid_path(&self, path: &str) -> bool {
         !path.is_empty() && git::safe_path(&self.root, path).is_ok()
-    }
-
-    /// The query's `path`, when it is a file inside the checkout.
-    ///
-    /// # Errors
-    /// 400 when it isn't.
-    pub fn path_in<'q>(&self, query: &'q HashMap<String, String>) -> Result<&'q str, ApiError> {
-        let path = q(query, "path");
-        if self.valid_path(path) {
-            Ok(path)
-        } else {
-            Err(fail(400, "invalid path"))
-        }
     }
 
     /// A file's two sides the query names (`path`, and `prev` at the base, `path` when not

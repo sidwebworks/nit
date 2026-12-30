@@ -2,7 +2,7 @@ import type { FileDiffMetadata } from "@pierre/diffs";
 import { keepPreviousData, queryOptions, useQuery } from "@tanstack/react-query";
 import { type CSSProperties, type ReactNode, useState } from "react";
 import { counted } from "~/shared/lib/words";
-import { base } from "~/shared/server/api";
+import { reviewApi } from "~/shared/server/api";
 import { FIXED, LIVE } from "~/shared/server/query";
 import { Switch } from "~/ui/Field";
 import { fileSize } from "~/ui/files";
@@ -26,12 +26,12 @@ const imageQuery = (src: string, isVersioned: boolean) =>
   });
 
 /**
- * One side's image, shown from `/api/image` itself (never a `blob:` URL, which would drop the
+ * One side's image, shown from the review's `image` itself (never a `blob:` URL, which would drop the
  * sandbox CSP an SVG opened in its own tab needs); a HEAD gives its size. `version` (the git
  * object id) busts the cache.
  */
 function useImage(side: "old" | "new", path: string | null, version: string | undefined): Loaded {
-  const src = `${base}/api/image?${new URLSearchParams({ side, path: path ?? "", v: version ?? "" })}`;
+  const src = `${reviewApi}/image?${new URLSearchParams({ side, path: path ?? "", v: version ?? "" })}`;
   const { data, isError } = useQuery({ ...imageQuery(src, !!version), enabled: path !== null });
   return data ?? (isError ? "missing" : null);
 }
@@ -107,7 +107,7 @@ function Sides({
   );
 }
 
-/** What `/api/image-diff` says about a changed picture. */
+/** What the review's `image-diff` says about a changed picture. */
 type Compared =
   | { old: Dims; new: Dims; identical: boolean; count: number; percentage: number }
   | { unreadable: "format" | "size" | "broken" };
@@ -119,7 +119,7 @@ const comparedQuery = (query: string, isVersioned: boolean) =>
   queryOptions({
     queryKey: ["image-diff", query],
     queryFn: async ({ signal }) => {
-      const res = await fetch(`${base}/api/image-diff?${query}`, { signal });
+      const res = await fetch(`${reviewApi}/image-diff?${query}`, { signal });
       if (!res.ok) throw new Error(`The pictures weren't compared: HTTP ${res.status}`);
       return res.json() as Promise<Compared>;
     },
@@ -363,7 +363,7 @@ function Highlight({ src, isNew, query }: { src: string; isNew: boolean; query: 
       {/* The mask is drawn on the old picture's pixels: under it, the picture that size. */}
       <img src={src} alt={isNew ? "After" : "Before"} className="absolute inset-0 size-full opacity-35 grayscale" />
       <img
-        src={`${base}/api/image-diff?${query}&mask=1`}
+        src={`${reviewApi}/image-diff?${query}&mask=1`}
         alt="Changed pixels"
         className="absolute inset-0 size-full [filter:drop-shadow(0_0_1px_var(--red))] [image-rendering:pixelated]"
       />

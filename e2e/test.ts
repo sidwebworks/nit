@@ -25,6 +25,13 @@ export function newLine(page: Page, n: number, part: "code" | "number" = "code")
 export const onRequest = (page: Page, method: string, url: string | RegExp, handle: (route: Route) => Promise<void>) =>
   page.route(url, (route) => (route.request().method() === method ? handle(route) : route.fallback()));
 
+/** A refusal as nit's server sends it (`application/problem+json`), for `route.fulfill`. */
+export const problem = (status: number, detail: string, code: string, isTransient = false) => ({
+  status,
+  contentType: "application/problem+json",
+  body: JSON.stringify({ type: `urn:nit:problem:${code}`, title: "Refused", status, detail, code, isTransient }),
+});
+
 export interface Shop {
   /**
    * A repository (`main` with `base`, `feat` on top with `feat`, checked out) whose branch is

@@ -1,150 +1,161 @@
 import { expect, test } from "bun:test";
 import { noop, toDisposable } from "~/shared/lib/lifecycle";
 import { onTestClock, wait } from "~/shared/lib/test-clock";
-import { Questions } from "~/shared/server/questions";
+import { Events } from "~/shared/server/events";
+import type { ClientFrame, ServerFrame } from "~/shared/server/nit";
+import type { LiveEvent } from "~/shared/server/wire";
 import { Store } from "~/shared/state/service";
-import { type LiveEnvironment, type LiveHandlers, type LiveParts, LiveService, type LiveSlice } from "./live-service";
+import { type LiveHandlers, type LiveParts, LiveService, type LiveSlice } from "./live-service";
 
 onTestClock();
 
-/** Enough of a WebSocket for the service: what it sent, and the handlers it set. */
+/** Enough of a WebSocket for the page's connection: what it sent, and the handlers it set. */
 class FakeSocket {
   readyState = 0;
-  readonly sent: string[] = [];
-  onopen?: (event: Event) => void;
-  onmessage?: (event: MessageEvent) => void;
-  onclose?: (event: CloseEvent) => void;
+  readonly sent: ClientFrame[] = [];
+  onopen?: ((event: Event) => void) | null;
+  onmessage?: ((event: MessageEvent) => void) | null;
+  onclose?: ((event: CloseEvent) => void) | null;
   send(data: string) {
-    this.sent.push(data);
+    this.sent.push(JSON.parse(data));
   }
   close() {
     this.readyState = 3;
   }
+  open() {
+    this.readyState = 1;
+    this.onopen?.({} as Event);
+  }
+  receive(frame: ServerFrame) {
+    this.onmessage?.({ data: JSON.stringify(frame) } as MessageEvent);
+  }
 }
 
-function setUp(drafts?: LiveParts["drafts"]) {
+function setUp({ review = "r1", drafts }: { review?: string | null; drafts?: LiveParts["drafts"] } = {}) {
   const sockets: FakeSocket[] = [];
-  const visibility = Object.assign(new EventTarget(), { hidden: false });
-  const environment: LiveEnvironment = {
+  const events = new Events({
     openSocket: () => {
       const socket = new FakeSocket();
       sockets.push(socket);
       return socket as unknown as WebSocket;
     },
-    visibility,
-  };
+  });
+  const visibility = Object.assign(new EventTarget(), { hidden: false });
   const heard: string[] = [];
-  const questions = new Questions();
   const store = new Store<LiveSlice>({ stale: null, data: null });
   const handlers = new Proxy({} as LiveHandlers, { get: (_, key) => () => void heard.push(String(key)) });
-  const live = new LiveService(store, handlers, environment, {
-    onOpen: () => heard.push("catch up"),
-    drafts,
-    questions,
-  });
-  const receive = (socket: FakeSocket, event: object) =>
-    socket.onmessage?.({ data: JSON.stringify(event) } as MessageEvent);
-  const openSocket = (socket: FakeSocket) => {
-    socket.readyState = 1;
-    socket.onopen?.({} as Event);
-  };
-  return { live, questions, store, sockets, heard, visibility, receive, openSocket };
+  const live = new LiveService(
+    store,
+    handlers,
+    { events, review, visibility },
+    { onMissed: () => heard.push("catch up"), onLost: () => heard.push("lost"), drafts },
+  );
+  let cursor = 0;
+  /** An event on a topic, as the server sends it. */
+  const say = (topic: string, event: object) =>
+    sockets.at(-1)?.receive({ type: "event", topic, cursor: String(++cursor), event: event as LiveEvent });
+  return { live, events, store, sockets, heard, visibility, say };
 }
 
-test("each event goes to its handler, and a change underneath the review is marked", () => {
-  const { live, store, sockets, heard, receive, openSocket } = setUp();
+test("a review's page hears nit's news and its review's events, each by its handler, and marks a change underneath", () => {
+  const { live, events, store, sockets, heard, say } = setUp();
   const connection = live.connect();
-  openSocket(sockets[0]);
-  for (const type of ["settings", "config", "github", "run"]) receive(sockets[0], { type });
+  sockets[0].open();
+  expect(sockets[0].sent).toEqual([
+    { type: "subscribe", topic: "nit" },
+    { type: "subscribe", topic: "review:r1" },
+  ]);
+  sockets[0].receive({ type: "subscribed", topic: "nit", resumed: false });
+  sockets[0].receive({ type: "subscribed", topic: "review:r1", resumed: false });
+  say("nit", { type: "hello" });
+  for (const type of ["settings", "config", "github", "run"]) say("review:r1", { type });
   const stale = { commits: 2, forcePushed: false, baseMoved: false, files: false, agent: [], seen: 1 };
-  receive(sockets[0], { type: "stale", ...stale });
-  expect(heard).toEqual(["catch up", "settings", "config", "github", "run"]);
+  say("review:r1", { type: "stale", ...stale });
+  expect(heard).toEqual(["catch up", "hello", "settings", "config", "github", "run"]);
   expect(store.get().stale).toEqual(stale);
-  expect(sockets[0].sent).toEqual(['{"visible":true}']);
   connection.dispose();
+  expect(sockets[0].sent.slice(-2)).toEqual([
+    { type: "unsubscribe", topic: "review:r1" },
+    { type: "unsubscribe", topic: "nit" },
+  ]);
+  events.dispose();
 });
 
-test("a page says what is being written again on each connection, and not on a closed one", async () => {
-  let say = (_: string[]) => {};
-  const { live, sockets, openSocket } = setUp({
-    tellWriting: (tell) => {
-      say = tell;
-      tell(["c_1"]);
-      return toDisposable(() => {
-        say = noop;
-      });
+test("the Launchpad and Settings hear nit's news alone", () => {
+  const { live, events, sockets, heard, say } = setUp({ review: null });
+  const connection = live.connect();
+  sockets[0].open();
+  expect(sockets[0].sent).toEqual([{ type: "subscribe", topic: "nit" }]);
+  sockets[0].receive({ type: "subscribed", topic: "nit", resumed: false });
+  say("nit", { type: "update-progress" });
+  expect(heard).toEqual(["update-progress"]);
+  connection.dispose();
+  events.dispose();
+});
+
+test("the review's events are read again only when some may have been missed", async () => {
+  const { live, events, sockets, heard, say } = setUp();
+  const connection = live.connect();
+  sockets[0].open();
+  sockets[0].receive({ type: "subscribed", topic: "review:r1", resumed: false });
+  say("review:r1", { type: "config" });
+  sockets[0].onclose?.({} as CloseEvent);
+  await wait(550);
+  sockets[1].open();
+  expect(sockets[1].sent.at(-1)).toEqual({ type: "subscribe", topic: "review:r1", after: "1" });
+  sockets[1].receive({ type: "subscribed", topic: "review:r1", resumed: true });
+  expect(heard).toEqual(["catch up", "config", "lost"]);
+  sockets[1].receive({ type: "subscribed", topic: "review:r1", resumed: false });
+  expect(heard.at(-1)).toBe("catch up");
+  connection.dispose();
+  events.dispose();
+});
+
+test("a page says what is being written for its review, and again after a reconnect", async () => {
+  let tell = (_: string[]) => {};
+  const { live, events, sockets } = setUp({
+    drafts: {
+      tellWriting: (told) => {
+        tell = told;
+        told(["c_1"]);
+        return toDisposable(() => {
+          tell = noop;
+        });
+      },
     },
   });
   const connection = live.connect();
-  openSocket(sockets[0]);
-  say([]);
-  expect(sockets[0].sent).toEqual(['{"writing":["c_1"]}', '{"visible":true}', '{"writing":[]}']);
-  sockets[0].onclose?.({} as CloseEvent);
-  say(["c_2"]);
-  expect(sockets[0].sent.length).toBe(3);
-  await wait(550);
-  openSocket(sockets[1]);
-  expect(sockets[1].sent[0]).toBe('{"writing":["c_1"]}');
-  connection.dispose();
-});
-
-test("a dropped connection is opened again, backing off; a closed one is not, and stops hearing visibility", async () => {
-  const { live, sockets, visibility, openSocket } = setUp();
-  const connection = live.connect();
+  sockets[0].open();
+  tell([]);
+  tell(["c_2"]);
+  const writing = (socket: FakeSocket) => socket.sent.filter((f) => f.type === "writing");
+  expect(writing(sockets[0])).toEqual([
+    { type: "writing", review: "r1", drafts: ["c_1"] },
+    { type: "writing", review: "r1", drafts: [] },
+    { type: "writing", review: "r1", drafts: ["c_2"] },
+  ]);
   sockets[0].onclose?.({} as CloseEvent);
   await wait(550);
-  expect(sockets.length).toBe(2);
-  openSocket(sockets[1]);
-  visibility.dispatchEvent(new Event("visibilitychange"));
-  expect(sockets[1].sent.length).toBe(2);
+  sockets[1].open();
+  expect(writing(sockets[1])).toEqual([{ type: "writing", review: "r1", drafts: ["c_2"] }]);
   connection.dispose();
-  visibility.dispatchEvent(new Event("visibilitychange"));
-  sockets[1].onclose?.({} as CloseEvent);
-  await wait(600);
-  expect(sockets.length).toBe(2);
-  expect(sockets[1].sent.length).toBe(2);
-});
-
-test("questions go over the connection, are answered in any order, and fall back once it closes", async () => {
-  const { live, questions, sockets, receive, openSocket } = setUp();
-  expect(await questions.ask("/api/rating")).toBeNull(); // not up yet: asked as a request
-  const connection = live.connect();
-  openSocket(sockets[0]);
-  const [slow, quick] = [questions.ask("/api/rating"), questions.ask("/api/file?path=a.ts")];
-  expect(sockets[0].sent.slice(1).map((said) => JSON.parse(said).get)).toEqual(["/api/rating", "/api/file?path=a.ts"]);
-  const [, , { ask }] = sockets[0].sent.map((said) => JSON.parse(said));
-  receive(sockets[0], { type: "answer", ask, status: 200, body: { new: "a" } });
-  expect(await quick).toEqual({ status: 200, body: { new: "a" } });
-  sockets[0].onclose?.({} as CloseEvent);
-  expect(await slow).toBeNull();
-  connection.dispose();
-});
-
-test("a question nobody wants any more is dropped on the server too", async () => {
-  const { live, questions, sockets, receive, openSocket } = setUp();
-  const connection = live.connect();
-  openSocket(sockets[0]);
-  const wanted = new AbortController();
-  const answer = questions.ask("/api/rating", wanted.signal);
-  const { ask } = JSON.parse(sockets[0].sent[1]);
-  wanted.abort(new Error("newer version"));
-  await expect(answer).rejects.toThrow("newer version");
-  expect(JSON.parse(sockets[0].sent[2])).toEqual({ drop: ask });
-  receive(sockets[0], { type: "answer", ask, status: 200, body: {} }); // answered as it was dropped
-  connection.dispose();
+  tell(["c_3"]);
+  expect(writing(sockets[1]).length).toBe(1);
+  events.dispose();
 });
 
 test("a change found right after you come back to the tab is one the reload may have missed", () => {
-  const { live, sockets, visibility, receive, openSocket } = setUp();
+  const { live, events, sockets, visibility, say } = setUp();
   let missed = 0;
   live.onDidMissChange(() => missed++);
   const connection = live.connect();
-  openSocket(sockets[0]);
+  sockets[0].open();
   const change = { type: "stale", commits: 0, forcePushed: false, baseMoved: false, files: true, seen: 1 };
-  receive(sockets[0], change);
+  say("review:r1", change);
   expect(missed).toBe(0); // you were here all along: yours to refresh
   visibility.dispatchEvent(new Event("visibilitychange"));
-  receive(sockets[0], { ...change, seen: 2 });
+  say("review:r1", { ...change, seen: 2 });
   expect(missed).toBe(1);
   connection.dispose();
+  events.dispose();
 });

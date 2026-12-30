@@ -9,9 +9,9 @@ use async_trait::async_trait;
 
 use axum::body::Body;
 use axum::extract::{Path as UrlPath, Request, State};
-use axum::http::{header, StatusCode};
+use axum::http::header;
 use axum::response::IntoResponse;
-use axum::routing::{any, get, post};
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde_json::{json, Value};
 
@@ -131,55 +131,52 @@ impl Engine for AppState {
 /// (`locked`) beside the message, so the page can show the Pro state rather than an error.
 pub(super) fn not_started(e: NotStarted) -> ApiResult {
     match e {
-        NotStarted::Locked(locked) => Ok((
-            axum::http::StatusCode::PAYMENT_REQUIRED,
-            Json(json!({"error": locked.to_string(), "locked": locked})),
-        )
-            .into_response()),
+        NotStarted::Locked(locked) => Err(fail(402, locked.to_string()).locked(json!(locked))),
         NotStarted::Other(e) => Err(fail(409, e)),
     }
 }
 
-/// `/api/agent`, `/api/agent/job`, `/api/agent/stop`, `/api/agent/changes`, `/api/guide`,
-/// `/api/coreview`, `/api/ask` and `/mcp/{token}`.
+/// The pass and the job under way, stopping them, and what a pass changed.
 pub fn routes() -> Router<Arc<AppState>> {
     Router::new()
         .route(
-            "/api/agent",
+            "/agent",
             get(
                 |State(s): State<Arc<AppState>>| async move { ok(json!({"run": s.agent.state()})) },
             ),
         )
         .route(
-            "/api/agent/job",
+            "/agent/job",
             get(|State(s): State<Arc<AppState>>| async move { ok(json!({"job": s.agent.job()})) }),
         )
-        .route("/api/agent/stop", post(stop))
-        .route("/api/agent/changes", get(changes))
-        .route("/api/guide", post(guide))
-        .route("/api/coreview", post(coreview))
-        .route("/api/ask", post(ask))
-        .route("/mcp/{token}", any(mcp))
+        .route("/agent/stop", post(stop))
+        .route("/agent/changes", get(changes))
 }
 
-/// `/api/agent/apply`, `/api/agent/undo` and `/api/learn`: what changes the folder under review.
+/// What starts AI work: each needs an `Idempotency-Key`.
+pub fn keyed_routes() -> Router<Arc<AppState>> {
+    Router::new()
+        .route("/guide", post(guide))
+        .route("/coreview", post(coreview))
+        .route("/ask", post(ask))
+}
+
+/// Applying comments, undoing that, and learning from merged pull requests: what changes the
+/// folder under review.
 pub fn writing_routes() -> Router<Arc<AppState>> {
     Router::new()
-        .route("/api/agent/apply", post(apply))
-        .route("/api/agent/undo", post(undo))
-        .route("/api/learn", post(learn))
+        .route("/agent/apply", post(apply))
+        .route("/agent/undo", post(undo))
+        .route("/learn", post(learn))
 }
 
-/// `/api/auth`, `/api/auth/codex` and `/api/agents`: what this machine has signed in and installed,
+/// `/auth`, `/auth/codex` and `/agents`: what this machine has signed in and installed,
 /// the same for every review, so nit's own Settings asks them too (`daemon/settings.rs`).
 pub fn sign_in_routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
     Router::new()
-        .route("/api/auth", get(|| async { ok(claude_status().await) }))
-        .route("/api/agents", get(|| async { ok(agents()) }))
-        .route(
-            "/api/auth/codex",
-            get(|| async { ok(codex_status().await) }),
-        )
+        .route("/auth", get(|| async { ok(claude_status().await) }))
+        .route("/agents", get(|| async { ok(agents()) }))
+        .route("/auth/codex", get(|| async { ok(codex_status().await) }))
 }
 
 /// The other agents found on this machine, for Settings to offer by name: each one's id, name
@@ -319,8 +316,7 @@ pub(super) async fn learn(State(s): State<Arc<AppState>>, Json(body): Json<Value
         {
             Ok(merged) => merged,
             Err(nit_repo::github::NoConnection::SignedOut(e)) => {
-                let body = Json(json!({"error": e, "signedOut": true}));
-                return Ok((StatusCode::CONFLICT, body).into_response());
+                return Err(fail(409, e).signed_out());
             }
             Err(e) => return Err(fail(409, e.to_string())),
         };
@@ -692,7 +688,7 @@ pub(super) async fn ask(State(s): State<Arc<AppState>>, Json(b): Json<AskBody>) 
 
 /// nit's tools for an agent's run: the token in the path is the run's. Those of `nit mcp` are
 /// part of nit Pro: on Community every call is answered with why, for the agent to pass on.
-pub(super) async fn mcp(
+pub(crate) async fn mcp(
     State(s): State<Arc<AppState>>,
     UrlPath(token): UrlPath<String>,
     req: Request<Body>,
@@ -714,15 +710,17 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn a_locked_job_is_402_with_the_reasons_code_not_an_error() {
-        let Ok(response) = not_started(NotStarted::Locked(Locked::NoKey)) else {
-            panic!("a locked job is an answer, not an error")
+    async fn a_locked_job_is_a_402_problem_with_the_reasons_code() {
+        let Err(refused) = not_started(NotStarted::Locked(Locked::NoKey)) else {
+            panic!("a locked job is refused")
         };
+        let response = refused.into_response();
         assert_eq!(response.status(), axum::http::StatusCode::PAYMENT_REQUIRED);
         let body = axum::body::to_bytes(response.into_body(), 10_000)
             .await
             .unwrap();
         let body: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["code"], "locked");
         assert_eq!(body["locked"]["locked"], "no-key");
         assert!(not_started(NotStarted::Other("busy".into())).is_err());
     }

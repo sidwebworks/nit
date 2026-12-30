@@ -306,13 +306,12 @@ pub(super) fn page_opened(d: &Arc<Daemon>) {
 }
 
 /// What Settings' About page shows: this nit, how it was installed, a newer release when the
-/// last check found one (`?check` asks GitHub now), and whether it starts at login.
-pub(super) async fn about(State(d): State<Arc<Daemon>>, uri: axum::http::Uri) -> Json<AboutNit> {
-    let within = if uri.query() == Some("check") {
-        0
-    } else {
-        release::HOUR
-    };
+/// last check found one (`?fresh=1` asks GitHub now), and whether it starts at login.
+pub(super) async fn about(
+    State(d): State<Arc<Daemon>>,
+    axum::extract::Query(fresh): axum::extract::Query<crate::server::Fresh>,
+) -> Json<AboutNit> {
+    let within = if fresh.asked() { 0 } else { release::HOUR };
     Json(AboutNit {
         version: VERSION.to_owned(),
         install: release::install_kind(),
@@ -328,7 +327,7 @@ pub(super) async fn about(State(d): State<Arc<Daemon>>, uri: axum::http::Uri) ->
     })
 }
 
-/// `/api/about`: this nit, a newer release if one is out, and whether it starts at login.
+/// `GET /api/v1/about`: this nit, a newer release if one is out, and whether it starts at login.
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]

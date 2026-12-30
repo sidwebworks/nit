@@ -4,7 +4,7 @@ import type { Side } from "~/shared/server/wire";
 import type { Who } from "~/shared/state/state";
 
 /**
- * Who last changed each line of a file (`/api/people/lines`), as People and the diff read it:
+ * Who last changed each line of a file (`file.lineAuthors`), as People and the diff read it:
  * the author of a line, each person's share of the lines on screen, the words after a line, and
  * the @-names of the people you picked. Nothing here reads the page.
  */

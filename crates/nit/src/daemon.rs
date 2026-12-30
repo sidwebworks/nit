@@ -13,12 +13,14 @@
 //! is open and nothing has asked for 10 minutes, unless it runs as a login service.
 //! `NIT_IDLE_SECS` sets both, for tests.
 
+pub(crate) mod events;
 pub(crate) mod launchpad;
 pub(crate) mod license;
 mod links;
 #[cfg(target_os = "macos")]
 mod menubar;
 pub mod notify;
+pub(crate) mod operations;
 mod routes;
 mod services_menu;
 mod settings;
@@ -127,6 +129,8 @@ pub struct Daemon {
     pub plugins: Arc<nit_plugins::Plugins>,
     /// nit's own update (`update.rs`).
     updater: update::Updater,
+    /// Work that outlives the page that started it (`operations.rs`).
+    operations: operations::Operations,
 }
 
 /// Your plugins. A command's `ctx:open_url` opens the browser as `nit` does, on this runtime: a
@@ -195,6 +199,10 @@ impl Daemon {
     /// # Errors
     /// When the data folder or the database can't be opened.
     pub fn new(port: u16, service: bool) -> anyhow::Result<Self> {
+        let settings = Store::open("")?;
+        // What the nit before this one was doing when it stopped: nobody knows how far it got.
+        settings.interrupt_keys(&server::idempotency::outcome_unknown())?;
+        operations::Operations::interrupt(&settings);
         Ok(Self {
             port,
             build: build(),
@@ -207,7 +215,7 @@ impl Daemon {
             intel: Arc::default(),
             last_request: Mutex::new(Instant::now()),
             stopping: watch::Sender::new(false),
-            settings: Store::open("")?,
+            settings,
             license: Arc::new(nit_app::license::License::new(Arc::new(Store::open("")?))),
             waiting: tokio::sync::Mutex::new(None),
             notifier: Arc::new(notify::Notifier::new(
@@ -227,6 +235,7 @@ impl Daemon {
             )),
             plugins: plugins(),
             updater: update::Updater::default(),
+            operations: operations::Operations::default(),
         })
     }
 
@@ -316,7 +325,7 @@ impl Daemon {
     pub async fn review_or(&self, id: &str) -> Result<Open, server::ApiError> {
         match self.review(id).await {
             Some(Ok(open)) => Ok(open),
-            Some(Err(e)) => Err(server::fail(410, cannot_open(&e))),
+            Some(Err(e)) => Err(unavailable(&e)),
             None => Err(no_such_review()),
         }
     }
@@ -645,7 +654,23 @@ fn cannot_open(e: &anyhow::Error) -> String {
 }
 
 fn no_such_review() -> server::ApiError {
-    server::fail(404, "There's no such review.")
+    server::fail(404, "There's no such review.").code("no_such_review")
+}
+
+/// A review that is remembered and can't be opened: why, and what to do, in one line.
+fn unavailable(e: &anyhow::Error) -> server::ApiError {
+    let title = cannot_open(e);
+    let said = e.downcast_ref::<NitError>().map_or_else(
+        || title.clone(),
+        |n| {
+            [Some(format!("{title}.")), n.detail.clone(), n.hint.clone()]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(" ")
+        },
+    );
+    server::fail(410, said).code("review_unavailable")
 }
 
 /// The remembered review `id`.

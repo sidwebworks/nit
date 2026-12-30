@@ -31,12 +31,15 @@ use nit_app::types::{
 use nit_repo::github::alerts::{Alerts, SecurityAlerts, CODE_SCANNING, DEPENDABOT};
 
 pub(super) fn routes() -> Router<Shared> {
-    Router::new()
-        .route("/api/security/scan", post(scan_now))
-        .route(
-            "/api/security/scanners",
-            get(|State(s): State<Shared>| listed(Arc::clone(&s.plugins))),
-        )
+    Router::new().route(
+        "/security/scanners",
+        get(|State(s): State<Shared>| listed(Arc::clone(&s.plugins))),
+    )
+}
+
+/// Starting a scan: it needs an `Idempotency-Key`.
+pub(super) fn keyed_routes() -> Router<Shared> {
+    Router::new().route("/security/scans", post(scan_now))
 }
 
 /// The scans kept: a review switched back to an earlier patch shows its scan without running

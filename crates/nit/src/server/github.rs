@@ -5,13 +5,13 @@ use axum::Json;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::api::{fail, ok, valid_node_id, ApiResult, Q};
+use super::api::{fail, ok, valid_node_id, ApiResult, Fresh};
 use super::state::Shared;
 use nit_app::term;
 use nit_repo::github::types::ReviewEvent;
 
-pub(super) async fn github_state(State(s): State<Shared>, Query(query): Q) -> ApiResult {
-    ok(&*s.github.current(query.contains_key("fresh")).await)
+pub(super) async fn github_state(State(s): State<Shared>, Query(fresh): Query<Fresh>) -> ApiResult {
+    ok(&*s.github.current(fresh.asked()).await)
 }
 
 #[derive(Deserialize)]
@@ -24,16 +24,13 @@ pub(super) struct ReviewBody {
     single: bool,
 }
 
-/// Posts to the end whatever becomes of the page that asked: a request whose page went away is
-/// dropped where it stands, which would leave comments on GitHub and their drafts here, to be
-/// posted a second time.
-pub(super) async fn github_review(state: State<Shared>, body: Json<ReviewBody>) -> ApiResult {
-    tokio::spawn(post_to_the_end(state, body))
-        .await
-        .unwrap_or_else(|e| Err(fail(500, format!("posting stopped: {e}"))))
-}
-
-async fn post_to_the_end(State(s): State<Shared>, Json(body): Json<ReviewBody>) -> ApiResult {
+/// `POST /github/reviews`, with an `Idempotency-Key`: the same request asked again answers what
+/// the first did. It runs to the end whatever becomes of the page that asked
+/// (`idempotency::guard`).
+pub(super) async fn github_review(
+    State(s): State<Shared>,
+    Json(body): Json<ReviewBody>,
+) -> ApiResult {
     // Read here, not by the body's type: an unknown event is a 400, as a missing one is.
     let event = body
         .event
@@ -55,22 +52,22 @@ async fn post_to_the_end(State(s): State<Shared>, Json(body): Json<ReviewBody>) 
         .as_ref()
         .and_then(Value::as_str)
         .unwrap_or_default();
+    // Each draft goes as soon as GitHub took its comment, whatever becomes of the others: a post
+    // that stops part way (nit stopped, GitHub failed) leaves no posted comment still a draft, to
+    // be posted a second time by the same request asked again.
+    let posted = |id: &str| {
+        if let Err(e) = s.store.delete_draft(id) {
+            term::error(&anyhow::anyhow!(
+                "a comment was posted but its draft couldn't be removed: {e}"
+            ));
+        }
+    };
     match s
         .github
-        .post_review(&drafts, event, summary, body.single)
+        .post_review(&drafts, event, summary, body.single, &posted)
         .await
     {
         Ok(result) => {
-            // Each posted draft goes, whatever becomes of the others: stopping at one that
-            // won't would answer "failed" for a review that is up, and leave the rest to be
-            // posted a second time.
-            for id in &result.posted {
-                if let Err(e) = s.store.delete_draft(id) {
-                    term::error(&anyhow::anyhow!(
-                        "a comment was posted but its draft couldn't be removed: {e}"
-                    ));
-                }
-            }
             let n = result.posted.len();
             let comments = if n == 1 { "comment" } else { "comments" };
             // Kept back, still drafts: their lines couldn't be checked against the pull request.
@@ -113,6 +110,7 @@ async fn post_to_the_end(State(s): State<Shared>, Json(body): Json<ReviewBody>) 
     }
 }
 
+/// `PUT /github/threads/{id}/resolved`: the thread resolved or not, as the body says.
 pub(super) async fn github_resolve(
     State(s): State<Shared>,
     UrlPath(id): UrlPath<String>,

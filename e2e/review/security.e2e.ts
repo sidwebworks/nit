@@ -70,6 +70,8 @@ const palette = async (page: import("@playwright/test").Page, command: string) =
   await page.keyboard.press("ControlOrMeta+k");
   await expect(page.getByPlaceholder("Search files and commands…")).toBeFocused();
   await page.keyboard.type(command);
+  // Offered once it can run: a scan is not offered again while one of its scanners still runs.
+  await expect(page.getByRole("option", { name: command, exact: true })).toBeVisible();
   await page.keyboard.press("Enter");
 };
 
@@ -114,10 +116,15 @@ test("a scan that ends before the page's live connection opens still shows what 
   page,
 }) => {
   const trivy = fakeScanner(nit, "trivy", [{ rule: "S1", title: "A secret", severity: "HIGH", path: "a.ts", line: 1 }]);
-  // As on a fast machine: the scan's end is told before the page is listening.
-  await page.routeWebSocket(/\/api\/live$/, async (live) => {
-    await new Promise((resolve) => setTimeout(resolve, 1_500));
-    live.connectToServer();
+  // As on a fast machine: the scan's end is told before the page is listening to its review.
+  await page.routeWebSocket(/\/api\/v1\/events$/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage(async (message) => {
+      const frame = JSON.parse(String(message));
+      if (frame.type === "subscribe" && String(frame.topic).startsWith("review:"))
+        await new Promise((resolve) => setTimeout(resolve, 1_500));
+      server.send(message);
+    });
   });
   try {
     await shop.open({ "a.ts": "one\n" }, { "a.ts": "two\n" });

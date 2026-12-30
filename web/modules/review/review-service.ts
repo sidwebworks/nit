@@ -148,7 +148,7 @@ export interface IReviewService {
 export const IReviewService = createServiceId<IReviewService>("reviewService");
 
 /** What the review asks of nit's server. */
-export type ReviewApi = Pick<typeof api, "review" | "reviewSteps" | "reviewParts" | "refresh" | "revertChange">;
+export type ReviewApi = Pick<typeof api, "review" | "reviewParts" | "refresh" | "revertChange">;
 
 /**
  * How long a draw of the review waits for what isn't in the review's own answer. All of it takes
@@ -580,7 +580,7 @@ export class ReviewService extends Disposable implements IReviewService {
       const isFirst = this._state.get().data === null;
       const hidden = hiddenChangeKindsOf(this._state.get().prefs);
       const data = isFirst
-        ? await this._api.reviewSteps(hidden, (event) => this._reportLoadStep(event))
+        ? await this._api.review(hidden, undefined, (event) => this._reportLoadStep(event))
         : await this._api.review(hidden, this._parts ? this._state.get().data?.rev : undefined);
       if (loadNumber !== this._loadCount) return;
       // Coming back to the tab reloads; an unchanged patch keeps the hydrated files and outlines.

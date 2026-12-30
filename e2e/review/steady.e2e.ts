@@ -8,12 +8,25 @@ const feat = {
   "src/refund.ts": "refund in cents\n",
 };
 
-/** Every answer takes a moment, and the `late` ones longer: what isn't waited for or kept a place moves the page. */
-const slowly = (page: Page, late: RegExp) =>
-  page.route(/\/api\/(?!live)/, async (route) => {
-    await new Promise((resolve) => setTimeout(resolve, late.test(route.request().url()) ? 200 : 20));
+/**
+ * Every answer takes a moment, and the `late` ones longer: what isn't waited for or kept a place
+ * moves the page. `late` is matched against a request's address, or a WebSocket request's op.
+ */
+const slowly = async (page: Page, late: RegExp) => {
+  const pause = (asked: string) => new Promise((resolve) => setTimeout(resolve, late.test(asked) ? 200 : 20));
+  await page.route(/\/api\/v1\//, async (route) => {
+    await pause(route.request().url());
     await route.continue();
   });
+  await page.routeWebSocket(/\/api\/v1\/events$/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage(async (message) => {
+      const frame = JSON.parse(String(message));
+      if (frame.type === "request") await pause(frame.op);
+      server.send(message);
+    });
+  });
+};
 
 /** How far things have moved on the page since it opened, as the browser counts it, and what did. */
 const shifts = (page: Page) =>

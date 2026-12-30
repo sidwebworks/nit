@@ -588,6 +588,7 @@ impl GitHub {
         event: ReviewEvent,
         summary: &str,
         single: bool,
+        posted: &(dyn Fn(&str) + Sync),
     ) -> Result<Posted, String> {
         let c = self.connect().await.map_err(|e| e.to_string())?;
         let review = Review {
@@ -595,7 +596,7 @@ impl GitHub {
             summary: summary.to_owned(),
             comments: drafts.iter().map(comment_of).collect(),
         };
-        let result = send(&c, &self.0.root, review, single).await;
+        let result = send(&c, &self.0.root, review, single, posted).await;
         self.forget_state().await;
         result.map_err(|e| e.to_string())
     }
@@ -1264,7 +1265,7 @@ mod tests {
             summary: "s".into(),
             comments: vec![],
         };
-        let r = post(&ctx(api), &review, false, None).await;
+        let r = post(&ctx(api), &review, false, None, &|_| {}).await;
         assert!(matches!(r, Err(ApiError::Graphql(_))), "{r:?}");
         let seen = seen.lock().unwrap();
         assert_eq!(seen.len(), 1, "nothing written after it: {seen:?}");
@@ -1308,9 +1309,18 @@ mod tests {
                 comment("broken", "c.ts", Some(2), None, None),
             ],
         };
-        let mut r = post(&ctx(api), &review, false, None).await.unwrap();
+        // Each comment GitHub took is told as it is taken, the one it refused never.
+        let told = std::sync::Mutex::new(Vec::new());
+        let mut r = post(&ctx(api), &review, false, None, &|id| {
+            told.lock().unwrap().push(id.to_owned());
+        })
+        .await
+        .unwrap();
         r.posted.sort();
         assert_eq!(r.posted, ["file", "lines", "reply"]);
+        let mut told = told.into_inner().unwrap();
+        told.sort();
+        assert_eq!(told, r.posted);
         assert_eq!(r.as_file_comments, ["lines"]);
         assert_eq!(
             json!(r.failed),
@@ -1444,7 +1454,9 @@ mod tests {
             summary: String::new(),
             comments: vec![comment],
         };
-        let r = post(&ctx(api), &review, false, None).await.unwrap();
+        let r = post(&ctx(api), &review, false, None, &|_| {})
+            .await
+            .unwrap();
         assert_eq!(
             r.posted,
             ["a"],
@@ -1470,7 +1482,7 @@ mod tests {
             summary: String::new(),
             comments: Vec::new(),
         };
-        let r = post(&ctx(api), &again, false, None).await.unwrap();
+        let r = post(&ctx(api), &again, false, None, &|_| {}).await.unwrap();
         assert_eq!(r.url.as_deref(), Some("https://github.com/o/r/pull/7#r"));
         assert_eq!(r.submit_error, None);
         let seen = seen.lock().unwrap();
@@ -1515,7 +1527,7 @@ mod tests {
             reply("submitPullRequestReview", ok(json!({ "submitPullRequestReview": { "pullRequestReview": { "url": "https://github.com/o/r/pull/7#c" } } }))),
         ])
         .await;
-        let r = post(&ctx(api), &one, true, None).await.unwrap();
+        let r = post(&ctx(api), &one, true, None, &|_| {}).await.unwrap();
         assert_eq!(r.posted, ["a"]);
         assert_eq!(r.url.as_deref(), Some("https://github.com/o/r/pull/7#c"));
         assert!(seen
@@ -1526,7 +1538,7 @@ mod tests {
 
         // Comments wait in a pending review (from GitHub's page): submitting would publish them.
         let (api, seen) = github(vec![pending(2), ("", 200, json!({ "data": {} }))]).await;
-        let r = post(&ctx(api), &one, true, None).await;
+        let r = post(&ctx(api), &one, true, None, &|_| {}).await;
         assert!(
             matches!(&r, Err(e) if e.to_string().contains("pending review on GitHub with 2 comments")),
             "{r:?}"
@@ -1638,9 +1650,15 @@ mod tests {
     async fn comments_on_lines_stay_drafts_when_the_moved_head_cannot_be_fetched() {
         let pr = Moved::new();
         let (api, seen) = taking(&pr.head).await;
-        let r = send(&ctx(api), pr.work.path(), reviewing(four_comments()), false)
-            .await
-            .unwrap();
+        let r = send(
+            &ctx(api),
+            pr.work.path(),
+            reviewing(four_comments()),
+            false,
+            &|_| {},
+        )
+        .await
+        .unwrap();
         assert_eq!(sorted(r.posted), ["file", "reply"]);
         assert_eq!(r.failed, []);
         let unchecked: Vec<String> = r.unchecked.iter().map(|u| u.id.clone()).collect();
@@ -1672,9 +1690,15 @@ mod tests {
     async fn every_comment_goes_when_the_pull_request_is_where_this_clone_is() {
         let pr = Moved::new();
         let (api, seen) = taking(&pr.here).await;
-        let r = send(&ctx(api), pr.work.path(), reviewing(four_comments()), false)
-            .await
-            .unwrap();
+        let r = send(
+            &ctx(api),
+            pr.work.path(),
+            reviewing(four_comments()),
+            false,
+            &|_| {},
+        )
+        .await
+        .unwrap();
         assert_eq!(sorted(r.posted), ["file", "line", "removed", "reply"]);
         assert_eq!((r.failed, r.unchecked), (vec![], vec![]));
         let seen = seen.lock().unwrap();
@@ -1697,9 +1721,15 @@ mod tests {
         let (api, seen) = taking(&pr.head).await;
         let c = ctx(api);
         let comments = four_comments();
-        let first = send(&c, pr.work.path(), reviewing(comments.clone()), false)
-            .await
-            .unwrap();
+        let first = send(
+            &c,
+            pr.work.path(),
+            reviewing(comments.clone()),
+            false,
+            &|_| {},
+        )
+        .await
+        .unwrap();
         // What the server does with the answer: a posted draft is gone, the rest are still drafts.
         let left: Vec<ReviewComment> = comments
             .into_iter()
@@ -1708,7 +1738,7 @@ mod tests {
         let sent_first = seen.lock().unwrap().len();
 
         pr.fetch_works();
-        let again = send(&c, pr.work.path(), reviewing(left), false)
+        let again = send(&c, pr.work.path(), reviewing(left), false, &|_| {})
             .await
             .unwrap();
         assert_eq!(sorted(again.posted), ["line", "removed"]);

@@ -147,17 +147,7 @@ impl Pr {
 /// # Errors
 /// Explained: a name that isn't a branch here or on a remote.
 pub async fn checkout_branch(root: &Path, branch: &str) -> anyhow::Result<(PathBuf, bool)> {
-    let refs = [
-        format!("refs/heads/{branch}"),
-        format!("refs/remotes/origin/{branch}"),
-    ];
-    let mut known = false;
-    if !branch.starts_with('-') {
-        for r in &refs {
-            known |= git::succeeds(root, ["rev-parse", "--verify", "--quiet", r]).await;
-        }
-    }
-    if !known {
+    if !branch_exists(root, branch).await {
         return Err(explained(
             format!("There's no branch {branch} here"),
             Some("It isn't a branch of this repository or of its origin.".into()),
@@ -183,6 +173,102 @@ pub async fn checkout_branch(root: &Path, branch: &str) -> anyhow::Result<(PathB
     }
     crate::packages::link(&trees.main, &into).await;
     Ok((into, false))
+}
+
+/// Whether `branch` names a branch here or on the origin: a local one, `origin/<name>`, or a
+/// remote-qualified name like `origin/feat`.
+pub async fn branch_exists(root: &Path, branch: &str) -> bool {
+    if branch.is_empty() || branch.starts_with('-') {
+        return false;
+    }
+    for r in [
+        format!("refs/heads/{branch}"),
+        format!("refs/remotes/origin/{branch}"),
+        format!("refs/remotes/{branch}"),
+    ] {
+        if git::succeeds(root, ["rev-parse", "--verify", "--quiet", &r]).await {
+            return true;
+        }
+    }
+    false
+}
+
+/// A commit reviewed on its own: checked out detached in a nit-made worktree beside the main
+/// checkout, against its first parent. The clone's own checkout and uncommitted work are never
+/// touched or shown.
+///
+/// # Errors
+/// Explained: a commit that isn't here, or a worktree that couldn't be made.
+pub async fn checkout_commit(root: &Path, rev: &str) -> anyhow::Result<(PathBuf, String)> {
+    let rev = rev.trim();
+    let no_commit = || {
+        explained(
+            format!("There's no commit {rev}"),
+            Some("It isn't in this repository.".into()),
+            "Fetch it first: git fetch origin",
+        )
+    };
+    if rev.is_empty() || rev.starts_with('-') {
+        return Err(no_commit());
+    }
+    let sha = git::out(
+        root,
+        [
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("{rev}^{{commit}}"),
+        ],
+    )
+    .await;
+    let sha = sha.trim().to_owned();
+    if sha.len() < 7 || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(no_commit());
+    }
+    let parent = git::out(
+        root,
+        ["rev-parse", "--verify", "--quiet", &format!("{sha}^")],
+    )
+    .await;
+    let parent = parent.trim();
+    let base = if parent.is_empty() {
+        sha.clone()
+    } else {
+        parent.to_owned()
+    };
+    let label = format!("commit-{}", &sha[..12.min(sha.len())]);
+    let trees = Worktrees::of(root, &label).await;
+    let own = own_worktree(&trees.main, &label);
+    if own.is_dir()
+        && git::head(&own).await == sha
+        && git::out(&own, ["status", "--porcelain"]).await.is_empty()
+    {
+        return Ok((own, base));
+    }
+    let into = trees.free(&label);
+    let into_arg = into.display().to_string();
+    let added = git::checked(
+        root,
+        [
+            "-c",
+            "checkout.workers=0",
+            "worktree",
+            "add",
+            "--detach",
+            &into_arg,
+            &sha,
+        ],
+    )
+    .await;
+    if let Err(e) = git_ok(added, "worktree add") {
+        return Err(explained(
+            format!("Couldn't check out {label}"),
+            Some(e.to_string()),
+            "Check the repository's state and try again.",
+        ));
+    }
+    crate::packages::link(&trees.main, &into).await;
+    Ok((into, base))
 }
 
 /// The repository's worktrees, as one checkout reads them: where a branch is checked out
@@ -1149,6 +1235,52 @@ mod tests {
     use super::*;
     use nit_app::error::NitError;
     use nit_app::progress::unsaid;
+
+    #[tokio::test]
+    async fn a_commit_on_its_own_leaves_the_clone_and_its_local_changes_alone() {
+        use crate::git::tests::git;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("app");
+        std::fs::create_dir(&root).unwrap();
+        git(&root, &["init", "-q", "-b", "main"]);
+        git(&root, &["config", "user.email", "a@b"]);
+        git(&root, &["config", "user.name", "A"]);
+        std::fs::write(root.join("a.txt"), "one\n").unwrap();
+        git(&root, &["add", "."]);
+        git(&root, &["commit", "-qm", "one"]);
+        let parent = git::out(&root, ["rev-parse", "HEAD"])
+            .await
+            .trim()
+            .to_owned();
+        std::fs::write(root.join("a.txt"), "two\n").unwrap();
+        git(&root, &["commit", "-qam", "two"]);
+        let sha = git::out(&root, ["rev-parse", "HEAD"])
+            .await
+            .trim()
+            .to_owned();
+        // Local changes in the clone stay exactly where they are and out of the review.
+        std::fs::write(root.join("a.txt"), "local\n").unwrap();
+        std::fs::write(root.join("untracked.txt"), "mine\n").unwrap();
+
+        let (path, base) = checkout_commit(&root, &sha[..10]).await.unwrap();
+        assert_ne!(git::real_of(&path), git::real_of(&root));
+        assert_eq!(base, parent);
+        assert_eq!(
+            std::fs::read_to_string(path.join("a.txt")).unwrap(),
+            "two\n"
+        );
+        assert!(!path.join("untracked.txt").exists());
+        assert_eq!(
+            std::fs::read_to_string(root.join("a.txt")).unwrap(),
+            "local\n"
+        );
+        assert_eq!(git::current_branch(&root).await, "main");
+        assert_eq!(git::out(&path, ["status", "--porcelain"]).await, "");
+        // Asked again: the same worktree.
+        assert_eq!(checkout_commit(&root, &sha).await.unwrap(), (path, base));
+        // A commit that isn't here is refused.
+        assert!(checkout_commit(&root, "deadbeef").await.is_err());
+    }
 
     #[tokio::test]
     async fn a_branch_is_reviewed_in_the_worktree_that_has_it_or_one_of_its_own() {

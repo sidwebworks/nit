@@ -5,10 +5,11 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use axum::extract::{Query, State};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::api::{fail, ok, q, valid_name, ApiError, ApiResult, Q};
+use super::api::{fail, internal, valid_name, ApiError};
+use super::ops::{NoInput, PathInput, SidesInput};
 use super::state::{AppState, Shared};
 use nit_ai::tools::Question;
 use nit_app::sync::lock;
@@ -18,7 +19,7 @@ use nit_code::navigate::{Location, SearchOptions, Uses};
 use nit_repo::git;
 use nit_repo::packages::Problem;
 
-/// A question's answer, as the page and an agent's tool both read it.
+/// A question's answer, as an agent's tool reads it.
 type Answered = Result<Value, ApiError>;
 
 /// A question's typed answer.
@@ -29,34 +30,183 @@ fn as_json<T: serde::Serialize>(answer: Answer<T>) -> Answered {
     answer.map(|a| json!(a))
 }
 
-async fn symbols_answer(s: &Shared, query: &HashMap<String, String>) -> Answered {
-    let (path, prev) = s.sides_in(query)?;
+/// A line of one side of a file of the review: where a code question is asked.
+#[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct LineInput {
+    pub path: String,
+    pub side: Side,
+    /// 1-based.
+    pub line: u32,
+}
+
+impl LineInput {
+    /// The place, when the path is a file inside the checkout and the line is one.
+    fn valid(&self, s: &AppState) -> Option<(String, Side, u32)> {
+        (self.line >= 1 && s.valid_path(&self.path))
+            .then(|| (self.path.clone(), self.side, self.line))
+    }
+
+    /// The same.
+    ///
+    /// # Errors
+    /// 400 when it isn't one.
+    fn at(&self, s: &AppState) -> Answer<(String, Side, u32)> {
+        self.valid(s).ok_or_else(|| fail(400, "invalid position"))
+    }
+}
+
+/// The identifier at a column of a line.
+#[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct ColumnInput {
+    #[serde(flatten)]
+    #[cfg_attr(test, ts(flatten))]
+    pub at: LineInput,
+    pub col: u32,
+}
+
+/// `code.definition`: a name on a line, or a column to read the identifier from (⌘-click on a
+/// token).
+#[derive(Debug, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct DefinitionInput {
+    #[serde(flatten)]
+    #[cfg_attr(test, ts(flatten))]
+    pub at: LineInput,
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional))]
+    pub name: Option<String>,
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional))]
+    pub col: Option<u32>,
+}
+
+/// `code.references`: a name, and where it was asked about, which a file only a language server
+/// reads needs.
+#[derive(Debug, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct ReferencesInput {
+    pub name: String,
+    #[serde(flatten)]
+    #[cfg_attr(test, ts(flatten))]
+    pub at: LineInput,
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional))]
+    pub col: Option<u32>,
+}
+
+/// `file.symbols`: a file's declarations on both sides; `old: false` leaves out the base's.
+#[derive(Debug, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct SymbolsInput {
+    #[serde(flatten)]
+    #[cfg_attr(test, ts(flatten))]
+    pub sides: SidesInput,
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional))]
+    pub old: Option<bool>,
+}
+
+/// `files.find`: files by a fuzzy name.
+#[derive(Debug, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct FindInput {
+    pub q: String,
+}
+
+/// A commit by its sha.
+#[derive(Debug, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct ShaInput {
+    pub sha: String,
+}
+
+impl ShaInput {
+    /// The sha, when it is 7 to 64 hex digits.
+    ///
+    /// # Errors
+    /// 400 when it isn't.
+    fn sha(&self) -> Answer<&str> {
+        let sha = self.sha.as_str();
+        if (7..=64).contains(&sha.len()) && sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+            Ok(sha)
+        } else {
+            Err(fail(400, "invalid commit"))
+        }
+    }
+}
+
+/// `code.outside`: an outside place by the id its definition answer gave.
+#[derive(Debug, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct OutsideInput {
+    pub id: u64,
+}
+
+/// `package.info`: a package by its ecosystem and name, and the version the code asks for.
+#[derive(Debug, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct PackageInput {
+    pub eco: String,
+    pub name: String,
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional))]
+    pub spec: Option<String>,
+}
+
+/// `search.text`: text or an expression in the folder; `after` is the cursor of the page before.
+#[derive(Debug, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct SearchInput {
+    pub q: String,
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional))]
+    pub regex: Option<bool>,
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional))]
+    pub case: Option<bool>,
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional))]
+    pub after: Option<String>,
+}
+
+/// `file.symbols`.
+pub(super) async fn symbols(s: Shared, input: SymbolsInput) -> Answer<Value> {
+    let (path, prev) = input.sides.sides(&s)?;
     Ok(s.nav
-        .symbols(path, Some(prev), q(query, "old") != "0")
+        .symbols(path, Some(prev), input.old.unwrap_or(true))
         .await)
 }
 
-pub(super) async fn symbols(State(s): State<Shared>, Query(query): Q) -> ApiResult {
-    ok(symbols_answer(&s, &query).await?)
-}
-
-pub(super) async fn files(State(s): State<Shared>, Query(query): Q) -> ApiResult {
-    let query = q(&query, "q");
+/// `files.find`: none for an empty query or one over 200 bytes.
+pub(super) async fn files(s: Shared, input: FindInput) -> Answer<Vec<String>> {
+    let query = input.q.as_str();
     if query.trim().is_empty() || query.len() > 200 {
-        return ok(json!([]));
+        return Ok(Vec::new());
     }
-    ok(s.nav.files(query).await)
+    serde_json::from_value(s.nav.files(query).await).map_err(internal)
 }
 
-/// Every file git tracks, for the file list's "All files".
-pub(super) async fn all_files(State(s): State<Shared>) -> ApiResult {
-    ok(json!(git::ls_files(&s.root).await))
+/// `files.all`: every file git tracks, for the file list's "All files".
+pub(super) async fn all_files(s: Shared, _: NoInput) -> Answer<Vec<String>> {
+    Ok(git::ls_files(&s.root).await)
 }
 
-/// The commits this review is made of; with nothing changed, the branch's latest ones.
-pub(super) async fn commits(State(s): State<Shared>) -> ApiResult {
+/// The commits the page lists, and whether they are the review's own.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub(super) struct Commits {
+    /// False when the review has none and these are the branch's latest.
+    own: bool,
+    commits: Vec<git::Commit>,
+}
+
+/// `commits.list`: the commits this review is made of; with nothing changed, the branch's latest
+/// ones.
+pub(super) async fn commits(s: Shared, _: NoInput) -> Answer<Commits> {
     let (own, commits) = listed(&s).await;
-    ok(json!({ "own": own, "commits": commits }))
+    Ok(Commits { own, commits })
 }
 
 /// The commits the page lists, and whether they are this review's own.
@@ -68,9 +218,12 @@ async fn listed(s: &AppState) -> (bool, Vec<git::Commit>) {
     (true, own)
 }
 
-/// What each of those commits changed, by its id. A commit never changes: one read before isn't
-/// read again.
-pub(super) async fn commit_sizes(State(s): State<Shared>) -> ApiResult {
+/// `commits.sizes`: what each of those commits changed, by its id. A commit never changes: one
+/// read before isn't read again.
+pub(super) async fn commit_sizes(
+    s: Shared,
+    _: NoInput,
+) -> Answer<HashMap<String, git::CommitSize>> {
     let (_, commits) = listed(&s).await;
     let mut kept = s.commit_sizes.lock().await;
     let new: Vec<String> = commits
@@ -84,38 +237,47 @@ pub(super) async fn commit_sizes(State(s): State<Shared>) -> ApiResult {
         kept.retain(|sha, _| commits.iter().any(|c| c.sha == *sha));
         kept.extend(read);
     }
-    ok(&*kept)
+    Ok(kept.clone())
 }
 
-/// What one commit changed, as a patch.
-pub(super) async fn commit_patch(State(s): State<Shared>, Query(query): Q) -> ApiResult {
-    let sha = q(&query, "sha");
-    if !(7..=64).contains(&sha.len()) || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err(fail(400, "invalid commit"));
-    }
-    ok(json!(git::commit_patch(&s.root, sha).await))
+/// `commit.patch`: what one commit changed, as a patch.
+pub(super) async fn commit_patch(s: Shared, input: ShaInput) -> Answer<String> {
+    Ok(git::commit_patch(&s.root, input.sha()?).await)
 }
 
-/// The commit that last changed each line of a file.
-pub(super) async fn blame(State(s): State<Shared>, Query(query): Q) -> ApiResult {
-    let path = s.path_in(&query)?;
-    ok(git::blame(&s.root, path).await)
+/// One commit, its message and what it changed.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub(super) struct CommitInfo {
+    commit: git::Commit,
+    size: git::CommitSize,
 }
 
-async fn token_diff_answer(s: &Shared, query: &HashMap<String, String>) -> Answered {
-    let path = s.path_in(query)?;
+/// `commit.get`: one commit by its sha.
+pub(super) async fn commit(s: Shared, input: ShaInput) -> Answer<CommitInfo> {
+    let sha = input.sha()?;
+    let Some((commit, size)) = git::commit_info(&s.root, sha).await else {
+        return Err(fail(404, format!("There's no commit {sha} here")));
+    };
+    Ok(CommitInfo { commit, size })
+}
+
+/// `file.blame`: the commit that last changed each line of a file.
+pub(super) async fn blame(s: Shared, input: PathInput) -> Answer<git::Blame> {
+    Ok(git::blame(&s.root, input.path(&s)?).await)
+}
+
+/// `file.tokenDiff`: a changed file's diff by syntax.
+pub(super) async fn token_diff(s: Shared, input: PathInput) -> Answer<Value> {
+    let path = input.path(&s)?;
     let text = s.patch(false).await;
     Ok(s.nav.token_diff(path, &text).await)
 }
 
-pub(super) async fn token_diff(State(s): State<Shared>, Query(query): Q) -> ApiResult {
-    ok(token_diff_answer(&s, &query).await?)
-}
-
 /// The SQL functions and views a file restates, against their earlier definitions
 /// (`nit-code`, `navigate/restated.rs`).
-async fn restated_answer(s: &Shared, query: &HashMap<String, String>) -> Answered {
-    let path = s.path_in(query)?;
+async fn restated_answer(s: &Shared, input: PathInput) -> Answered {
+    let path = input.path(s)?;
     let text = s.patch(false).await;
     Ok(s.nav.restated(path, &text).await)
 }
@@ -166,14 +328,15 @@ async fn impact_answer(s: &Shared) -> Answered {
     Ok(s.nav.impact_exact(&text, ask).await)
 }
 
-pub(super) async fn impact(State(s): State<Shared>) -> ApiResult {
-    ok(impact_answer(&s).await?)
+/// `change.impact`.
+pub(super) async fn impact(s: Shared, _: NoInput) -> Answer<Value> {
+    impact_answer(&s).await
 }
 
-/// How the review's base stands against it: the files a merge would conflict in
+/// `change.merge`: how the review's base stands against it: the files a merge would conflict in
 /// (`nit-repo`, `merge.rs`), and what it would break without a conflict (`nit-code`, `navigate/impact.rs`).
 /// Read from commits: changes not committed yet are not part of the merge.
-pub(super) async fn merge(State(s): State<Shared>) -> ApiResult {
+pub(super) async fn merge(s: Shared, _: NoInput) -> Answer<MergeCheck> {
     let check = nit_repo::merge::check(&s.root, &s.base, &s.merge_base()).await;
     let breaks = if check.theirs.is_empty() {
         None
@@ -181,7 +344,7 @@ pub(super) async fn merge(State(s): State<Shared>) -> ApiResult {
         let patch = s.patch(false).await;
         Some(s.nav.merge_breaks(&patch, &check.theirs, &check.tip).await)
     };
-    ok(MergeCheck {
+    Ok(MergeCheck {
         base: s.base.clone(),
         behind: check.behind,
         conflicts: check.conflicts.clone(),
@@ -189,7 +352,7 @@ pub(super) async fn merge(State(s): State<Shared>) -> ApiResult {
     })
 }
 
-/// How the review's base stands against it (`/api/merge`).
+/// How the review's base stands against it (`change.merge`).
 #[derive(serde::Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub(super) struct MergeCheck {
@@ -200,17 +363,6 @@ pub(super) struct MergeCheck {
     conflicts: Option<Vec<nit_repo::merge::Conflict>>,
     /// New lines that name what the base removed or changed; null when the base hasn't moved.
     breaks: Option<nit_code::navigate::Answered>,
-}
-
-fn position(s: &AppState, query: &HashMap<String, String>) -> Option<(String, Side, u32)> {
-    let path = q(query, "path");
-    let side = match q(query, "side") {
-        "additions" => Side::Additions,
-        "deletions" => Side::Deletions,
-        _ => return None,
-    };
-    let line: u32 = q(query, "line").parse().ok().filter(|l| *l >= 1)?;
-    s.valid_path(path).then(|| (path.to_owned(), side, line))
 }
 
 /// Whether only a language server reads `path`: nit has no grammar for it, and a server that
@@ -264,22 +416,32 @@ async fn column_of(s: &AppState, path: &str, side: Side, line: u32, name: &str) 
     words.into_iter().find(|(n, _)| n == name).map(|(_, at)| at)
 }
 
-pub(super) async fn identifiers(State(s): State<Shared>, Query(query): Q) -> ApiResult {
-    let (path, side, line) = position(&s, &query).ok_or_else(|| fail(400, "invalid position"))?;
+/// A name on a line, and the column it starts at.
+#[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "LineIdentifier"))]
+pub(super) struct Identifier {
+    name: String,
+    col: u32,
+}
+
+/// `code.identifiers`: the names on a line.
+pub(super) async fn identifiers(s: Shared, input: LineInput) -> Answer<Vec<Identifier>> {
+    let (path, side, line) = input.at(&s)?;
     let Some(words) = words(&s, &path, side, line).await else {
-        return ok(s.nav.identifiers(&path, side, line).await);
+        let found = s.nav.identifiers(&path, side, line).await;
+        return serde_json::from_value(found).map_err(internal);
     };
     let words = words
         .into_iter()
-        .map(|(name, col)| json!({"name": name, "col": col}));
-    ok(words.collect::<Vec<_>>())
+        .map(|(name, col)| Identifier { name, col });
+    Ok(words.collect())
 }
 
-async fn definition_answer(s: &Shared, query: &HashMap<String, String>) -> Answer<Definitions> {
-    let (path, side, line) = position(s, query).ok_or_else(|| fail(400, "invalid position"))?;
+async fn definition_answer(s: &Shared, input: &DefinitionInput) -> Answer<Definitions> {
+    let (path, side, line) = input.at.at(s)?;
     // A name, or a column to read the identifier from (⌘-click on a token).
-    let col = q(query, "col").parse::<u32>().ok();
-    let name = match query.get("name") {
+    let col = input.col;
+    let name = match &input.name {
         Some(name) => Some(name.clone()),
         None => match col {
             Some(col) => identifier_at(s, &path, side, line, col).await,
@@ -355,8 +517,9 @@ async fn definition_answer(s: &Shared, query: &HashMap<String, String>) -> Answe
     })
 }
 
-pub(super) async fn definition(State(s): State<Shared>, Query(query): Q) -> ApiResult {
-    ok(definition_answer(&s, &query).await?)
+/// `code.definition`.
+pub(super) async fn definition(s: Shared, input: DefinitionInput) -> Answer<Definitions> {
+    definition_answer(&s, &input).await
 }
 
 /// Who found a place: a language server, or nit's own reading.
@@ -404,7 +567,7 @@ impl Place {
     }
 }
 
-/// Where a name is declared (`/api/definition`). `name` is null when there was none to ask
+/// Where a name is declared (`code.definition`). `name` is null when there was none to ask
 /// about; `source` is null when nobody could read the file.
 #[derive(Debug, serde::Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -534,7 +697,7 @@ async fn outside_result(
 }
 
 /// A place outside the review (a dependency, the standard library): read-only, known to the
-/// server by `id` (`/api/outside`), with its package and the server's hover at it.
+/// server by `id` (`code.outside`), with its package and the server's hover at it.
 #[derive(Debug, serde::Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub(super) struct Outside {
@@ -544,12 +707,10 @@ pub(super) struct Outside {
     hover: Option<String>,
 }
 
-/// More of an outside definition's file, by the id its definition answer gave: up to
-/// `OUTSIDE_AROUND` lines either side. Read-only; a file over 1 MB or not UTF-8 has no source.
-pub(super) async fn outside(State(s): State<Shared>, Query(query): Q) -> ApiResult {
-    let id: u64 = q(&query, "id")
-        .parse()
-        .map_err(|_| fail(400, "invalid id"))?;
+/// `code.outside`: more of an outside definition's file, by the id its definition answer gave: up
+/// to `OUTSIDE_AROUND` lines either side. Read-only; a file over 1 MB or not UTF-8 has no source.
+pub(super) async fn outside(s: Shared, input: OutsideInput) -> Answer<OutsideSource> {
+    let id = input.id;
     let place = lock(&s.outside)
         .iter()
         .find(|(i, _)| *i == id)
@@ -560,7 +721,7 @@ pub(super) async fn outside(State(s): State<Shared>, Query(query): Q) -> ApiResu
         around(t, place.line, OUTSIDE_AROUND, OUTSIDE_AROUND)
     });
     let there = place.outside.unwrap_or_default();
-    ok(OutsideSource {
+    Ok(OutsideSource {
         path: term::tilde(Path::new(&place.path)),
         line: place.line,
         col: place.col,
@@ -571,7 +732,7 @@ pub(super) async fn outside(State(s): State<Shared>, Query(query): Q) -> ApiResu
     })
 }
 
-/// More of an outside place's file (`/api/outside`).
+/// More of an outside place's file (`code.outside`).
 #[derive(Debug, serde::Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub(super) struct OutsideSource {
@@ -586,20 +747,20 @@ pub(super) struct OutsideSource {
     source: Option<String>,
 }
 
-/// A package's card, from its registry. Only the page's ⌘-click asks; the registry is sent the
-/// package's name and nothing else.
-pub(super) async fn package(Query(query): Q) -> ApiResult {
+/// `package.info`: a package's card, from its registry. Only the page's ⌘-click asks; the
+/// registry is sent the package's name and nothing else.
+pub(super) async fn package(_s: Shared, input: PackageInput) -> Answer<Value> {
     use nit_code::packages;
-    let (eco, name) = (q(&query, "eco").parse(), q(&query, "name"));
+    let (eco, name) = (input.eco.parse(), input.name.as_str());
     let Ok(eco) = eco else {
         return Err(fail(400, "That isn't a package name."));
     };
     if !packages::valid(eco, name) {
         return Err(fail(400, "That isn't a package name."));
     }
-    packages::lookup(eco, name, q(&query, "spec"))
+    packages::lookup(eco, name, input.spec.as_deref().unwrap_or_default())
         .await
-        .map_or_else(|e| Err(fail(502, e)), ok)
+        .map_err(|e| fail(502, e))
 }
 
 /// What the language server knows about the identifier at a column (its type, its docs) as
@@ -607,12 +768,10 @@ pub(super) async fn package(Query(query): Q) -> ApiResult {
 /// asked about where the change kept it, or, when the change took it away, its declaration in the
 /// base is shown and says so. `null` when there is nothing to say, or nobody who could say it yet
 /// (`loading`).
-async fn hover_answer(s: &Shared, query: &HashMap<String, String>) -> Answer<Hover> {
+async fn hover_answer(s: &Shared, input: &ColumnInput) -> Answer<Hover> {
     use nit_lsp::code_intel::Answer;
-    let (path, side, line) = position(s, query).ok_or_else(|| fail(400, "invalid position"))?;
-    let col = q(query, "col")
-        .parse::<u32>()
-        .map_err(|_| fail(400, "invalid column"))?;
+    let (path, side, line) = input.at.at(s)?;
+    let col = input.col;
     let (path, side, line, col) = match on_new_side(s, &path, side, line, col).await {
         Moved::Here => (path, side, line, col),
         Moved::To(now, now_line, now_col) => (now, Side::Additions, now_line, now_col),
@@ -708,7 +867,7 @@ fn why_unseen(program: Option<&str>, id: &str, name: &str, spec: &str, tsconfig:
     why
 }
 
-/// What is known of the identifier at a column (`/api/hover`), as Markdown; null when there is
+/// What is known of the identifier at a column (`code.hover`), as Markdown; null when there is
 /// nothing to say.
 #[derive(Debug, serde::Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -749,8 +908,9 @@ impl Hover {
     }
 }
 
-pub(super) async fn hover(State(s): State<Shared>, Query(query): Q) -> ApiResult {
-    ok(hover_answer(&s, &query).await?)
+/// `code.hover`.
+pub(super) async fn hover(s: Shared, input: ColumnInput) -> Answer<Hover> {
+    hover_answer(&s, &input).await
 }
 
 /// Where a question at a column stands once a removed line is taken into account.
@@ -896,16 +1056,10 @@ pub(super) enum Ask {
 /// A question only a language server answers (the type's definition, implementations, callers),
 /// at a column of the new side. Without a server, or while it loads, the answer is empty and
 /// says why.
-async fn ask_server(
-    s: &AppState,
-    query: &HashMap<String, String>,
-    ask: Ask,
-) -> Answer<ServerPlaces> {
+async fn ask_server(s: &AppState, input: &ColumnInput, ask: Ask) -> Answer<ServerPlaces> {
     use nit_lsp::code_intel::Answer;
-    let (path, side, line) = position(s, query).ok_or_else(|| fail(400, "invalid position"))?;
-    let col = q(query, "col")
-        .parse::<u32>()
-        .map_err(|_| fail(400, "invalid column"))?;
+    let (path, side, line) = input.at.at(s)?;
+    let col = input.col;
     let (path, side, line, col) = match on_new_side(s, &path, side, line, col).await {
         Moved::Here => (path, side, line, col),
         Moved::To(now, now_line, now_col) => (now, Side::Additions, now_line, now_col),
@@ -942,8 +1096,8 @@ async fn ask_server(
     })
 }
 
-/// What only a language server answers (`/api/type-definition`, `/api/implementations`,
-/// `/api/callers`): its places, or why there are none.
+/// What only a language server answers (`code.typeDefinition`, `code.implementations`,
+/// `code.callers`): its places, or why there are none.
 #[derive(Debug, serde::Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub(super) struct ServerPlaces {
@@ -969,53 +1123,38 @@ impl ServerPlaces {
     }
 }
 
-pub(super) async fn type_definition(State(s): State<Shared>, Query(query): Q) -> ApiResult {
-    ok(ask_server(&s, &query, Ask::TypeDefinition).await?)
+/// `code.typeDefinition`.
+pub(super) async fn type_definition(s: Shared, input: ColumnInput) -> Answer<ServerPlaces> {
+    ask_server(&s, &input, Ask::TypeDefinition).await
 }
 
-pub(super) async fn implementations(State(s): State<Shared>, Query(query): Q) -> ApiResult {
-    ok(ask_server(&s, &query, Ask::Implementations).await?)
+/// `code.implementations`.
+pub(super) async fn implementations(s: Shared, input: ColumnInput) -> Answer<ServerPlaces> {
+    ask_server(&s, &input, Ask::Implementations).await
 }
 
-pub(super) async fn callers(State(s): State<Shared>, Query(query): Q) -> ApiResult {
-    ok(ask_server(&s, &query, Ask::Callers).await?)
+/// `code.callers`.
+pub(super) async fn callers(s: Shared, input: ColumnInput) -> Answer<ServerPlaces> {
+    ask_server(&s, &input, Ask::Callers).await
 }
 
-/// The page's request for the same question as an agent's tool asks it: the answers below read
-/// that.
-fn page_query(question: &Question) -> HashMap<String, String> {
-    let one = |key: &str, value: &str| HashMap::from([(key.to_owned(), value.to_owned())]);
-    match question {
-        Question::Definition(at) | Question::Callers(at) | Question::Hover(at) => {
-            let side = if at.old { "deletions" } else { "additions" };
-            HashMap::from([
-                ("path".to_owned(), at.path.clone()),
-                ("name".to_owned(), at.name.clone()),
-                ("line".to_owned(), at.line.to_string()),
-                ("side".to_owned(), side.to_owned()),
-            ])
-        }
-        Question::References { name } => one("name", name),
-        Question::Symbols { path, old } => {
-            let mut query = one("path", path);
-            if !old {
-                query.insert("old".to_owned(), "0".to_owned());
-            }
-            query
-        }
-        Question::TokenDiff { path } | Question::Restated { path } => one("path", path),
-        Question::Structural {
-            pattern,
-            lang,
-            within,
-        } => {
-            let mut query = one("pattern", pattern);
-            query.extend(lang.clone().map(|l| ("lang".to_owned(), l)));
-            query.extend(within.clone().map(|w| ("within".to_owned(), w)));
-            query
-        }
-        Question::Impact => HashMap::new(),
-    }
+/// The place an agent's question names, with the column of its name there: the page asks at a
+/// column, an agent names the identifier.
+async fn column_for(s: &AppState, at: &nit_ai::tools::At) -> Result<ColumnInput, String> {
+    let side = if at.old {
+        Side::Deletions
+    } else {
+        Side::Additions
+    };
+    let input = LineInput {
+        path: at.path.clone(),
+        side,
+        line: u32::try_from(at.line).unwrap_or(0),
+    };
+    let (path, side, line) = input.valid(s).ok_or("invalid position")?;
+    let col = column_of(s, &path, side, line, &at.name).await;
+    let col = col.ok_or_else(|| format!("{} isn't on line {line} of {path}", at.name))?;
+    Ok(ColumnInput { at: input, col })
 }
 
 /// The files whose language servers answer `question` more exactly than nit's own reading: an
@@ -1036,28 +1175,53 @@ async fn exactly_for(s: &AppState, question: &Question) -> Option<Vec<String>> {
 /// A code question for an agent's tool, with the page's JSON answer. A question at a position
 /// names the identifier instead of its column.
 pub async fn intel(s: &Shared, question: Question) -> Result<Value, String> {
-    let mut query = page_query(&question);
-    if let (Some((path, side, line)), Some(name)) = (position(s, &query), query.get("name")) {
-        let col = column_of(s, &path, side, line, name).await;
-        let col = col.ok_or_else(|| format!("{name} isn't on line {line} of {path}"))?;
-        query.insert("col".into(), col.to_string());
-    }
+    let asked_at = match &question {
+        Question::Definition(at) | Question::Callers(at) | Question::Hover(at) => {
+            Some(column_for(s, at).await?)
+        }
+        _ => None,
+    };
     let notes = match exactly_for(s, &question).await {
         Some(paths) => s.servers_for_agent(&paths).await,
         None => Vec::new(),
     };
-    let answered = match question {
-        Question::Definition(_) => as_json(definition_answer(s, &query).await),
-        Question::References { .. } => as_json(references_answer(s, &query).await),
-        Question::Callers(_) => as_json(ask_server(s, &query, Ask::Callers).await),
-        Question::Hover(_) => as_json(hover_answer(s, &query).await),
-        Question::Symbols { .. } => symbols_answer(s, &query).await,
-        Question::TokenDiff { .. } => token_diff_answer(s, &query).await,
-        Question::Restated { .. } => restated_answer(s, &query).await,
-        Question::Structural { .. } => structural_answer(s, &query).await,
-        Question::Impact => impact_answer(s).await,
+    let answered = match (question, asked_at) {
+        (Question::Definition(at), Some(asked)) => {
+            let input = DefinitionInput {
+                at: asked.at,
+                name: Some(at.name),
+                col: Some(asked.col),
+            };
+            as_json(definition_answer(s, &input).await)
+        }
+        (Question::Callers(_), Some(asked)) => as_json(ask_server(s, &asked, Ask::Callers).await),
+        (Question::Hover(_), Some(asked)) => as_json(hover_answer(s, &asked).await),
+        // Every question at a place has its column by now.
+        (Question::Definition(_) | Question::Callers(_) | Question::Hover(_), None) => {
+            Err(fail(400, "invalid position"))
+        }
+        (Question::References { name }, _) => as_json(references_answer(s, &name, None).await),
+        (Question::Symbols { path, old }, _) => {
+            let sides = SidesInput { path, prev: None };
+            let input = SymbolsInput {
+                sides,
+                old: Some(old),
+            };
+            symbols(Arc::clone(s), input).await
+        }
+        (Question::TokenDiff { path }, _) => token_diff(Arc::clone(s), PathInput { path }).await,
+        (Question::Restated { path }, _) => restated_answer(s, PathInput { path }).await,
+        (
+            Question::Structural {
+                pattern,
+                lang,
+                within,
+            },
+            _,
+        ) => structural_answer(s, &pattern, lang.as_deref(), within.as_deref()).await,
+        (Question::Impact, _) => impact_answer(s).await,
     };
-    let mut value = answered.map_err(|ApiError(_, why)| why)?;
+    let mut value = answered.map_err(|e| e.detail)?;
     if let (false, Some(answer)) = (notes.is_empty(), value.as_object_mut()) {
         let notes: Vec<String> = notes.iter().map(ToString::to_string).collect();
         answer.insert("intelNote".into(), json!(notes.join(" ")));
@@ -1092,7 +1256,7 @@ fn labelled(found: Vec<Location>, source: FoundBy) -> Vec<Place> {
     found.into_iter().map(Place::found_by(source)).collect()
 }
 
-/// Where a name is used (`/api/references`): on lines the diff changed and lines it didn't, and
+/// Where a name is used (`code.references`): on lines the diff changed and lines it didn't, and
 /// in `text` the matches in files nit has no grammar for.
 #[derive(Debug, serde::Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -1133,38 +1297,43 @@ impl References {
     }
 }
 
-/// Where code has a pattern's shape: `pattern`, and `lang` when the agent names one.
-async fn structural_answer(s: &Shared, query: &HashMap<String, String>) -> Answered {
+/// Where code has a pattern's shape: `pattern`, and `lang` when the agent names one, in the files
+/// `within` names (space-separated).
+async fn structural_answer(
+    s: &Shared,
+    pattern: &str,
+    lang: Option<&str>,
+    within: Option<&str>,
+) -> Answered {
     let patch = s.patch(false).await;
-    let lang = query.get("lang").map(String::as_str);
-    let scope: Vec<String> = q(query, "within")
+    let scope: Vec<String> = within
+        .unwrap_or_default()
         .split_whitespace()
         .map(str::to_owned)
         .collect();
-    match s
-        .nav
-        .shaped(q(query, "pattern"), lang, &scope, &patch)
-        .await
-    {
+    match s.nav.shaped(pattern, lang, &scope, &patch).await {
         Ok(found) => Ok(found),
         Err(why) => Err(fail(400, &why)),
     }
 }
+
+/// Where the page asked about a name: the line, and the column when it gave one.
+type AskedAt<'a> = (&'a LineInput, Option<u32>);
 
 /// The uses of `name` where the page asked about it, in a file only a language server reads: nit
 /// finds no declaration there to ask about instead. Where the server gives none, the text matches
 /// in files nit can't read, without the code of other languages. `None` for a file nit reads.
 async fn references_here(
     s: &AppState,
-    query: &HashMap<String, String>,
+    (at, col): AskedAt<'_>,
     name: &str,
     diff: &str,
 ) -> Option<References> {
-    let (path, side, line) = position(s, query)?;
+    let (path, side, line) = at.valid(s)?;
     if !only_server_reads(s, &path).await {
         return None;
     }
-    let found = places_here(s, query, (&path, side, line), name).await;
+    let found = places_here(s, col, (&path, side, line), name).await;
     let Some(places) = found else {
         let found = s.nav.references(name, diff).await;
         let text_only = Uses {
@@ -1180,7 +1349,7 @@ async fn references_here(
 
 async fn places_here(
     s: &AppState,
-    query: &HashMap<String, String>,
+    col: Option<u32>,
     (path, side, line): (&str, Side, u32),
     name: &str,
 ) -> Option<Vec<nit_lsp::code_intel::Place>> {
@@ -1189,7 +1358,7 @@ async fn places_here(
         .server_for(path)
         .await
         .filter(|_| side == Side::Additions)?;
-    let col = match q(query, "col").parse().ok() {
+    let col = match col {
         Some(col) => col,
         None => column_of(s, path, side, line, name).await?,
     };
@@ -1197,13 +1366,17 @@ async fn places_here(
     exact(answer, "References")
 }
 
-async fn references_answer(s: &Shared, query: &HashMap<String, String>) -> Answer<References> {
-    let name = q(query, "name");
+/// Where `name` is used; `at`, where the page asked about it.
+async fn references_answer(s: &Shared, name: &str, at: Option<AskedAt<'_>>) -> Answer<References> {
     if !valid_name(name) {
         return Err(fail(400, "invalid name"));
     }
     let patch = s.patch(false).await;
-    if let Some(found) = references_here(s, query, name, &patch).await {
+    let here = match at {
+        Some(at) => references_here(s, at, name, &patch).await,
+        None => None,
+    };
+    if let Some(found) = here {
         return Ok(found);
     }
     let mut own = None;
@@ -1235,8 +1408,9 @@ async fn references_answer(s: &Shared, query: &HashMap<String, String>) -> Answe
     Ok(References::read(name, found))
 }
 
-pub(super) async fn references(State(s): State<Shared>, Query(query): Q) -> ApiResult {
-    ok(references_answer(&s, &query).await?)
+/// `code.references`.
+pub(super) async fn references(s: Shared, input: ReferencesInput) -> Answer<References> {
+    references_answer(&s, &input.name, Some((&input.at, input.col))).await
 }
 
 /// Where to ask a language server for `name`'s uses: the page names the identifier, not where it
@@ -1273,21 +1447,26 @@ fn used_elsewhere(found: &Uses, path: &str) -> bool {
         .any(|place| place.path != path)
 }
 
-pub(super) async fn search(State(s): State<Shared>, Query(query): Q) -> ApiResult {
-    let text = q(&query, "q");
+/// `search.text`: none for an empty query or one over 500 bytes.
+pub(super) async fn search(s: Shared, input: SearchInput) -> Answer<Value> {
+    let SearchInput {
+        q: text,
+        regex,
+        case,
+        after,
+    } = input;
     if text.trim().is_empty() || text.len() > 500 {
-        return ok(json!({"matches": [], "truncated": false, "next": null}));
+        return Ok(json!({"matches": [], "truncated": false, "next": null}));
     }
-    let after = query.get("after").cloned();
     if after.as_ref().is_some_and(|a| a.len() > 200) {
         return Err(fail(400, "invalid cursor"));
     }
     let options = SearchOptions {
-        regex: q(&query, "regex") == "1",
-        case_sensitive: q(&query, "case") == "1",
+        regex: regex.unwrap_or(false),
+        case_sensitive: case.unwrap_or(false),
         after,
     };
-    ok(s.nav.search(text, options).await)
+    Ok(s.nav.search(&text, options).await)
 }
 
 #[cfg(test)]
@@ -1499,6 +1678,147 @@ mod outside_tests {
             outside_text(dir.path().to_str().unwrap()).is_none(),
             "a folder"
         );
+    }
+}
+
+#[cfg(test)]
+mod op_tests {
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::server::state::for_tests;
+
+    async fn review(dir: &std::path::Path) -> Shared {
+        let root = dir.join("repo");
+        std::fs::create_dir_all(&root).unwrap();
+        nit_repo::git::run(&root, ["init", "-q"]).await;
+        for (key, value) in [("user.email", "t@t"), ("user.name", "t")] {
+            nit_repo::git::run(&root, ["config", key, value]).await;
+        }
+        std::fs::write(root.join("a.rs"), "fn act() {}\n").unwrap();
+        nit_repo::git::run(&root, ["add", "."]).await;
+        nit_repo::git::run(&root, ["commit", "-qm", "a"]).await;
+        std::fs::write(root.join("a.rs"), "fn act() {}\nfn more() { act(); }\n").unwrap();
+        let data = dir.join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        for_tests(&root, &data).await
+    }
+
+    /// An agent's tool asks the same question the page does, and gets the same answer.
+    #[tokio::test]
+    async fn an_agents_question_is_answered_as_the_pages_request_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = review(dir.path()).await;
+        let sides = |old| SymbolsInput {
+            sides: SidesInput {
+                path: "a.rs".into(),
+                prev: None,
+            },
+            old,
+        };
+        let page = symbols(Arc::clone(&s), sides(Some(false))).await.unwrap();
+        assert_eq!(page["old"], Value::Null, "{page}");
+        assert!(
+            page["new"].as_array().is_some_and(|n| n.len() == 2),
+            "{page}"
+        );
+        let asked = Question::Symbols {
+            path: "a.rs".into(),
+            old: false,
+        };
+        assert_eq!(intel(&s, asked).await.unwrap(), page);
+        let both = symbols(Arc::clone(&s), sides(None)).await.unwrap();
+        assert!(
+            both["old"].is_array(),
+            "the base's are asked for unless `old` is false"
+        );
+
+        let outside = PathInput {
+            path: "../a.rs".into(),
+        };
+        let refused = token_diff(Arc::clone(&s), outside).await.unwrap_err();
+        assert_eq!(refused.status, 400);
+        let asked = Question::Definition(nit_ai::tools::At {
+            path: "../a.rs".into(),
+            line: 1,
+            name: "act".into(),
+            old: false,
+        });
+        assert_eq!(intel(&s, asked).await.unwrap_err(), "invalid position");
+    }
+
+    /// The limits the page's requests had: a commit by 7 to 64 hex digits, and no search for
+    /// nothing.
+    #[tokio::test]
+    async fn a_request_keeps_its_limits() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = review(dir.path()).await;
+        let sha = |sha: &str| ShaInput { sha: sha.into() };
+        assert_eq!(
+            commit(Arc::clone(&s), sha("abc")).await.unwrap_err().status,
+            400
+        );
+        assert_eq!(
+            commit(Arc::clone(&s), sha("not-hex!"))
+                .await
+                .unwrap_err()
+                .status,
+            400
+        );
+        assert_eq!(
+            commit(Arc::clone(&s), sha("abcdef1"))
+                .await
+                .unwrap_err()
+                .status,
+            404
+        );
+        let listed = commits(Arc::clone(&s), NoInput {}).await.unwrap();
+        let head = &json!(listed)["commits"][0]["sha"];
+        let one = commit(Arc::clone(&s), sha(head.as_str().unwrap()))
+            .await
+            .unwrap();
+        assert_eq!(json!(one)["commit"]["sha"], *head);
+
+        let find = |q: &str| FindInput { q: q.into() };
+        let none: Vec<String> = Vec::new();
+        assert_eq!(files(Arc::clone(&s), find(" ")).await.unwrap(), none);
+        let long = find(&"a".repeat(201));
+        assert_eq!(files(Arc::clone(&s), long).await.unwrap(), none);
+        let nothing = SearchInput {
+            q: " ".into(),
+            regex: None,
+            case: None,
+            after: None,
+        };
+        assert_eq!(
+            search(Arc::clone(&s), nothing).await.unwrap(),
+            json!({"matches": [], "truncated": false, "next": null})
+        );
+        let far = SearchInput {
+            q: "act".into(),
+            regex: None,
+            case: None,
+            after: Some("x".repeat(201)),
+        };
+        assert_eq!(search(Arc::clone(&s), far).await.unwrap_err().status, 400);
+        let at = LineInput {
+            path: "a.rs".into(),
+            side: Side::Additions,
+            line: 0,
+        };
+        let refused = identifiers(Arc::clone(&s), at).await.unwrap_err();
+        assert_eq!(refused.detail, "invalid position");
+        let unnamed = ReferencesInput {
+            name: "no-such name".into(),
+            at: LineInput {
+                path: "a.rs".into(),
+                side: Side::Additions,
+                line: 1,
+            },
+            col: None,
+        };
+        let refused = references(Arc::clone(&s), unnamed).await.unwrap_err();
+        assert_eq!(refused.detail, "invalid name");
     }
 }
 

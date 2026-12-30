@@ -6,25 +6,12 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use axum::extract::{Query, State};
-use axum::routing::get;
-use axum::Router;
-use serde_json::{json, Value};
-
-use super::api::{fail, ok, ApiError, ApiResult, Q};
+use super::api::{fail, ApiError};
+use super::ops::{NoInput, PathInput};
 use super::state::{AppState, Shared};
 use nit_app::sync::{lock, Recent};
 use nit_code::patch::Kind;
-use nit_repo::people::{self, Codeowners, FileExperts, Known, Role};
-
-/// Who knows the code: a file's owners, the reviewers to suggest, and a file's people.
-pub fn routes() -> Router<Arc<AppState>> {
-    Router::new()
-        .route("/api/owners", get(owners))
-        .route("/api/people", get(suggested))
-        .route("/api/people/file", get(file_people))
-        .route("/api/people/lines", get(line_authors))
-}
+use nit_repo::people::{self, Codeowners, FileExperts, Known, LineAuthors, Role, Suggestions};
 
 /// Files whose people are kept at most; past it the one asked for longest ago is let go, and read
 /// again when asked.
@@ -53,7 +40,7 @@ pub struct People {
     /// The suggestions, by the merge base and the paths they were made for, and the last
     /// version of the patch that had those paths; the lock is held while they are worked out, so
     /// one reading serves every request waiting for it.
-    suggested: KeptFor<(String, String), Arc<Value>>,
+    suggested: KeptFor<(String, String), Arc<Suggestions>>,
     /// A file's people: an edit that touches other lines reads them again.
     files: Mutex<KeptFiles>,
 }
@@ -100,18 +87,18 @@ fn file_owners(owners: Option<&Codeowners>, path: &str) -> FileOwners {
     }
 }
 
-/// Who knows one file of the review (`/api/people/file`).
+/// Who knows one file of the review (`file.people`).
 #[derive(Debug, serde::Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
-pub(super) struct FilePeople<'a> {
+pub(super) struct FilePeople {
     owners: FileOwners,
-    experts: &'a FileExperts,
+    experts: Arc<FileExperts>,
 }
 
-/// The owners of one file, for its header: no history is read.
-pub(super) async fn owners(State(s): State<Shared>, Query(query): Q) -> ApiResult {
-    let path = s.path_in(&query)?;
-    ok(file_owners(codeowners(&s).await.as_deref(), path))
+/// `file.owners`: the owners of one file, for its header: no history is read.
+pub(super) async fn owners(s: Shared, input: PathInput) -> Result<FileOwners, ApiError> {
+    let path = input.path(&s)?;
+    Ok(file_owners(codeowners(&s).await.as_deref(), path))
 }
 
 /// The change's authors and you: by git, and by GitHub when the pull request's state says.
@@ -128,10 +115,10 @@ async fn known(s: &AppState) -> Known {
     known
 }
 
-/// Who knows one file: its owners, who last changed the lines the review touches, and who keeps
-/// it. Read when the file's people are shown, never for every file.
-pub(super) async fn file_people(State(s): State<Shared>, Query(query): Q) -> ApiResult {
-    let path = s.path_in(&query)?;
+/// `file.people`: who knows one file: its owners, who last changed the lines the review touches,
+/// and who keeps it. Read when the file's people are shown, never for every file.
+pub(super) async fn file_people(s: Shared, input: PathInput) -> Result<FilePeople, ApiError> {
+    let path = input.path(&s)?;
     let files = s.files(false).await;
     let key = (s.merge_base(), path.to_owned());
     // The same patch touches the same lines: finding a file's part in 13,000 takes a fifth of a
@@ -145,10 +132,7 @@ pub(super) async fn file_people(State(s): State<Shared>, Query(query): Q) -> Api
         None => read_file_people(&s, &files, key).await?,
     };
     let owners = file_owners(codeowners(&s).await.as_deref(), path);
-    ok(FilePeople {
-        owners,
-        experts: &experts,
-    })
+    Ok(FilePeople { owners, experts })
 }
 
 /// Who knows the file `key` names, for the lines this patch touches: read again only when they
@@ -192,11 +176,11 @@ async fn read_file_people(
     Ok(people)
 }
 
-/// Who last changed each line of one file of the review (`/api/people/lines`): the checkout's
+/// `file.lineAuthors`: who last changed each line of one file of the review: the checkout's
 /// lines, and the base's lines the change removes. Read when blame is shown or a person is
 /// picked, for the open file only; the page keeps it for the patch it was read for.
-pub(super) async fn line_authors(State(s): State<Shared>, Query(query): Q) -> ApiResult {
-    let path = s.path_in(&query)?;
+pub(super) async fn line_authors(s: Shared, input: PathInput) -> Result<LineAuthors, ApiError> {
+    let path = input.path(&s)?;
     let files = s.files(false).await;
     let part = super::review::parts_for(&s, &files, &[path.to_owned()])
         .await
@@ -212,7 +196,7 @@ pub(super) async fn line_authors(State(s): State<Shared>, Query(query): Q) -> Ap
     let base = s.merge_base();
     let (known, removed) = (known(&s).await, removed(&diff));
     let read = people::line_authors(&s.root, &base, path, at_base.as_deref(), &removed, &known);
-    ok(read.await)
+    Ok(read.await)
 }
 
 /// The base's lines the change removes, as ranges.
@@ -234,14 +218,14 @@ fn touched(diff: &nit_code::patch::FileDiff) -> Ranges {
         .collect()
 }
 
-/// Two or three reviewers for the review, and why each.
-pub(super) async fn suggested(State(s): State<Shared>) -> ApiResult {
-    ok(&*suggestions(&s).await)
+/// `people.suggested`: two or three reviewers for the review, and why each.
+pub(super) async fn suggested(s: Shared, _: NoInput) -> Result<Arc<Suggestions>, ApiError> {
+    Ok(suggestions(&s).await)
 }
 
 /// The suggestions, worked out once for a merge base and the paths the review changes. The
 /// warm-up asks after the first screen (`daemon.rs`), so the pane opens on them.
-pub async fn suggestions(s: &AppState) -> Arc<Value> {
+pub async fn suggestions(s: &AppState) -> Arc<Suggestions> {
     let base = s.merge_base();
     let rev = s.files(false).await.rev().to_owned();
     let mut kept = s.people.suggested.lock().await;
@@ -260,7 +244,7 @@ pub async fn suggestions(s: &AppState) -> Arc<Value> {
     }
     let (owners, known) = tokio::join!(codeowners(s), known(s));
     let found = people::suggest(&s.root, &base, &paths, owners.as_deref(), &known).await;
-    let made = Arc::new(json!(found));
+    let made = Arc::new(found);
     *kept = Some(((key, rev), Arc::clone(&made)));
     made
 }
@@ -296,13 +280,13 @@ mod tests {
             serde_json::json!(file_owners(None, "src/a.ts")),
             serde_json::json!({"file": null, "rule": null, "owners": []})
         );
-        let experts = FileExperts {
+        let experts = Arc::new(FileExperts {
             folder: Some("src/".into()),
             ..FileExperts::default()
-        };
+        });
         let people = FilePeople {
             owners: file_owners(None, "src/a.ts"),
-            experts: &experts,
+            experts,
         };
         assert_eq!(
             serde_json::json!(people),

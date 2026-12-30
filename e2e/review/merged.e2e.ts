@@ -15,8 +15,22 @@ function behindMain(shop: Shop): Repo {
 /** What the server says merging would conflict on, so a missing warning isn't just a late one. */
 const conflicts = (page: Page) =>
   page.evaluate(async () => {
-    const answer = await fetch(`${location.pathname}api/merge`);
-    return (await answer.json()).conflicts?.length;
+    // Asked as the page asks it: a request on a connection to nit's events.
+    const review = location.pathname.split("/")[2];
+    const socket = new WebSocket(`${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}/api/v1/events`);
+    const answer = await new Promise<{ conflicts?: unknown[] }>((resolve, reject) => {
+      socket.onopen = () =>
+        socket.send(JSON.stringify({ type: "request", id: 1, op: "change.merge", review, input: {} }));
+      socket.onmessage = (message) => {
+        const frame = JSON.parse(message.data);
+        if (frame.id !== 1) return;
+        if (frame.type === "result") resolve(frame.output);
+        else if (frame.type === "problem") reject(new Error(frame.problem.detail));
+      };
+      socket.onerror = () => reject(new Error("nit's events didn't open"));
+    });
+    socket.close();
+    return answer.conflicts?.length;
   });
 
 /** The mark on the file's row in the tree. */
@@ -31,7 +45,7 @@ test("An open pull request warns of the files main would conflict with", async (
 
 test("Merging main from the warning says it is under way, then shows the conflicts", async ({ shop, page }) => {
   await shop.review(behindMain(shop));
-  await onRequest(page, "POST", "**/api/conflicts/merge", async (route) => {
+  await onRequest(page, "POST", "**/api/v1/reviews/*/conflicts/merge", async (route) => {
     await new Promise((resolve) => setTimeout(resolve, 1_500));
     await route.continue();
   });

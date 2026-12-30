@@ -4,7 +4,9 @@
 use nit_app::typescript::Declarations;
 
 pub(crate) fn declare(types: &mut Declarations) {
+    super::ops::declare(types);
     types
+        .add::<super::api::Problem>()
         .add::<super::code::MergeCheck>()
         .add::<super::code::Definitions>()
         .add::<super::code::ServerPlaces>()

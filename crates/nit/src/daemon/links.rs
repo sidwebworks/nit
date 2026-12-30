@@ -8,18 +8,19 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use axum::extract::{Query, State};
+use axum::extract::State;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde::Deserialize;
 use serde_json::json;
 
-use super::launchpad::{answer, reviews, Told};
+use super::launchpad::reviews;
+use super::operations::{self, Operations};
 use super::spec::{self, resolve, specs, Spec};
 use super::Daemon;
 use crate::app::forge_link::{encoded, ForgeLink, Page, FORGES};
 use crate::server::fail;
-use nit_app::error::explained;
+use nit_app::error::{explained, NitError};
 use nit_app::progress::Say;
 use nit_app::term;
 use nit_repo::copies::{Copies, Want};
@@ -31,20 +32,23 @@ pub(super) struct LinkBody {
     link: String,
 }
 
-/// Opens the review a link names: its id, and where in it to go (`?open=src/x.ts&line=12`).
+/// `POST /api/v1/link-opens`: opens the review a link names, as an `open-link` operation that
+/// ends with its id and where in it to go (`?open=src/x.ts&line=12`).
 pub(super) async fn open_link(
     State(d): State<Arc<Daemon>>,
-    Query(told): Query<Told>,
     Json(body): Json<LinkBody>,
 ) -> Response {
     let Some(link) = ForgeLink::parse(&body.link) else {
         return fail(400, "That isn't a link to a repository.").into_response();
     };
-    answer(&told, async move |say: Arc<Say>| {
-        let (id, at) = open(&d, &link, &*say).await?;
+    let daemon = Arc::clone(&d);
+    let op = Operations::start(&d, "open-link", move |say| async move {
+        let (id, at) = open(&daemon, &link, &*say)
+            .await
+            .map_err(|e| fail(400, NitError::of(&e).one_line()))?;
         Ok(json!({"id": id, "at": at}))
-    })
-    .await
+    });
+    operations::accepted(&op)
 }
 
 /// What a link's page opens as: a pull request's review, a copy shown at what it names, or nothing.

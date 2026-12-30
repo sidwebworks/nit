@@ -101,13 +101,13 @@ function setUp(answers: { review: () => Promise<ReviewData> }) {
   const preferences = { onDidChangeHiddenChanges: hiddenChanges.event } as unknown as IPreferencesService;
   const asked: string[] = [];
   const api = {
-    reviewSteps: async (_hide: string[], onStep: (e: { start?: string; done?: string }) => void) => {
-      asked.push("steps");
-      onStep({ start: "Reading the diff" });
-      onStep({ done: "Reading the diff" });
-      return answers.review();
-    },
-    review: async (_hide: string[], have?: string) => {
+    review: async (_hide: string[], have?: string, onStep?: (e: { start?: string; done?: string }) => void) => {
+      if (onStep) {
+        asked.push("steps");
+        onStep({ start: "Reading the diff" });
+        onStep({ done: "Reading the diff" });
+        return answers.review();
+      }
       asked.push(have ? `review have ${have}` : "review");
       const data = await answers.review();
       return data.rev === have ? { ...data, same: true, files: [], patch: null } : data;

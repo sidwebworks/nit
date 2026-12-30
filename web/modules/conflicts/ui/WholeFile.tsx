@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { isImage } from "~/modules/diff/file-facts";
 import { PlainDiff } from "~/modules/diff/ui/pool";
-import { base } from "~/shared/server/api";
+import { reviewApi } from "~/shared/server/api";
 import type { ConflictFile } from "~/shared/server/nit";
 import type { ConflictVersion } from "~/shared/server/repo";
 import { Button } from "~/ui/Button";
@@ -99,7 +99,7 @@ function WholeSide({
       </LaneHead>
       {picture ? (
         <Picture
-          src={`${base}/api/conflicts/picture?${new URLSearchParams({ path: file.path, side, v: file.seen })}`}
+          src={`${reviewApi}/conflicts/picture?${new URLSearchParams({ path: file.path, side, v: file.seen })}`}
           label={`${file.path} on ${nameOf(op[side])}`}
           size={version?.size ?? null}
         />

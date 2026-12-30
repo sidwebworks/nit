@@ -1,10 +1,10 @@
 // Written by `cargo test -p nit nit_ts` from crates/nit/src: change the Rust, never this file.
 import type { Impact, Rating } from "./code";
-import type { Branch, ConflictOperation, ConflictSide, ConflictVersion, FileExperts, Made, MergeConflict, PackagesProblem, Remade, UnmergedKind } from "./repo";
-import type { FileCategory, ScannerSource, SecurityScan, Side } from "./wire";
+import type { Blame, Branch, Commit, CommitSize, ConflictChecks, ConflictOperation, ConflictSide, ConflictVersion, FileExperts, LineAuthors, LockfileChanges, Made, MergeConflict, PackagesProblem, Remade, StagedFile, Suggestions, UnmergedKind } from "./repo";
+import type { FileCategory, FileContents, ReviewData, ScannerSource, SecurityScan, Side } from "./wire";
 
 /**
- * `/api/about`: this nit, a newer release if one is out, and whether it starts at login.
+ * `GET /api/v1/about`: this nit, a newer release if one is out, and whether it starts at login.
  */
 export type AboutNit = {
   version: string;
@@ -113,6 +113,83 @@ export type Bases = {
 };
 
 /**
+ * What `languageServer.check` takes: a server you are writing, and the id it had when it is one
+ * of yours being changed.
+ */
+export type Checked = {
+  entry: { id: string; command: Array<string>; extensions: Record<string, string>; initializationOptions: string };
+  was: string | null;
+};
+
+/**
+ * What a page says.
+ */
+export type ClientFrame =
+  | {
+    "type": "subscribe";
+    topic: string;
+    after?: string;
+  }
+  | {
+    "type": "unsubscribe";
+    topic: string;
+  }
+  | {
+    "type": "request";
+    id: number;
+    op: string;
+    review?: string;
+    input: unknown;
+  }
+  | {
+    "type": "cancel";
+    id: number;
+  }
+  | {
+    "type": "presence";
+    visible: boolean;
+    focused: boolean;
+  }
+  | {
+    "type": "writing";
+    review: string;
+    drafts: Array<string>;
+  }
+  | { "type": "ping" };
+
+/**
+ * The identifier at a column of a line.
+ */
+export type ColumnInput = {
+  col: number;
+  path: string;
+  side: Side;
+  /**
+   * 1-based.
+   */
+  line: number;
+};
+
+/**
+ * One commit, its message and what it changed.
+ */
+export type CommitInfo = {
+  commit: Commit;
+  size: CommitSize;
+};
+
+/**
+ * The commits the page lists, and whether they are the review's own.
+ */
+export type Commits = {
+  /**
+   * False when the review has none and these are the branch's latest.
+   */
+  own: boolean;
+  commits: Array<Commit>;
+};
+
+/**
  * GET /api/config's body: config.toml's place, its problems and every setting.
  */
 export type ConfigListing = {
@@ -175,6 +252,14 @@ export type ConfigSource = "user" | "default";
 export type ConfigValueType = "boolean" | "number" | "integer" | "string" | "enum" | "array";
 
 /**
+ * `conflict.check`: a result for an unmerged path, before it is written.
+ */
+export type ConflictCheckInput = {
+  path: string;
+  text: string;
+};
+
+/**
  * A run of a merged file: lines the merge settles, or lines each side changed its own way.
  */
 export type ConflictChunk =
@@ -194,7 +279,7 @@ export type ConflictChunk =
   };
 
 /**
- * One unmerged path (`/api/conflicts/file`). `chunks` is null when a side is missing or binary.
+ * One unmerged path (`conflict.file`). `chunks` is null when a side is missing or binary.
  */
 export type ConflictFile = {
   path: string;
@@ -266,7 +351,22 @@ export type Context = {
 };
 
 /**
- * Where a name is declared (`/api/definition`). `name` is null when there was none to ask
+ * `code.definition`: a name on a line, or a column to read the identifier from (⌘-click on a
+ * token).
+ */
+export type DefinitionInput = {
+  name?: string;
+  col?: number;
+  path: string;
+  side: Side;
+  /**
+   * 1-based.
+   */
+  line: number;
+};
+
+/**
+ * Where a name is declared (`code.definition`). `name` is null when there was none to ask
  * about; `source` is null when nobody could read the file.
  */
 export type Definitions = {
@@ -319,12 +419,25 @@ export type FileOwners = {
 };
 
 /**
- * Who knows one file of the review (`/api/people/file`).
+ * Who knows one file of the review (`file.people`).
  */
 export type FilePeople = {
   owners: FileOwners;
   experts: FileExperts;
 };
+
+/**
+ * How large a file is on each side, in bytes; null on a side that doesn't have it.
+ */
+export type FileSizes = {
+  old: number | null;
+  new: number | null;
+};
+
+/**
+ * `files.find`: files by a fuzzy name.
+ */
+export type FindInput = { q: string };
 
 /**
  * The findings co-review learns about together: of one label and severity, in one kind of file.
@@ -341,7 +454,7 @@ export type FindingGroup = {
 export type FoundBy = "lsp" | "tree-sitter";
 
 /**
- * What is known of the identifier at a column (`/api/hover`), as Markdown; null when there is
+ * What is known of the identifier at a column (`code.hover`), as Markdown; null when there is
  * nothing to say.
  */
 export type Hover = {
@@ -438,7 +551,7 @@ export type IntelStatus = {
 };
 
 /**
- * The errors the change introduces, by the language servers (`/api/introduced`).
+ * The errors the change introduces, by the language servers (`change.introduced`).
  */
 export type Introduced =
   | {
@@ -478,6 +591,14 @@ export type Introduced =
  * An error that is the change's, with the rule that says so.
  */
 export type IntroducedError = { path: string, line: number, message: string, code: string | null, } & ({ "rule": "changed" } | { "rule": "use", name: string, });
+
+export type JsonValue =
+  | number
+  | string
+  | boolean
+  | Array<JsonValue>
+  | { [key in string]: JsonValue }
+  | null;
 
 /**
  * An activated key as the page shows it: its last four characters, never the key.
@@ -672,6 +793,26 @@ export type LicenseStatus = {
 };
 
 /**
+ * A name on a line, and the column it starts at.
+ */
+export type LineIdentifier = {
+  name: string;
+  col: number;
+};
+
+/**
+ * A line of one side of a file of the review: where a code question is asked.
+ */
+export type LineInput = {
+  path: string;
+  side: Side;
+  /**
+   * 1-based.
+   */
+  line: number;
+};
+
+/**
  * One of your servers as a linter of a language.
  */
 export type Linter = {
@@ -681,6 +822,16 @@ export type Linter = {
    */
   server: IntelProvider | null;
   problem: string | null;
+};
+
+/**
+ * What `review.load` takes: the kinds of change the reader hides (`whitespace`, and kinds of
+ * noise), and the fingerprint of the patch the page has, which isn't sent again while it is
+ * still the one.
+ */
+export type LoadInput = {
+  hide?: Array<string>;
+  have?: string;
 };
 
 /**
@@ -709,7 +860,7 @@ export type MapFile = {
 };
 
 /**
- * How the review's base stands against it (`/api/merge`).
+ * How the review's base stands against it (`change.merge`).
  */
 export type MergeCheck = {
   base: string;
@@ -738,8 +889,89 @@ export type Model = {
 export type Models = { models: Array<Model> };
 
 /**
+ * A request that takes nothing.
+ */
+export type NoInput = Record<symbol, never>;
+
+/**
+ * One operation's record, as the store keeps it and the page reads it.
+ */
+export type Operation = {
+  /**
+   * `op_` and a random id.
+   */
+  id: string;
+  /**
+   * What it does: `open-review` or `open-link`.
+   */
+  kind: string;
+  state: OperationState;
+  /**
+   * Each step as it started and ended, in order.
+   */
+  steps: Array<{ start?: string; done?: string; detail?: string; ms?: number }>;
+  /**
+   * What it made, once it succeeded: `{ id }` for a review, `{ id, at }` for a link.
+   */
+  result: { id: string; at?: string } | null;
+  /**
+   * Why it failed, once it did.
+   */
+  problem: Problem | null;
+  createdAt: number;
+  updatedAt: number;
+};
+
+/**
+ * Where an operation is.
+ */
+export type OperationState = "running" | "succeeded" | "failed";
+
+/** What each request over `/api/v1/events` takes and answers, by its name. */
+export type Ops = {
+  "review.load": { input: LoadInput; output: ReviewData };
+  "review.parts": { input: PartsInput; output: Array<string | null> };
+  "file.read": { input: SidesInput; output: FileContents };
+  "file.sizes": { input: SidesInput; output: FileSizes };
+  "file.lockfile": { input: SidesInput; output: LockfileChanges | null };
+  "file.viewedText": { input: PathInput; output: ViewedText };
+  "file.symbols": { input: SymbolsInput; output: JsonValue };
+  "file.tokenDiff": { input: PathInput; output: JsonValue };
+  "file.blame": { input: PathInput; output: Blame };
+  "file.owners": { input: PathInput; output: FileOwners };
+  "file.people": { input: PathInput; output: FilePeople };
+  "file.lineAuthors": { input: PathInput; output: LineAuthors };
+  "files.all": { input: NoInput; output: Array<string> };
+  "files.find": { input: FindInput; output: Array<string> };
+  "commits.list": { input: NoInput; output: Commits };
+  "commits.sizes": { input: NoInput; output: { [key in string]: CommitSize } };
+  "commit.get": { input: ShaInput; output: CommitInfo };
+  "commit.patch": { input: ShaInput; output: string };
+  "people.suggested": { input: NoInput; output: Suggestions };
+  "search.text": { input: SearchInput; output: JsonValue };
+  "search.removed": { input: RemovedInput; output: Array<RemovedMatch> };
+  "change.impact": { input: NoInput; output: JsonValue };
+  "change.rating": { input: NoInput; output: Rating };
+  "change.introduced": { input: NoInput; output: Introduced };
+  "change.merge": { input: NoInput; output: MergeCheck };
+  "conflict.staged": { input: PathInput; output: StagedFile };
+  "conflict.file": { input: PathInput; output: ConflictFile };
+  "conflict.check": { input: ConflictCheckInput; output: ConflictChecks };
+  "code.identifiers": { input: LineInput; output: Array<LineIdentifier> };
+  "code.definition": { input: DefinitionInput; output: Definitions };
+  "code.typeDefinition": { input: ColumnInput; output: ServerPlaces };
+  "code.implementations": { input: ColumnInput; output: ServerPlaces };
+  "code.callers": { input: ColumnInput; output: ServerPlaces };
+  "code.hover": { input: ColumnInput; output: Hover };
+  "code.references": { input: ReferencesInput; output: References };
+  "code.outside": { input: OutsideInput; output: OutsideSource };
+  "package.info": { input: PackageInput; output: JsonValue };
+  "languageServer.check": { input: Checked; output: ServerCheck };
+};
+
+/**
  * A place outside the review (a dependency, the standard library): read-only, known to the
- * server by `id` (`/api/outside`), with its package and the server's hover at it.
+ * server by `id` (`code.outside`), with its package and the server's hover at it.
  */
 export type Outside = {
   id: number;
@@ -749,7 +981,12 @@ export type Outside = {
 };
 
 /**
- * More of an outside place's file (`/api/outside`).
+ * `code.outside`: an outside place by the id its definition answer gave.
+ */
+export type OutsideInput = { id: number };
+
+/**
+ * More of an outside place's file (`code.outside`).
  */
 export type OutsideSource = {
   path: string;
@@ -766,6 +1003,29 @@ export type OutsideSource = {
    */
   source: string | null;
 };
+
+/**
+ * `package.info`: a package by its ecosystem and name, and the version the code asks for.
+ */
+export type PackageInput = {
+  eco: string;
+  name: string;
+  spec?: string;
+};
+
+/**
+ * What `review.parts` takes: the patch the page was told of (`rev`), and the places in its list
+ * of the files it wants.
+ */
+export type PartsInput = {
+  rev: string;
+  at: Array<number>;
+};
+
+/**
+ * A file of the review, by its path in the checkout.
+ */
+export type PathInput = { path: string };
 
 /**
  * A place in a definition, places or references answer, and who found it, so the page never
@@ -897,6 +1157,42 @@ export type ProReason =
   | { "reason": "local" };
 
 /**
+ * A refusal as it is sent: `application/problem+json`, over HTTP and in a WebSocket `problem`
+ * frame alike.
+ */
+export type Problem = {
+  /**
+   * `urn:nit:problem:<code>`.
+   */
+  type: string;
+  /**
+   * The status's reason phrase.
+   */
+  title: string;
+  status: number;
+  /**
+   * What went wrong, in words for the page to show.
+   */
+  detail: string;
+  /**
+   * What code reads: stable from one version to the next.
+   */
+  code: string;
+  /**
+   * The same request may succeed later, with the same `Idempotency-Key`.
+   */
+  isTransient: boolean;
+  /**
+   * The licence state, on a `402 locked`.
+   */
+  locked?: { locked: string };
+  /**
+   * GitHub refused because nit isn't signed in there.
+   */
+  signedOut?: boolean;
+};
+
+/**
  * How far you have read a review: its files, and the lines in the largest of them.
  */
 export type ReadProgress = {
@@ -956,7 +1252,7 @@ export type RecentReview = {
 };
 
 /**
- * Where a name is used (`/api/references`): on lines the diff changed and lines it didn't, and
+ * Where a name is used (`code.references`): on lines the diff changed and lines it didn't, and
  * in `text` the matches in files nit has no grammar for.
  */
 export type References = {
@@ -966,6 +1262,30 @@ export type References = {
   text: Array<Place>;
   truncated: boolean;
   source: FoundBy;
+};
+
+/**
+ * `code.references`: a name, and where it was asked about, which a file only a language server
+ * reads needs.
+ */
+export type ReferencesInput = {
+  name: string;
+  col?: number;
+  path: string;
+  side: Side;
+  /**
+   * 1-based.
+   */
+  line: number;
+};
+
+/**
+ * `search.removed`: text or an expression, with capitals exact or with `case` always.
+ */
+export type RemovedInput = {
+  q: string;
+  regex?: boolean;
+  case?: boolean;
 };
 
 /**
@@ -1055,13 +1375,60 @@ export type ScannerSetting = {
 export type Scanners = { scanners: Array<ScannerSetting> };
 
 /**
+ * `search.text`: text or an expression in the folder; `after` is the cursor of the page before.
+ */
+export type SearchInput = {
+  q: string;
+  regex?: boolean;
+  case?: boolean;
+  after?: string;
+};
+
+/**
  * What nit says of a server you are adding or changing, before it is saved.
  */
 export type ServerCheck = { problem: string | null };
 
 /**
- * What only a language server answers (`/api/type-definition`, `/api/implementations`,
- * `/api/callers`): its places, or why there are none.
+ * What the server says.
+ */
+export type ServerFrame =
+  | {
+    "type": "subscribed";
+    topic: string;
+    resumed: boolean;
+  }
+  | {
+    "type": "event";
+    topic: string;
+    cursor: string;
+    event: import("./wire").LiveEvent | { type: "operation"; operation: Operation };
+  }
+  | {
+    "type": "ended";
+    topic: string;
+    problem?: Problem;
+  }
+  | {
+    "type": "progress";
+    id: number;
+    step: { start?: string; done?: string; detail?: string; ms?: number };
+  }
+  | {
+    "type": "result";
+    id: number;
+    output: unknown;
+  }
+  | {
+    "type": "problem";
+    id: number;
+    problem: Problem;
+  }
+  | { "type": "pong" };
+
+/**
+ * What only a language server answers (`code.typeDefinition`, `code.implementations`,
+ * `code.callers`): its places, or why there are none.
  */
 export type ServerPlaces = {
   results: Array<Place>;
@@ -1071,6 +1438,28 @@ export type ServerPlaces = {
    * The server is still reading the project.
    */
   loading?: boolean;
+};
+
+/**
+ * A commit by its sha.
+ */
+export type ShaInput = { sha: string };
+
+/**
+ * A file's two sides: `path` in the working tree, `prev` at the base (`path` when not given).
+ */
+export type SidesInput = {
+  path: string;
+  prev?: string;
+};
+
+/**
+ * `file.symbols`: a file's declarations on both sides; `old: false` leaves out the base's.
+ */
+export type SymbolsInput = {
+  old?: boolean;
+  path: string;
+  prev?: string;
 };
 
 /**
@@ -1124,6 +1513,11 @@ export type UpdateStatus =
     to: string;
     at: number;
   };
+
+/**
+ * A file's text when it was marked viewed: what changed since is shown against it.
+ */
+export type ViewedText = { text: string | null };
 
 /**
  * `/api/launchpad/waiting`: the pull requests that wait for you, as the Launchpad lists them.

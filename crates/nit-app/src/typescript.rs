@@ -55,6 +55,20 @@ impl Declarations {
         self
     }
 
+    /// How a type is named where it is used: `Array<Symbol>` for `Vec<Symbol>`. Its declaration
+    /// is added with [`Declarations::add`].
+    #[must_use]
+    pub fn name_of<T: TS + ?Sized>(&self) -> String {
+        T::name(&self.cfg)
+    }
+
+    /// A declaration written by hand, `text` whole, under `name`: what ts-rs can't derive, such as
+    /// a map from names to types.
+    pub fn raw(&mut self, name: &str, text: String) -> &mut Self {
+        self.out.insert(name.to_owned(), text);
+        self
+    }
+
     /// The import of each type declared in another file, a line to a file.
     #[must_use]
     pub fn imports(&self) -> String {

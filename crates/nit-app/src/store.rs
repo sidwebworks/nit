@@ -11,6 +11,9 @@ use serde_json::Value;
 
 use crate::types::{AgentRun, AskThread, DismissReason, Draft, Proposal, Side};
 
+mod ledger;
+pub use ledger::{Claim, Kept, KEY_KEPT_MS};
+
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
     #[error("nit's database: {0}")]
@@ -247,6 +250,7 @@ impl Store {
             );
             create index if not exists execution_repo on execution (repo, at);",
         )?;
+        db.execute_batch(ledger::TABLES)?;
         // Databases from before these columns existed get them once.
         for (table, column) in [
             ("draft", "reply_to"),

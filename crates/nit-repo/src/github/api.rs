@@ -120,6 +120,36 @@ pub(crate) struct Api {
     graphql: String,
 }
 
+/// The GitHub the browser tests (e2e/) give a debug nit, in place of every host's. A release build
+/// never reads it.
+#[must_use]
+pub fn test_server() -> Option<String> {
+    #[cfg(debug_assertions)]
+    if let Ok(at) = std::env::var("NIT_TEST_GITHUB") {
+        return Some(at);
+    }
+    None
+}
+
+/// The REST base and the GraphQL address of `host`'s API: github.com's, or a GitHub Enterprise
+/// server's own.
+fn endpoints(host: &str) -> (String, String) {
+    if let Some(at) = test_server() {
+        return (at.clone(), format!("{at}/graphql"));
+    }
+    if host == "github.com" {
+        (
+            "https://api.github.com".to_owned(),
+            "https://api.github.com/graphql".to_owned(),
+        )
+    } else {
+        (
+            format!("https://{host}/api/v3"),
+            format!("https://{host}/api/graphql"),
+        )
+    }
+}
+
 impl Api {
     /// Where `remote`'s commits are fetched from with this sign-in.
     pub(crate) fn origin(&self, remote: &Remote) -> Origin {
@@ -128,24 +158,8 @@ impl Api {
 
     /// github.com, or a GitHub Enterprise server's own address.
     pub(crate) fn new(host: &str, token: &str) -> Self {
-        // The browser tests (e2e/) give a debug nit their own GitHub; a release build never reads it.
-        #[cfg(debug_assertions)]
-        if let Ok(at) = std::env::var("NIT_TEST_GITHUB") {
-            return Self::at(&at, &format!("{at}/graphql"), token);
-        }
-        if host == "github.com" {
-            Self::at(
-                "https://api.github.com",
-                "https://api.github.com/graphql",
-                token,
-            )
-        } else {
-            Self::at(
-                &format!("https://{host}/api/v3"),
-                &format!("https://{host}/api/graphql"),
-                token,
-            )
-        }
+        let (rest, graphql) = endpoints(host);
+        Self::at(&rest, &graphql, token)
     }
 
     pub(crate) fn at(rest: &str, graphql: &str, token: &str) -> Self {

@@ -260,6 +260,29 @@ pub async fn resolve(
     })
 }
 
+/// Opens what a page names to review: a pull request as `nit <pr>`, a branch on its own in its
+/// own worktree against its base, or a commit on its own (detached, against its first parent).
+/// A branch or commit never uses the clone's own checkout or its uncommitted changes.
+///
+/// # Errors
+/// Explained: a target that names no branch, commit or pull request; a pull request that can't
+/// be checked out; or a worktree that couldn't be made.
+pub async fn resolve_alone(clone: &Path, target: &str, say: &Say) -> anyhow::Result<Spec> {
+    let target = target.trim();
+    if checkout::parse_pr_arg(Some(target)).is_some() {
+        return resolve(clone, Some(target), None, None, say).await;
+    }
+    if checkout::branch_exists(clone, target).await {
+        let (path, reused) = checkout::checkout_branch(clone, target).await?;
+        let mut spec = resolve(&path, None, None, None, say).await?;
+        spec.clone = clone.to_path_buf();
+        spec.reused = reused;
+        return Ok(spec);
+    }
+    let (path, base) = checkout::checkout_commit(clone, target).await?;
+    Ok(Spec::of(path, clone.to_path_buf(), base))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -386,6 +409,52 @@ mod tests {
             ..kept
         };
         assert_eq!(branch.reopens_in(), None);
+    }
+
+    #[tokio::test]
+    async fn a_commit_opens_alone_without_the_clones_local_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let clone = dir.path().join("app");
+        std::fs::create_dir(&clone).unwrap();
+        let git = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .current_dir(&clone)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "git {args:?}");
+            String::from_utf8(out.stdout).unwrap()
+        };
+        git(&["init", "-q", "-b", "main"]);
+        git(&["config", "user.email", "a@b"]);
+        git(&["config", "user.name", "A"]);
+        std::fs::write(clone.join("a.txt"), "one\n").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-qm", "base"]);
+        let base = git(&["rev-parse", "HEAD"]).trim().to_owned();
+        std::fs::write(clone.join("a.txt"), "two\n").unwrap();
+        git(&["commit", "-qam", "change"]);
+        let sha = git(&["rev-parse", "HEAD"]).trim().to_owned();
+        std::fs::write(clone.join("a.txt"), "local\n").unwrap();
+        std::fs::write(clone.join("mine.txt"), "mine\n").unwrap();
+
+        let spec = resolve_alone(&clone, &sha, &nit_app::progress::unsaid)
+            .await
+            .unwrap();
+        assert_eq!(spec.base, base);
+        assert_ne!(
+            std::fs::canonicalize(&spec.root).unwrap(),
+            std::fs::canonicalize(&clone).unwrap()
+        );
+        assert_eq!(
+            std::fs::read_to_string(spec.root.join("a.txt")).unwrap(),
+            "two\n"
+        );
+        assert!(!spec.root.join("mine.txt").exists());
+        assert_eq!(
+            std::fs::read_to_string(clone.join("a.txt")).unwrap(),
+            "local\n"
+        );
     }
 
     #[test]

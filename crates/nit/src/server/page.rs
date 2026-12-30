@@ -76,13 +76,6 @@ fn linux_name(release: &str) -> Option<String> {
 /// default. Plain ES2020, not bundled.
 const THEME_BOOT: &str = include_str!("theme-boot.js");
 
-pub(super) async fn boot_js(State(s): State<Shared>) -> impl IntoResponse {
-    (
-        [(header::CONTENT_TYPE, "text/javascript")],
-        boot_script(&s.store),
-    )
-}
-
 #[derive(serde::Deserialize)]
 pub struct Named {
     name: String,

@@ -7,7 +7,7 @@ use std::fmt::Write as _;
 
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
-use axum::routing::{get, post};
+use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -20,14 +20,18 @@ use nit_plugins::Publish;
 
 pub(super) fn routes() -> Router<Shared> {
     Router::new()
-        .route("/api/plugins", get(list))
-        .route("/api/plugins/run", post(run))
-        .route("/api/plugins/spans", post(spans))
-        .route("/api/plugins/{name}/log", get(log))
-        .route("/api/plugins/{name}/on", post(turn_on))
-        .route("/api/plugins/folder", post(open_folder))
-        .route("/api/plugins/{name}/folder", post(open_plugin_folder))
-        .route("/api/plugins/{name}/source", post(open_source))
+        .route("/plugins", get(list))
+        .route("/plugins/spans", post(spans))
+        .route("/plugins/{name}/log", get(log))
+        .route("/plugins/{name}/on", put(turn_on))
+        .route("/plugins/folder", post(open_folder))
+        .route("/plugins/{name}/folder", post(open_plugin_folder))
+        .route("/plugins/{name}/source", post(open_source))
+}
+
+/// Starting a command's run: it needs an `Idempotency-Key`.
+pub(super) fn keyed_routes() -> Router<Shared> {
+    Router::new().route("/plugins/runs", post(run))
 }
 
 /// Each plugin with its commands. A changed spec is read again, which runs Lua: off the

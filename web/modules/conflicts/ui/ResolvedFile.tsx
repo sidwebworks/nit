@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { isImage } from "~/modules/diff/file-facts";
 import { PlainDiff } from "~/modules/diff/ui/pool";
 import { reasonOf } from "~/shared/server/answers";
-import { base } from "~/shared/server/api";
+import { reviewApi } from "~/shared/server/api";
 import { stagedFileQuery } from "~/shared/server/query";
 import type { ConflictVersion } from "~/shared/server/repo";
 import { IClipboardService, INotificationService } from "~/shared/services/notification-service";
@@ -120,7 +120,7 @@ function Against(props: {
   if (picture)
     shown = (
       <Picture
-        src={`${base}/api/conflicts/picture?${new URLSearchParams({ path, side, v: op[side].commit })}`}
+        src={`${reviewApi}/conflicts/picture?${new URLSearchParams({ path, side, v: op[side].commit })}`}
         label={`${path} on ${nameOf(op[side])}`}
         size={null}
       />

@@ -10,8 +10,8 @@ use std::sync::atomic::Ordering;
 use std::sync::Weak;
 use std::time::Duration;
 
-use axum::extract::{Query, State};
-use axum::routing::{get, post, put};
+use axum::extract::{Path as UrlPath, Query, State};
+use axum::routing::{get, patch, post, put};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -68,28 +68,30 @@ impl Scope for Shared {
 pub fn routes<S: Scope>() -> Router<S> {
     Router::new()
         .merge(super::languages::writes::<S>())
-        .route("/api/config", get(config_list::<S>).put(config_set::<S>))
-        .route("/api/config/open", post(config_open::<S>))
-        .route("/api/settings", put(save_settings::<S>))
-        .route("/api/settings/prefs", put(save_prefs::<S>))
-        .route("/api/settings/codex-key", put(save_codex_key))
-        .route("/api/settings/claude-key", put(save_claude_key))
+        .route("/config", get(config_list::<S>))
+        .route("/config/{key}", put(config_set::<S>))
+        .route("/config/open", post(config_open::<S>))
+        .route("/settings/theme", put(save_theme::<S>))
+        .route("/settings/layout", patch(save_layout::<S>))
+        .route("/settings/prefs", patch(save_prefs::<S>))
+        .route("/settings/codex-key", put(save_codex_key))
+        .route("/settings/claude-key", put(save_claude_key))
         .route(
-            "/api/settings/compatible-key",
+            "/settings/compatible-key",
             get(compatible_key).put(save_compatible_key),
         )
         .route(
-            "/api/settings/github",
+            "/settings/github",
             get(github_account::<S>).put(save_github_token::<S>),
         )
         .route(
-            "/api/settings/commands",
-            get(commands::<S>).put(save_commands::<S>),
+            "/settings/commands",
+            get(commands::<S>).patch(save_commands::<S>),
         )
-        .route("/api/agents/choices", get(agent_choices::<S>))
-        .route("/api/ai/models", get(models::<S>))
+        .route("/agents/choices", get(agent_choices::<S>))
+        .route("/ai/models", get(models::<S>))
         // How AI runs now, or what is missing: the page says it before you ask, not after.
-        .route("/api/ai/runs", get(ai_runs))
+        .route("/ai/runs", get(ai_runs))
         .merge(sign_in_routes())
 }
 
@@ -102,18 +104,22 @@ async fn config_list<S: Scope>(State(s): State<S>) -> ApiResult {
 
 #[derive(Deserialize)]
 struct ConfigSet {
-    key: String,
     value: Value,
 }
 
-/// Sets one key in config.toml (null or its default removes it) and answers with its entry.
-async fn config_set<S: Scope>(State(s): State<S>, Json(body): Json<ConfigSet>) -> ApiResult {
+/// `PUT /config/{key}`: sets one key in config.toml (null or its default removes it) and answers
+/// with its entry.
+async fn config_set<S: Scope>(
+    State(s): State<S>,
+    UrlPath(key): UrlPath<String>,
+    Json(body): Json<ConfigSet>,
+) -> ApiResult {
     let file = ConfigFile::shared();
-    file.set(s.store(), &body.key, &body.value)
+    file.set(s.store(), &key, &body.value)
         .map_err(|e| fail(400, e))?;
     s.changed();
-    conf::page::entry(file, s.repo(), &body.key)
-        .map_or_else(|| ok(json!({"key": body.key, "value": Value::Null})), ok)
+    conf::page::entry(file, s.repo(), &key)
+        .map_or_else(|| ok(json!({"key": key, "value": Value::Null})), ok)
 }
 
 /// Opens config.toml in your editor, creating it first when there's none.
@@ -343,8 +349,16 @@ pub(super) async fn reveal(State(s): State<Shared>, Json(body): Json<Value>) -> 
     ok(json!({"ok": true}))
 }
 
-async fn save_settings<S: Scope>(State(s): State<S>, Json(body): Json<Value>) -> ApiResult {
-    save_shared(s.store(), &body)?;
+/// `PUT /settings/theme`: the theme every review shares, whole.
+async fn save_theme<S: Scope>(State(s): State<S>, Json(body): Json<Value>) -> ApiResult {
+    save_shared(s.store(), &json!({ "theme": body["theme"] }))?;
+    s.changed();
+    ok(json!({"ok": true}))
+}
+
+/// `PATCH /settings/layout`: the fields of the layout sent; the rest keep their values.
+async fn save_layout<S: Scope>(State(s): State<S>, Json(body): Json<Value>) -> ApiResult {
+    save_shared(s.store(), &json!({ "layout": body }))?;
     s.changed();
     ok(json!({"ok": true}))
 }
@@ -473,10 +487,12 @@ mod tests {
     use nit_app::license::Locked;
 
     #[tokio::test]
-    async fn locked_agent_choices_are_402_like_a_job_and_an_agent_that_failed_is_200() {
-        let Ok(locked) = agent_answer::<Models>(Err(NotStarted::Locked(Locked::KeyInvalid))) else {
-            panic!("a locked ask is an answer")
+    async fn locked_agent_choices_are_a_402_problem_like_a_job_and_an_agent_that_failed_is_200() {
+        let Err(locked) = agent_answer::<Models>(Err(NotStarted::Locked(Locked::KeyInvalid)))
+        else {
+            panic!("a locked ask is refused")
         };
+        let locked = axum::response::IntoResponse::into_response(locked);
         assert_eq!(locked.status(), axum::http::StatusCode::PAYMENT_REQUIRED);
         let body = axum::body::to_bytes(locked.into_body(), 10_000)
             .await

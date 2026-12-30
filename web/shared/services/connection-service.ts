@@ -45,7 +45,7 @@ export const browserConnectionEnvironment = (): ConnectionEnvironment => {
   const scheme = appScheme();
   return {
     ask: () =>
-      fetch("/api/about", { signal: AbortSignal.timeout(5000) }).then(
+      fetch("/api/v1/about", { signal: AbortSignal.timeout(5000) }).then(
         () => true,
         () => false,
       ),

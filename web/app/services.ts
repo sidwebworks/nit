@@ -26,9 +26,8 @@ import { IUpdateService, UpdateService } from "~/modules/updates/update-service"
 import { onceShown } from "~/shared/lib/event";
 import { noop } from "~/shared/lib/lifecycle";
 import type { Kept } from "~/shared/lib/storage";
-import { api, base } from "~/shared/server/api";
+import { api, base, pageReview } from "~/shared/server/api";
 import { configQuery, conflictsQuery, hoverQuery, identifiersQuery, queryClient } from "~/shared/server/query";
-import { questions } from "~/shared/server/questions";
 import { ActionRegistry, IActionRegistry } from "~/shared/services/action-registry";
 import {
   browserConnectionEnvironment,
@@ -171,15 +170,14 @@ export function createServices(kept: Kept): ServiceCollection {
         tool: (e) => agent.handleEvent(e),
         desk: (e) => agent.handleEvent(e),
       },
-      browserLiveEnvironment(`ws://${location.host}${base}/api/live`),
+      browserLiveEnvironment(pageReview),
       {
-        onOpen: () => {
+        onMissed: () => {
           agent.catchUp();
           jobs.catchUp();
           security.catchUp().catch(noop);
         },
         onLost: () => connection.lost(),
-        questions,
         drafts,
       },
     ),

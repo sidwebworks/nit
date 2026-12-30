@@ -6,14 +6,14 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
-use axum::extract::{Query, State};
-use axum::response::Response;
+use axum::extract::State;
 use axum::Json;
-use serde_json::{json, Value};
+use serde_json::json;
 use sha1::{Digest, Sha1};
 
-use super::api::{fail, internal, ok, q, told, ApiError, ApiResult, Q};
+use super::api::{fail, internal, ok, ApiError, ApiResult};
 use super::marks;
+use super::ops::{PathInput, Steps};
 use super::shape;
 use super::state::{AppState, Shared};
 use nit_ai::jobs::guide::place_guide;
@@ -27,6 +27,7 @@ use nit_code::patch::{changed_paths, FileDiffs};
 use nit_code::tokendiff::{without_hunks, Noise};
 use nit_repo::review_patch::{parts_of, Part, ReviewPatch};
 use nit_repo::{categories, git};
+use serde::{Deserialize, Serialize};
 
 /// The fingerprint of one file's whole part of the patch, its `index` line too: what a viewed
 /// file was remembered by before [`seen_hash`], still read so those marks hold.
@@ -51,41 +52,37 @@ pub(super) fn seen_hash(path: &str, part: &str) -> String {
     nit_app::id::hex(&sha.finalize())
 }
 
-pub(super) async fn review(State(s): State<Shared>, Query(query): Q) -> Result<Response, ApiError> {
+/// What `review.load` takes: the kinds of change the reader hides (`whitespace`, and kinds of
+/// noise), and the fingerprint of the patch the page has, which isn't sent again while it is
+/// still the one.
+#[derive(Debug, Default, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct LoadInput {
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional, as = "Option<Vec<String>>"))]
+    hide: Vec<String>,
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional))]
+    have: Option<String>,
+}
+
+/// `review.load`: the review as it stands, each step said as it starts and ends.
+pub(super) async fn load(s: Shared, input: LoadInput, say: Steps) -> Result<ReviewData, ApiError> {
     // Loaded again after a pull or an edit undone, a file may be the pull request's version now.
     marks::sync(&s, false);
     // Scanned for the patch the page is about to have; a scan kept for it is shown at once.
     super::security::scan(&s, false);
-    // What the reader asked to leave out: whitespace (git's -w), and kinds of noise.
-    let hide: BTreeSet<String> = q(&query, "hide")
-        .split(',')
-        .filter(|h| !h.is_empty())
-        .map(str::to_owned)
-        .collect();
-    if !query.contains_key("progress") {
-        return ok(build_review(&s, &hide, q(&query, "have"), &unsaid).await?);
-    }
-    // The first load: each step as it starts and ends, then the review, one JSON line each, so
-    // the page can say what is being done.
-    Ok(told(move |say| async move {
-        match build_review(&s, &hide, "", &*say).await {
-            // Written out as it is, not first copied into a JSON value.
-            Ok(data) => match serde_json::to_string(&data) {
-                Ok(data) => format!("{{\"review\":{data}}}"),
-                Err(e) => json!({"error": internal(e).1}).to_string(),
-            },
-            Err(ApiError(_, message)) => json!({"error": message}).to_string(),
-        }
-    }))
+    let hide: BTreeSet<String> = input.hide.into_iter().filter(|h| !h.is_empty()).collect();
+    build_review(&s, &hide, input.have.as_deref().unwrap_or_default(), &*say).await
 }
 
 /// What was sorted for the patch the page was told of (`rev`), while that patch is the one kept:
 /// the page asks for its files' parts after the file list, and a patch read again since is a
 /// review to reload.
 fn sorted_for(s: &AppState, rev: &str) -> Result<Arc<Sorted>, ApiError> {
-    s.sorted
-        .find(|k| k.rev == rev)
-        .ok_or_else(|| fail(409, "The review changed since the page read it."))
+    s.sorted.find(|k| k.rev == rev).ok_or_else(|| {
+        fail(409, "The review changed since the page read it.").code("review_changed")
+    })
 }
 
 /// The patch sorted for each set of kinds hidden from it: what one page or the Launchpad sorts
@@ -115,15 +112,21 @@ impl SortedReviews {
     }
 }
 
-/// The parts of the patch the page was told of for the files at these places in its list (`at`,
-/// comma-separated): the files about to be shown, of a patch too big to send with the list. Each
-/// is written when first asked for. Null for a place the list doesn't have.
-pub(super) async fn patch_parts(State(s): State<Shared>, Query(query): Q) -> ApiResult {
-    let sorted = sorted_for(&s, q(&query, "rev"))?;
-    let at: Vec<usize> = q(&query, "at")
-        .split(',')
-        .map(|at| at.parse().unwrap_or(usize::MAX))
-        .collect();
+/// What `review.parts` takes: the patch the page was told of (`rev`), and the places in its list
+/// of the files it wants.
+#[derive(Debug, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct PartsInput {
+    rev: String,
+    at: Vec<usize>,
+}
+
+/// `review.parts`: the parts of the patch the page was told of for the files at these places in
+/// its list: the files about to be shown, of a patch too big to send with the list. Each is
+/// written when first asked for. Null for a place the list doesn't have.
+pub(super) async fn parts(s: Shared, input: PartsInput) -> Result<Vec<Option<String>>, ApiError> {
+    let sorted = sorted_for(&s, &input.rev)?;
+    let at = input.at;
     let parts: Vec<Option<String>> = match &sorted.hidden {
         Some(hidden) => at
             .iter()
@@ -137,7 +140,7 @@ pub(super) async fn patch_parts(State(s): State<Shared>, Query(query): Q) -> Api
             .map(|p| p.map(|p| p.to_string()))
             .collect(),
     };
-    ok(parts)
+    Ok(parts)
 }
 
 /// What kind of file each path is, with your patterns from config.toml (`files.*`).
@@ -697,9 +700,18 @@ fn viewed_by<P: std::ops::Deref<Target = str>>(
     (viewed, changed)
 }
 
-pub(super) async fn viewed_text(State(s): State<Shared>, Query(query): Q) -> ApiResult {
-    let path = s.path_in(&query)?;
-    ok(json!({"text": s.store.viewed_text(path)}))
+/// A file's text when it was marked viewed: what changed since is shown against it.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct ViewedText {
+    text: Option<String>,
+}
+
+/// `file.viewedText`.
+pub(super) async fn viewed_text(s: Shared, input: PathInput) -> Result<ViewedText, ApiError> {
+    Ok(ViewedText {
+        text: s.store.viewed_text(input.path(&s)?),
+    })
 }
 
 /// A file marked viewed: its part's hash as the page showed it, and its text then, to show what
@@ -746,7 +758,8 @@ async fn marks_as_shown<'p>(
             return Err(fail(
                 409,
                 format!("{path} changed since the page read it. Reload to see it."),
-            ));
+            )
+            .code("review_changed"));
         }
         let content = if s.valid_path(path) {
             git::read_working(&s.root, path)
@@ -769,19 +782,43 @@ async fn marks_as_shown<'p>(
     Ok(marks)
 }
 
-/// Marks files viewed or not. Marked, each is remembered as the page showed it (`rev`, the patch
-/// it read, without what you hide) ([`marks_as_shown`]). Every page of the review hears it.
-pub(super) async fn set_viewed(State(s): State<Shared>, Json(body): Json<Value>) -> ApiResult {
-    let (Some(paths), Some(viewed)) = (body["paths"].as_array(), body["viewed"].as_bool()) else {
-        return Err(fail(400, "invalid body"));
-    };
-    let paths: Vec<String> = paths
-        .iter()
-        .filter_map(|p| p.as_str().map(str::to_owned))
-        .collect();
+#[derive(Deserialize)]
+pub(super) struct Viewed {
+    paths: Vec<String>,
+    viewed: bool,
+}
+
+/// `PUT /viewed`: marks files viewed or not. Marked, each is remembered as the page showed it:
+/// `If-Match` names the patch it read (`rev`, without what you hide), and a file whose change
+/// moved on since is refused with `412 review_changed` ([`marks_as_shown`]). Every page of the
+/// review hears it.
+pub(super) async fn set_viewed(
+    State(s): State<Shared>,
+    headers: axum::http::HeaderMap,
+    Json(Viewed { paths, viewed }): Json<Viewed>,
+) -> ApiResult {
     if viewed {
-        let rev = body["rev"].as_str().unwrap_or_default();
-        for mark in marks_as_shown(&s, rev, &paths).await? {
+        let rev = headers
+            .get(axum::http::header::IF_MATCH)
+            .and_then(|v| v.to_str().ok())
+            .map(|v| {
+                v.trim()
+                    .trim_start_matches("W/")
+                    .trim_matches('"')
+                    .to_owned()
+            })
+            .ok_or_else(|| fail(428, "Say which patch the page read, in If-Match."))?;
+        let marks = marks_as_shown(&s, &rev, &paths).await.map_err(|e| {
+            if e.code == "review_changed" {
+                ApiError {
+                    status: axum::http::StatusCode::PRECONDITION_FAILED,
+                    ..e
+                }
+            } else {
+                e
+            }
+        })?;
+        for mark in marks {
             s.store
                 .set_viewed(mark.path, true, Some(&mark.seen), mark.content.as_deref())
                 .map_err(internal)?;

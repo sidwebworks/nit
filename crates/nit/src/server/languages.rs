@@ -6,8 +6,8 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use axum::extract::State;
-use axum::routing::{get, post};
+use axum::extract::{Path, State};
+use axum::routing::{get, put};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -25,7 +25,7 @@ use nit_repo::packages;
 /// The list as it stands for a review's repository.
 pub(super) fn routes() -> Router<Shared> {
     Router::new().route(
-        "/api/language-servers",
+        "/language-servers",
         get(|State(s): State<Shared>| async move {
             ok(listing(&ConfigFile::shared().get().config, Some(&s)).await)
         }),
@@ -40,11 +40,18 @@ pub(crate) async fn mine() -> ApiResult {
 /// The changes, the same with a review or without: they are all config.toml's.
 pub(super) fn writes<S: Scope>() -> Router<S> {
     Router::new()
-        .route("/api/language-servers/check", post(check))
-        .route("/api/language-servers/choose", post(choose::<S>))
-        .route("/api/language-servers/save", post(save::<S>))
-        .route("/api/language-servers/remove", post(remove::<S>))
-        .route("/api/language-servers/lint", post(lint::<S>))
+        .route(
+            "/language-servers/languages/{language}/server",
+            put(choose::<S>),
+        )
+        .route(
+            "/language-servers/servers/{id}",
+            put(save::<S>).delete(remove::<S>),
+        )
+        .route(
+            "/language-servers/languages/{language}/linters/{id}",
+            put(lint::<S>),
+        )
 }
 
 /// `GET /api/language-servers`: every language nit has a server for, then each of yours that
@@ -334,40 +341,48 @@ fn yours(config: &Config) -> Vec<YourServer> {
         .collect()
 }
 
+/// What `languageServer.check` takes: a server you are writing, and the id it had when it is one
+/// of yours being changed.
 #[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Checked {
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Checked {
+    #[cfg_attr(
+        test,
+        ts(
+            type = "{ id: string; command: Array<string>; extensions: Record<string, string>; initializationOptions: string }"
+        )
+    )]
     entry: Entry,
-    /// The id it had: one of yours being changed.
     was: Option<String>,
 }
 
-/// `POST /api/language-servers/check`: what nit would say of the server, nothing saved.
-async fn check(Json(body): Json<Checked>) -> ApiResult {
+/// `languageServer.check`: what nit would say of the server, nothing saved. The same with a
+/// review or without: it reads config.toml only.
+pub(crate) fn check(body: &Checked) -> ServerCheck {
     let config = &ConfigFile::shared().get().config;
-    ok(ServerCheck {
+    ServerCheck {
         problem: body.entry.check(config, body.was.as_deref()).err(),
-    })
+    }
 }
 
 #[derive(Deserialize)]
 struct Choice {
-    language: String,
     /// None: nit's choice.
     server: Option<String>,
 }
 
-/// `POST /api/language-servers/choose`: the server that answers for a language. One of yours
-/// is chosen, not turned on: only you turn it on, from its switch.
-async fn choose<S: Scope>(State(s): State<S>, Json(body): Json<Choice>) -> ApiResult {
+/// `PUT /language-servers/languages/{language}/server`: the server that answers for a language.
+/// One of yours is chosen, not turned on: only you turn it on, from its switch.
+async fn choose<S: Scope>(
+    State(s): State<S>,
+    Path(language): Path<String>,
+    Json(body): Json<Choice>,
+) -> ApiResult {
     let config = &ConfigFile::shared().get().config;
     if let Some(server) = &body.server {
-        can_answer(config, &body.language, server).map_err(|e| fail(400, e))?;
+        can_answer(config, &language, server).map_err(|e| fail(400, e))?;
     }
-    write(
-        &s,
-        &languages::choose(&body.language, body.server.as_deref()),
-    )
+    write(&s, &languages::choose(&language, body.server.as_deref()))
 }
 
 /// Whether `server` can answer for `language`: one nit knows for it, or one of yours that runs
@@ -419,9 +434,17 @@ enum Role {
     Linter,
 }
 
-/// `POST /api/language-servers/save`: your server written whole, and chosen for its language or
-/// listed as a linter of it, in one change.
-async fn save<S: Scope>(State(s): State<S>, Json(body): Json<Saving>) -> ApiResult {
+/// `PUT /language-servers/servers/{id}`: your server written whole, and chosen for its language
+/// or listed as a linter of it, in one change. `id` is the one it has after: `was` the one it
+/// had, when it is renamed.
+async fn save<S: Scope>(
+    State(s): State<S>,
+    Path(id): Path<String>,
+    Json(body): Json<Saving>,
+) -> ApiResult {
+    if id.trim() != body.entry.id.trim() {
+        return Err(fail(400, "the server's id is not the one in its address"));
+    }
     let config = ConfigFile::shared().get().config.clone();
     let mut changes =
         languages::save(&config, &body.entry, body.was.as_deref()).map_err(|e| fail(400, e))?;
@@ -438,41 +461,37 @@ async fn save<S: Scope>(State(s): State<S>, Json(body): Json<Saving>) -> ApiResu
     write(&s, &changes)
 }
 
-#[derive(Deserialize)]
-struct Removing {
-    id: String,
-}
-
-/// `POST /api/language-servers/remove`: your server gone, and every place that named it.
-async fn remove<S: Scope>(State(s): State<S>, Json(body): Json<Removing>) -> ApiResult {
+/// `DELETE /language-servers/servers/{id}`: your server gone, and every place that named it.
+/// Gone already is the same answer.
+async fn remove<S: Scope>(State(s): State<S>, Path(id): Path<String>) -> ApiResult {
     let config = &ConfigFile::shared().get().config;
-    if !config.language_servers.contains_key(&body.id) {
-        return Err(fail(400, format!("There's no server \"{}\"", body.id)));
+    if !config.language_servers.contains_key(&id) {
+        return Err(fail(404, format!("There's no server \"{id}\"")));
     }
-    write(&s, &languages::remove(config, &body.id))
+    write(&s, &languages::remove(config, &id))
 }
 
 #[derive(Deserialize)]
 struct Linting {
-    language: String,
-    id: String,
     on: bool,
 }
 
-/// `POST /api/language-servers/lint`: one of yours checks a language's files, or no longer does.
-async fn lint<S: Scope>(State(s): State<S>, Json(body): Json<Linting>) -> ApiResult {
+/// `PUT /language-servers/languages/{language}/linters/{id}`: one of yours checks a language's
+/// files, or no longer does.
+async fn lint<S: Scope>(
+    State(s): State<S>,
+    Path((language, id)): Path<(String, String)>,
+    Json(body): Json<Linting>,
+) -> ApiResult {
     let config = &ConfigFile::shared().get().config;
     if body.on {
         let adapter = nit_lsp::adapters()
             .into_iter()
-            .find(|a| a.id == body.language)
-            .ok_or_else(|| fail(400, format!("nit has no language \"{}\"", body.language)))?;
-        serves(config, &adapter, &body.id).map_err(|e| fail(400, e))?;
+            .find(|a| a.id == language)
+            .ok_or_else(|| fail(400, format!("nit has no language \"{language}\"")))?;
+        serves(config, &adapter, &id).map_err(|e| fail(400, e))?;
     }
-    write(
-        &s,
-        &languages::lint(config, &body.language, &body.id, body.on),
-    )
+    write(&s, &languages::lint(config, &language, &id, body.on))
 }
 
 fn write<S: Scope>(s: &S, changes: &Changes) -> ApiResult {

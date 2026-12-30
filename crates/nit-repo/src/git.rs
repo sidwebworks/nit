@@ -1099,6 +1099,31 @@ pub async fn commits(root: &Path, range: &str, limit: usize) -> Vec<Commit> {
         .collect()
 }
 
+/// One commit by its sha, and what it changed; `None` when there's no such commit here.
+pub async fn commit_info(root: &Path, rev: &str) -> Option<(Commit, CommitSize)> {
+    if !(7..=64).contains(&rev.len()) || !rev.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let full = out(
+        root,
+        [
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("{rev}^{{commit}}"),
+        ],
+    )
+    .await;
+    let full = full.trim();
+    if full.is_empty() {
+        return None;
+    }
+    let commit = commits(root, full, 1).await.into_iter().next()?;
+    let mut sizes = commit_sizes(root, std::slice::from_ref(&commit.sha)).await;
+    let size = sizes.remove(&commit.sha).unwrap_or_default();
+    Some((commit, size))
+}
+
 /// The commits one run of git is given to diff, at least: starting git costs 10 ms.
 const SIZED_AT_ONCE: usize = 4;
 
@@ -1282,6 +1307,12 @@ pub(crate) mod tests {
             first.contains("new file mode") && first.contains("+one"),
             "{first}"
         );
+        let (info, size) = commit_info(d, &sha("HEAD")).await.unwrap();
+        assert_eq!(
+            (info.subject.as_str(), size.add, size.del),
+            ("second", 1, 1)
+        );
+        assert!(commit_info(d, "deadbeef").await.is_none());
     }
 
     #[tokio::test]

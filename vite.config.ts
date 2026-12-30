@@ -42,7 +42,7 @@ const toNit = {
 const bootScript: Plugin = {
   name: "nit:boot",
   apply: "serve",
-  transformIndexHtml: () => [{ tag: "script", attrs: { src: "/api/boot.js" }, injectTo: "head" }],
+  transformIndexHtml: () => [{ tag: "script", attrs: { src: "/api/v1/boot.js" }, injectTo: "head" }],
   // The menu bar panel's page, at the address nit serves it.
   configureServer(server) {
     server.middlewares.use((req, _res, next) => {
@@ -80,7 +80,7 @@ export default defineConfig({
   },
   worker: { format: "es" },
   server: {
-    // A review's requests (/r/<id>/api/…), the Launchpad's (/api/…), and the page's settings.
-    proxy: { "^/r/[^/]+/(api|mcp)/": toNit, "/api/": toNit, "/auth/": toNit },
+    // nit's API and its WebSocket (/api/v1/…), an agent's tools (/r/<id>/mcp/…), and sign-in.
+    proxy: { "^/r/[^/]+/mcp/": toNit, "/api/": toNit, "/auth/": toNit },
   },
 });
