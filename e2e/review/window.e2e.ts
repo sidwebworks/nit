@@ -43,13 +43,12 @@ test("a side pane in a narrow window holds the keyboard, and Esc gives it back t
   await toggle.click();
   const files = page.getByRole("dialog", { name: "Files" });
   await expect(files).toBeVisible();
-  // Tab never lands on the window under the veil. Past the pane's last control it may go to the
-  // browser's own controls (body here), as a modal <dialog>'s does.
-  for (let i = 0; i < 8; i++) {
-    await page.keyboard.press("Tab");
-    expect(
-      await files.evaluate((d) => d.contains(document.activeElement) || document.activeElement === document.body),
-    ).toBe(true);
+  // Tab and Shift+Tab go round the pane's controls, past its last and its first.
+  for (const key of ["Tab", "Shift+Tab"]) {
+    for (let i = 0; i < 12; i++) {
+      await page.keyboard.press(key);
+      expect(await files.evaluate((d) => d.contains(document.activeElement))).toBe(true);
+    }
   }
   await fileRow(page, "b.ts").focus();
   await page.keyboard.press("Escape");

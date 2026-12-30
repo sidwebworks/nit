@@ -127,6 +127,28 @@ export function RightPane() {
   );
 }
 
+const TABBABLE = "a[href], button, input, select, textarea, summary, [tabindex]";
+
+/** What Tab reaches in `root`, in document order, shadow roots too (the file tree's). */
+function tabbables(root: Element) {
+  const found: HTMLElement[] = [];
+  const visit = (node: Element) => {
+    const el = node as HTMLElement;
+    if (el.matches(TABBABLE) && el.tabIndex >= 0 && !el.matches(":disabled") && el.checkVisibility()) found.push(el);
+    for (const child of el.shadowRoot?.children ?? []) visit(child);
+    for (const child of el.children) visit(child);
+  };
+  for (const child of root.children) visit(child);
+  return found;
+}
+
+/** The element with the focus, inside the shadow root that has it. */
+function deepActive() {
+  let at = document.activeElement;
+  while (at?.shadowRoot?.activeElement) at = at.shadowRoot.activeElement;
+  return at;
+}
+
 /**
  * A side panel in a narrow window: over the code, against its own edge, with the rest dimmed and
  * inert (ReviewWindow). It opens with no animation, from a key, and takes the focus. A click on the
@@ -167,10 +189,25 @@ export function Overlay({ side, children }: { side: "left" | "right"; children: 
         aria-label={SIDES[side].name}
         tabIndex={-1}
         onKeyDown={(e) => {
-          // Not from a field, which takes Esc itself (Search, the outline's filter), nor from a menu
-          // portaled out of the panel. Stopped here: closeNearest would close the next thing.
+          const root = panel.current;
           const target = e.target as HTMLElement;
-          if (e.key !== "Escape" || e.defaultPrevented || !panel.current?.contains(target)) return;
+          // Nor from a menu portaled out of the panel, which keeps its own keys.
+          if (e.defaultPrevented || !root?.contains(target)) return;
+          // Tab past the last control goes to the first, and Shift+Tab past the first to the last.
+          if (e.key === "Tab") {
+            const list = tabbables(root);
+            const at = deepActive();
+            const to = e.shiftKey ? list.at(-1) : list[0];
+            const isEnd = e.shiftKey ? at === list[0] || at === root : at === list.at(-1);
+            if (!to || isEnd) {
+              e.preventDefault();
+              (to ?? root).focus();
+            }
+            return;
+          }
+          // Not from a field, which takes Esc itself (Search, the outline's filter). Stopped here:
+          // closeNearest would close the next thing.
+          if (e.key !== "Escape") return;
           if (target.closest("input, textarea, [contenteditable=true]")) return;
           e.stopPropagation();
           dismiss();
