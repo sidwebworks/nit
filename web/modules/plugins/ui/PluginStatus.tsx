@@ -34,7 +34,7 @@ function Running({ run }: { run: PluginRun }) {
   return (
     <span className="flex h-6 min-w-0 shrink-0 items-center gap-1.5 px-2 text-caption text-ink-2">
       <Spinner className="size-3" />
-      <span className="truncate">{run.progress || run.title}</span>
+      <span className="truncate @max-lg/status:sr-only">{run.progress || run.title}</span>
     </span>
   );
 }
@@ -54,9 +54,9 @@ function Fault({ run }: { run: PluginRun }) {
         if (!isOpen) setShowLog(false);
       }}
     >
-      <Popover.Trigger className={statusItem("text-orange-ink")}>
+      <Popover.Trigger aria-label={run.title} className={statusItem("text-orange-ink")}>
         <WarningCircle width={12} height={12} />
-        <span className="truncate">{run.title}</span>
+        <span className="truncate @max-lg/status:sr-only">{run.title}</span>
       </Popover.Trigger>
       <StatusPopup className="w-[min(320px,calc(100vw-16px))] p-3">
         <div className="flex items-start gap-2">

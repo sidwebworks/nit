@@ -42,7 +42,9 @@ export function AgentDesk() {
       <Tooltip label={label} side="top">
         <Popover.Trigger aria-label={label} className={statusItem(listening ? "text-accent-ink" : undefined)}>
           {listening ? <PlugsConnected width={14} height={14} /> : <Plugs width={14} height={14} />}
-          {listening ? (left ? `${left} left` : "Agent listening") : "Agent"}
+          <span className="@max-lg/status:sr-only">
+            {listening ? (left ? `${left} left` : "Agent listening") : "Agent"}
+          </span>
         </Popover.Trigger>
       </Tooltip>
       <StatusPopup className="w-[min(340px,calc(100vw-16px))] p-3">

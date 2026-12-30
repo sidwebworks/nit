@@ -222,7 +222,7 @@ function RatingPlace() {
   return (
     <span className={statusItem("text-ink-3 hover:bg-transparent")}>
       <Bars />
-      <span className="grid shrink-0">
+      <span className="grid shrink-0 @max-lg/status:sr-only">
         <span className="col-start-1 row-start-1">Rating…</span>
         <span aria-hidden className="invisible col-start-1 row-start-1">
           {LEVEL.light} review
@@ -256,7 +256,7 @@ export function RatingButton() {
       {/* Named by what it shows, so the name starts as it reads, then the risks the colour says. */}
       <Menu.Trigger className={statusItem()}>
         <Bars level={rating.level} />
-        <span className="shrink-0">{LEVEL[rating.level]} review</span>
+        <span className="shrink-0 @max-lg/status:sr-only">{LEVEL[rating.level]} review</span>
         <span className="ml-1 @max-4xl/status:hidden">
           <LineCounts add={add} del={del} />
         </span>

@@ -332,9 +332,9 @@ export function CoReviewStatus() {
         <Sparks width={14} height={14} className={waiting ? "text-accent-ink" : "text-green"} />
         {/* What waits on you, in words; with nothing waiting, how much it read. */}
         {waiting ? (
-          <span>{waiting} to answer</span>
+          <span className="@max-lg/status:sr-only">{waiting} to answer</span>
         ) : (
-          <span>
+          <span className="@max-lg/status:sr-only">
             Co-review read {report.covered.length}/{report.files}
           </span>
         )}

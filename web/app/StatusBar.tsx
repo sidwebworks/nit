@@ -111,7 +111,11 @@ function Position() {
   if (!said) return null;
   return (
     <Tooltip label="Go to line" side="top">
-      <button type="button" onClick={() => setState({ palette: "line" })} className={statusItem()}>
+      <button
+        type="button"
+        onClick={() => setState({ palette: "line" })}
+        className={`${statusItem()} @max-lg/status:hidden`}
+      >
         {said}
       </button>
     </Tooltip>

@@ -130,7 +130,9 @@ export function IntelStatus({ path }: { path: string | undefined }) {
     >
       {/* nit's own reading is always there: only a server has a state worth a dot. */}
       {answering?.source === "lsp" ? <Dot of={answering} /> : null}
-      <span className="max-w-40 truncate">{LANGUAGE[ext] ?? (ext && ext.length < 6 ? `.${ext}` : "Text")}</span>
+      <span className="max-w-40 truncate @max-lg/status:sr-only">
+        {LANGUAGE[ext] ?? (ext && ext.length < 6 ? `.${ext}` : "Text")}
+      </span>
       {answering?.warning ? (
         <WarningTriangle aria-label={answering.warning} width={12} height={12} className="shrink-0 text-orange" />
       ) : null}

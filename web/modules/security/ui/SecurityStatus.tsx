@@ -49,7 +49,7 @@ export function SecurityStatus() {
     <Popover.Root open={open} onOpenChange={(isOpen) => security.show(isOpen)}>
       <Popover.Trigger className={statusItem(toneOf(scan))} aria-label={`Security: ${summary.text}`}>
         {scanning && !scan.findings.length ? <Spinner className="size-3" /> : <Mark scan={scan} />}
-        <span className="truncate">{summary.text}</span>
+        <span className="truncate @max-lg/status:sr-only">{summary.text}</span>
       </Popover.Trigger>
       <StatusPopup className="flex max-h-[min(520px,70vh)] w-[min(420px,calc(100vw-16px))] flex-col">
         <Body scan={scan} />

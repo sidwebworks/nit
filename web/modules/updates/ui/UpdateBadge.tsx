@@ -49,7 +49,7 @@ export function UpdateBadge() {
           ) : (
             <ArrowUpCircle width={12} height={12} />
           )}
-          {updating ? "Updating" : "Update"}
+          <span className="@max-lg/status:sr-only">{updating ? "Updating" : "Update"}</span>
         </Popover.Trigger>
       </Tooltip>
       <StatusPopup className="w-[min(300px,calc(100vw-16px))] p-3">

@@ -45,7 +45,7 @@ function Stopped({ left }: { left: number }) {
         className={statusItem(left ? "text-red-ink" : "text-green-ink")}
       >
         <GitMerge width={14} height={14} />
-        {left ? counted(left, "conflict") : "Resolved"}
+        <span className="@max-lg/status:sr-only">{left ? counted(left, "conflict") : "Resolved"}</span>
       </button>
     </Tooltip>
   );
@@ -63,7 +63,9 @@ function WouldBe({ merge }: { merge: Merge }) {
       <Tooltip side="top" label={label}>
         <Menu.Trigger aria-label={label} className={statusItem(conflicts.length ? "text-red-ink" : "text-orange-ink")}>
           <GitMerge width={14} height={14} />
-          {conflicts.length ? counted(conflicts.length, "conflict") : mayBreak}
+          <span className="@max-lg/status:sr-only">
+            {conflicts.length ? counted(conflicts.length, "conflict") : mayBreak}
+          </span>
         </Menu.Trigger>
       </Tooltip>
       <Menu.Portal>

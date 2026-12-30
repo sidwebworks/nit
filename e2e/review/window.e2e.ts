@@ -1,4 +1,4 @@
-import { expect, fileRow, test } from "../test.ts";
+import { expect, fileRow, newLine, test } from "../test.ts";
 
 test("the pages, the panes and a repository with no changes are one window: nothing covers the code", async ({
   shop,
@@ -61,4 +61,15 @@ test("a side pane in a narrow window holds the keyboard, and Esc gives it back t
   await fileRow(page, "b.ts").click();
   await expect(files).toBeHidden();
   await expect(toggle).not.toBeFocused();
+});
+
+test("the status bar fits a phone's width, and keeps every item's name", async ({ shop, page }) => {
+  await shop.open({ "a.ts": "one\n" }, { "a.ts": "two\n" });
+  await expect(newLine(page, 1)).toBeVisible();
+  for (const width of [390, 360]) {
+    await page.setViewportSize({ width, height: 800 });
+    // Its words are out of sight, not out of its name.
+    await expect(page.getByRole("button", { name: /^Quick review/ })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  }
 });
