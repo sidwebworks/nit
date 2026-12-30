@@ -1,5 +1,5 @@
 import { type FileDiffMetadata, INDEX_LINE_METADATA, processFile } from "@pierre/diffs";
-import { indexBy, oncePer } from "~/shared/lib/memo";
+import { oncePer } from "~/shared/lib/memo";
 import type { PatchFile } from "~/shared/server/wire";
 
 /** What parsing a file's hunks fills in; everything else comes from its header. */
@@ -12,6 +12,8 @@ const LINES = [
   "additionCharacterCount",
   "deletionCharacterCount",
 ] as const;
+
+type LineField = (typeof LINES)[number];
 
 /** Each file's added and removed line counts, known before its hunks are parsed. */
 const counts = new WeakMap<FileDiffMetadata, { add: number; del: number }>();
@@ -75,6 +77,9 @@ export class PatchParts {
   /** Each file's place in the server's list. */
   private readonly places = new WeakMap<FileDiffMetadata, number>();
   private readonly missed = new Set<FileDiffMetadata>();
+  /** What a file's lazy fields parse from, and what they read as before its part is in. */
+  private readonly deferred = new WeakMap<FileDiffMetadata, { i: number; header: FileDiffMetadata }>();
+  private readonly accessors: Record<LineField, PropertyDescriptor>;
 
   constructor(
     private readonly list: readonly PatchFile[],
@@ -82,9 +87,25 @@ export class PatchParts {
     readonly rev: string,
     patch: string | null,
   ) {
-    this.texts = new Array(list.length);
+    this.texts = Array.from({ length: list.length }, () => undefined);
+    const parts = this;
+    this.accessors = Object.fromEntries(
+      LINES.map((key) => [
+        key,
+        {
+          get(this: FileDiffMetadata) {
+            return parts.readField(this, key);
+          },
+          set(this: FileDiffMetadata, value: unknown) {
+            parts.writeField(this, key, value);
+          },
+          enumerable: true,
+          configurable: true,
+        },
+      ]),
+    ) as Record<LineField, PropertyDescriptor>;
     for (let i = 0; i < list.length; i++) {
-      const file = this._file(i);
+      const file = this.createFile(i);
       if (file) this.files.push(file);
     }
     if (patch !== null) this.addWhole(patch);
@@ -98,20 +119,26 @@ export class PatchParts {
   /** The places in the list of these files whose lines aren't here yet. */
   lacking(files: readonly (FileDiffMetadata | undefined)[]): number[] {
     const places = files.map((f) => (f ? this.places.get(f) : undefined));
-    return places.filter(
-      (i): i is number => i !== undefined && this.texts[i] === undefined && this.list[i].add + this.list[i].del > 0,
-    );
+    return places.filter((i): i is number => {
+      if (i === undefined) return false;
+      const file = this.list[i];
+      return this.texts[i] === undefined && !!file && file.add + file.del > 0;
+    });
   }
 
   /** The part of the file at place `i` in the list. */
   add(i: number, text: string) {
-    this.texts[i] ??= text;
+    if (this.texts[i] !== undefined) return;
+    const file = this.list[i];
+    // A file with no changed lines is read from its header alone: its part's text is never used.
+    if (!file || file.add + file.del === 0) return;
+    this.texts[i] = text;
   }
 
   /** The whole patch: false, and nothing taken, when it isn't the one the list was made from. */
   addWhole(patch: string) {
     const parts = patchParts(patch);
-    if (parts.length !== this.list.length || parts.some((p, i) => p.head !== this.list[i].head)) return false;
+    if (parts.length !== this.list.length || parts.some((p, i) => p.head !== this.list[i]?.head)) return false;
     for (const [i, p] of parts.entries()) this.add(i, p.text);
     return true;
   }
@@ -123,14 +150,31 @@ export class PatchParts {
       const i = this.places.get(file) as number;
       if (this.texts[i] === undefined) continue;
       this.missed.delete(file);
-      const again = this._file(i);
+      const again = this.createFile(i);
       if (again) now.set(file, again);
     }
     return now;
   }
 
-  private _file(i: number) {
-    const { head, add, del } = this.list[i];
+  /**
+   * Lets go of a file's part text and parsed hunks: a file outside what is shown keeps neither.
+   * Its part can be asked for again (`lacking` reports it, and `arrived` hands back a new copy if
+   * its lines are read while it is gone). Returns whether it had a part to let go of.
+   */
+  forget(file: FileDiffMetadata): boolean {
+    const i = this.places.get(file);
+    if (i === undefined) return false;
+    const had = this.texts[i] !== undefined;
+    this.texts[i] = undefined;
+    this.missed.delete(file);
+    if (this.deferred.has(file)) for (const key of LINES) Object.defineProperty(file, key, this.accessors[key]);
+    return had;
+  }
+
+  private createFile(i: number) {
+    const entry = this.list[i];
+    if (!entry) return undefined;
+    const { head, add, del } = entry;
     const cacheKey = `p${this.rev}-${i}`;
     const file = plainHeader(head, cacheKey) ?? processFile(head, { cacheKey, isGitDiff: true });
     if (!file) return undefined;
@@ -139,37 +183,45 @@ export class PatchParts {
     if (file.type === "new" || file.type === "deleted") file.isPartial = false;
     counts.set(file, { add, del });
     this.places.set(file, i);
-    if (add + del > 0) this._defer(file, i);
+    if (add + del > 0) this.defer(file, i);
     return file;
   }
 
   /** Puts off parsing a file's hunks until one of the fields they fill is read or written. */
-  private _defer(file: FileDiffMetadata, i: number) {
-    const header = { ...file }; // what it reads as until its part is in, or if that doesn't parse
-    const load = (text: string) => {
-      const full = processFile(text, { cacheKey: file.cacheKey, isGitDiff: true }) ?? header;
-      for (const key of LINES)
-        Object.defineProperty(file, key, { value: full[key], writable: true, enumerable: true, configurable: true });
-    };
+  private defer(file: FileDiffMetadata, i: number) {
+    this.deferred.set(file, { i, header: { ...file } });
+    for (const key of LINES) Object.defineProperty(file, key, this.accessors[key]);
+  }
+
+  private readField(file: FileDiffMetadata, key: LineField): unknown {
+    const state = this.deferred.get(file);
+    if (!state) return file[key];
+    const text = this.texts[state.i];
+    if (text === undefined) {
+      this.missed.add(file);
+      return state.header[key];
+    }
+    this.loadField(file, state, text);
+    return file[key];
+  }
+
+  private writeField(file: FileDiffMetadata, key: LineField, value: unknown) {
+    const state = this.deferred.get(file);
+    if (state) {
+      const text = this.texts[state.i];
+      if (text !== undefined) this.loadField(file, state, text);
+    }
+    Object.defineProperty(file, key, { value, writable: true, enumerable: true, configurable: true });
+  }
+
+  private loadField(file: FileDiffMetadata, state: { i: number; header: FileDiffMetadata }, text: string) {
+    const full =
+      processFile(text, {
+        ...(file.cacheKey !== undefined ? { cacheKey: file.cacheKey } : {}),
+        isGitDiff: true,
+      }) ?? state.header;
     for (const key of LINES)
-      Object.defineProperty(file, key, {
-        get: () => {
-          const text = this.texts[i];
-          if (text === undefined) {
-            this.missed.add(file);
-            return header[key];
-          }
-          load(text);
-          return file[key];
-        },
-        set: (value) => {
-          const text = this.texts[i];
-          if (text !== undefined) load(text);
-          Object.defineProperty(file, key, { value, writable: true, enumerable: true, configurable: true });
-        },
-        enumerable: true,
-        configurable: true,
-      });
+      Object.defineProperty(file, key, { value: full[key], writable: true, enumerable: true, configurable: true });
   }
 }
 
@@ -182,13 +234,19 @@ export class PatchParts {
 export function plainHeader(header: string, cacheKey: string): FileDiffMetadata | null {
   if (header.includes('"') || header.includes("\t") || header.includes("\r")) return null;
   const lines = header.split("\n");
-  const added = lines[1].startsWith("new file mode ");
-  const removed = lines[1].startsWith("deleted file mode ");
+  const line1 = lines[1];
+  if (line1 === undefined) return null;
+  const added = line1.startsWith("new file mode ");
+  const removed = line1.startsWith("deleted file mode ");
   const at = added || removed ? 2 : 1;
   if (lines.length !== at + 4 || lines[at + 3] !== "") return null;
-  const index = lines[at].match(INDEX_LINE_METADATA);
+  const indexLine = lines[at];
   const [old, now] = [lines[at + 1], lines[at + 2]];
+  if (indexLine === undefined || old === undefined || now === undefined) return null;
+  const index = indexLine.match(INDEX_LINE_METADATA);
   if (!index || !old.startsWith("--- ") || !now.startsWith("+++ ")) return null;
+  const [, prevObjectId, newObjectId, mode] = index;
+  if (prevObjectId === undefined || newObjectId === undefined) return null;
   const nameOf = (line: string) => {
     const name = line.slice(4).trim();
     return name.startsWith("a/") || name.startsWith("b/") ? name.slice(2) : name;
@@ -196,7 +254,6 @@ export function plainHeader(header: string, cacheKey: string): FileDiffMetadata 
   const [oldName, newName] = [nameOf(old), nameOf(now)];
   return {
     name: newName === "/dev/null" ? oldName : newName,
-    prevName: undefined,
     type: added ? "new" : removed ? "deleted" : "change",
     hunks: [],
     splitLineCount: 0,
@@ -207,13 +264,19 @@ export function plainHeader(header: string, cacheKey: string): FileDiffMetadata 
     additionCharacterCount: 0,
     deletionCharacterCount: 0,
     cacheKey,
-    prevObjectId: index[1],
-    newObjectId: index[2],
-    ...(index[3] || at === 2 ? { mode: index[3] ?? lines[1].slice(added ? 13 : 17).trim() } : {}),
+    prevObjectId,
+    newObjectId,
+    ...(mode || at === 2 ? { mode: mode ?? line1.slice(added ? 13 : 17).trim() } : {}),
   };
 }
 
-const indexesOf = oncePer((files: readonly FileDiffMetadata[]) => indexBy(files.keys(), (i) => files[i].name));
+const indexesOf = oncePer((files: readonly FileDiffMetadata[]) => {
+  const by = new Map<string, number>();
+  files.forEach((file, i) => {
+    if (!by.has(file.name)) by.set(file.name, i);
+  });
+  return by;
+});
 
 /** Where the file at `path` is in `files`, -1 when it isn't. */
 export const fileIndexOf = (files: readonly FileDiffMetadata[], path: string | undefined): number =>

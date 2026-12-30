@@ -21,7 +21,7 @@ function setUp(resolve: () => Promise<unknown>, github = async () => ready([])) 
 
 const resolvedOf = (store: Store<GitHubSlice>) => {
   const github = store.get().github;
-  return github?.status === "ready" ? github.threads[0].resolved : null;
+  return github?.status === "ready" ? (github.threads[0]?.resolved ?? null) : null;
 };
 
 test("resolving shows at once and goes back, with the reason, when GitHub refuses", async () => {
@@ -40,19 +40,25 @@ test("a load answered after a resolve or a newer load is dropped", async () => {
   const { gitHub, store } = setUp(
     async () => ({}),
     () => {
-      answers.push(Promise.withResolvers<GitHubState>());
-      return answers[answers.length - 1].promise;
+      const next = Promise.withResolvers<GitHubState>();
+      answers.push(next);
+      return next.promise;
     },
   );
+  const resolveAt = (index: number, state: GitHubState) => {
+    const answer = answers[index];
+    if (!answer) throw new Error(`No answer ${index}`);
+    answer.resolve(state);
+  };
   const first = gitHub.loadPullRequest();
   await gitHub.setThreadResolved("t1", true);
-  answers[0].resolve(ready([thread("t1")]));
+  resolveAt(0, ready([thread("t1")]));
   await first;
   expect(resolvedOf(store)).toBe(true);
   const older = gitHub.loadPullRequest();
   const newer = gitHub.loadPullRequest();
-  answers[2].resolve(ready([thread("t1", true)]));
-  answers[1].resolve(ready([thread("t1")]));
+  resolveAt(2, ready([thread("t1", true)]));
+  resolveAt(1, ready([thread("t1")]));
   await Promise.all([older, newer]);
   expect(resolvedOf(store)).toBe(true);
 });

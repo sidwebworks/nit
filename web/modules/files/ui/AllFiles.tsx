@@ -1,7 +1,7 @@
 import { preparePresortedFileTreeInput } from "@pierre/trees";
 import { FileTree, useFileTree } from "@pierre/trees/react";
 import { useQuery } from "@tanstack/react-query";
-import { useEffect } from "react";
+import { useEffect, useMemo } from "react";
 import { INavigationService } from "~/modules/review/navigation-service";
 import { currentFileOf } from "~/modules/review/review-service";
 import { allFilesQuery } from "~/shared/server/query";
@@ -22,9 +22,9 @@ import { folderItem, letGoOfTree, pickOnly, TREE_OPTIONS, useTreeHandle } from "
 /** Right-click on a row: a changed file's own actions, or what any file and folder can do. */
 function rowMenu(target: Element, services: ServiceAccessor): MenuItem[] | null {
   const row = target.closest<HTMLElement>("[data-item-path]");
-  const path = row?.dataset.itemPath?.replace(/\/$/, "");
+  const path = row?.dataset["itemPath"]?.replace(/\/$/, "");
   if (!row || !path) return null;
-  const isFile = row.dataset.itemType === "file";
+  const isFile = row.dataset["itemType"] === "file";
   const changed = isFile ? fileMenu(path, services) : null;
   if (changed) return changed;
   const open = () => services.get(INavigationService).openLocation({ path, line: 1 });
@@ -69,9 +69,11 @@ function Files({ paths }: { paths: string[] }) {
   const navigation = useService(INavigationService);
   const services = useServices();
   const current = useStore((s) => s.browse?.path ?? currentFileOf(s)?.name);
+  // The tree reads its input once, when it is made: keep the same paths from re-preparing it.
+  const preparedInput = useMemo(() => preparePresortedFileTreeInput(paths), [paths]);
   const { model } = useFileTree({
     ...TREE_OPTIONS,
-    preparedInput: preparePresortedFileTreeInput(paths),
+    preparedInput,
     labels: { searchPlaceholder: "Go to file", gitStatusTitles: STATUS_NAMES, containsGitStatusTitle: "Has changes" },
     initialExpansion: "closed",
     gitStatus: statusOf(getState().files),

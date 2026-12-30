@@ -102,7 +102,7 @@ export function pathChange(from: string, to: string) {
   const most = Math.min(from.length, to.length);
   let start = 0;
   while (start < most && from[start] === to[start]) start++;
-  while (start > 0 && /\w/.test(from[start - 1])) start--;
+  while (start > 0 && /\w/.test(from[start - 1] ?? "")) start--;
   let end = 0;
   while (end < most - start && from.at(-1 - end) === to.at(-1 - end)) end++;
   while (end > 0 && /\w/.test(from.at(-end) ?? "") && /\w/.test((from.at(-end - 1) ?? "") + (to.at(-end - 1) ?? "")))

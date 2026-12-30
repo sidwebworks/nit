@@ -27,13 +27,13 @@ export type Item = {
   remember?: string;
   group: string;
   label: string;
-  hint?: string;
+  hint?: string | undefined;
   meta?: ReactNode;
   keys?: string[];
   icon: ReactNode;
   run: () => void;
   /** Asked on the row before it runs (`Action.confirm`). */
-  confirm?: string;
+  confirm?: string | undefined;
   /** A line of code: shown in mono, cut where it runs out of room, with `hint` (its place) kept whole at the row's end. */
   code?: boolean;
   /** The row closes the palette itself, or keeps it open to show what it is doing. */
@@ -75,10 +75,14 @@ export function parse(query: string, opened: Opened): { mode: Mode; needle: stri
   if (query.startsWith(">")) return { mode: "commands", needle: query.slice(1).trim() };
   if (query.startsWith("@")) return { mode: "symbols", needle: query.slice(1) };
   if (query.startsWith("#")) return { mode: "repo", needle: query.slice(1).trim() };
-  if (/^:\d*$/.test(query)) return { mode: "line", needle: "", line: Number(query.slice(1)) || undefined };
+  if (/^:\d*$/.test(query)) {
+    const line = Number(query.slice(1));
+    return { mode: "line", needle: "", ...(line ? { line } : {}) };
+  }
   const at = /^(.*?):(\d+)$/.exec(query);
   const mode = opened === "symbols" ? "all" : opened;
-  return at ? { mode, needle: at[1], line: Number(at[2]) } : { mode, needle: query };
+  if (!at) return { mode, needle: query };
+  return { mode, needle: at[1] ?? "", line: Number(at[2]) };
 }
 
 /**

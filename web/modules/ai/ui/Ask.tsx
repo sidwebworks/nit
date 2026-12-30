@@ -364,8 +364,11 @@ function useCompletions(text: string, caret: number, onPick: (option: string, at
     const isTaken = e.key === "Tab" || (e.key === "Enter" && !e.nativeEvent.isComposing);
     if (e.key === "ArrowDown") setPicked(roundFrom(options.length, at, 1));
     else if (e.key === "ArrowUp") setPicked(roundFrom(options.length, at, -1));
-    else if (isTaken) pick(options[at]);
-    else if (e.key === "Escape") {
+    else if (isTaken) {
+      const option = options[at];
+      if (option === undefined) return false;
+      pick(option);
+    } else if (e.key === "Escape") {
       e.stopPropagation();
       setDismissedAt(completing?.from ?? null);
     } else return false;
@@ -554,9 +557,12 @@ export type Completing = { kind: "file" | "command"; query: string; from: number
 export function completingAt(text: string, caret: number): Completing {
   const before = text.slice(0, caret);
   const command = /^\/(\S*)$/.exec(before);
-  if (command) return { kind: "command", query: command[1], from: 0 };
+  if (command) return { kind: "command", query: command[1] ?? "", from: 0 };
   const file = /(?:^|\s)@(\S*)$/.exec(before);
-  if (file) return { kind: "file", query: file[1], from: caret - file[1].length - 1 };
+  if (file) {
+    const query = file[1] ?? "";
+    return { kind: "file", query, from: caret - query.length - 1 };
+  }
   return null;
 }
 

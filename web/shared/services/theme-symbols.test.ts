@@ -40,9 +40,14 @@ test("a theme never sets green, red or orange, unless it is made for colour blin
 
 type Lab = [l: number, a: number, b: number];
 
+const required = (value: string | undefined, name: string): string => {
+  if (value === undefined) throw new Error(`missing ${name}`);
+  return value;
+};
+
 /** A colour of tokens.css ("0.7 0.15 153": lightness, chroma, hue) in the space the page mixes in. */
 function toLab(value: string): Lab {
-  const [l, c, h] = value.split(" ").map(Number);
+  const [l = 0, c = 0, h = 0] = value.split(" ").map(Number);
   return [l, c * Math.cos((h * Math.PI) / 180), c * Math.sin((h * Math.PI) / 180)];
 }
 
@@ -56,7 +61,8 @@ const LINEAR = [
   [-1.2684380046, 2.6097574011, -0.3413193965],
   [-0.0041960863, -0.7034186147, 1.707614701],
 ];
-const times = (matrix: number[][], v: number[]) => matrix.map((row) => row.reduce((sum, n, i) => sum + n * v[i], 0));
+const times = (matrix: number[][], v: number[]) =>
+  matrix.map((row) => row.reduce((sum, n, i) => sum + n * (v[i] ?? 0), 0));
 
 /** As the browser paints it. */
 function toHex(lab: Lab) {
@@ -78,10 +84,16 @@ const inkLab = (ink: string): Lab => [Math.cbrt(colorUtils.relativeLuminance(ink
 const css = readFileSync(`${import.meta.dir}/../../styles/tokens.css`, "utf8");
 const LABELS = [...css.matchAll(/--a-label: (\d+)%/g)].map(([, share]) => Number(share) / 100);
 /** A mark as text on its own tint (`--green-ink`). */
-const labelOf = (color: Lab, ink: Lab, share: number) => color.map((v, i) => v * share + ink[i] * (1 - share)) as Lab;
+const labelOf = (color: Lab, ink: Lab, share: number) =>
+  color.map((v, i) => v * share + (ink[i] ?? 0) * (1 - share)) as Lab;
+const labelShare = (isDark: boolean) => {
+  const share = LABELS[isDark ? 0 : 1];
+  if (share === undefined) throw new Error("tokens.css has no --a-label");
+  return share;
+};
 const NAMES = ["green", "red", "orange", "blue"];
 const marksIn = (selector: string) => {
-  const block = css.slice(css.indexOf(`${selector} {`)).split("}")[0];
+  const block = css.slice(css.indexOf(`${selector} {`)).split("}")[0] ?? "";
   return NAMES.map((name): [string, Lab] => [name, toLab(block.match(`--${name}: oklch\\(([^)]+)\\)`)?.[1] ?? "")]);
 };
 const MARKS = {
@@ -127,7 +139,7 @@ function seen(lab: Lab, sight: number[][]) {
   return times(TO_LAB, times(TO_CONES, times(sight, linear)).map(Math.cbrt));
 }
 /** How far apart two colours look: 0.02 is the least anyone notices side by side. */
-const apart = (a: number[], b: number[]) => Math.hypot(...a.map((v, i) => v - b[i]));
+const apart = (a: number[], b: number[]) => Math.hypot(...a.map((v, i) => v - (b[i] ?? 0)));
 
 for (const scheme of ["dark", "light"] as const)
   for (const [sight, set] of [
@@ -136,7 +148,10 @@ for (const scheme of ["dark", "light"] as const)
     ["tritanopia", 2],
   ] as const)
     test(`added, removed and a warning look different with ${sight}, in a ${scheme} theme`, () => {
-      const [green, red, orange] = MARKS[scheme][set].map(([, color]) => seen(color, SIGHT[sight]));
+      const marks = MARKS[scheme][set];
+      if (!marks) throw new Error(`missing ${scheme} marks at ${set}`);
+      const [green, red, orange] = marks.map(([, color]) => seen(color, SIGHT[sight]));
+      if (!green || !red || !orange) throw new Error("missing seen colour");
       expect(apart(green, red)).toBeGreaterThan(0.15);
       expect(apart(green, orange)).toBeGreaterThan(0.1);
       expect(apart(red, orange)).toBeGreaterThan(0.1);
@@ -165,24 +180,29 @@ for (const name of [...bundled, ...ZINC_THEMES.map((theme) => theme.name)]) {
   test(`${name}: text tiers, text on tints and the filled accent all read`, async () => {
     const theme = await loadTheme(name);
     const vars = deriveChromeVars(theme);
-    const panels = [vars["--page"], vars["--canvas"], vars["--surface"]];
+    const panels = [
+      required(vars["--page"], "--page"),
+      required(vars["--canvas"], "--canvas"),
+      required(vars["--surface"], "--surface"),
+    ];
     const weakest = (color: string, on = panels) => Math.min(...on.map((panel) => contrastOnPanel(color, panel)));
     // Black or white is as clear as text gets: a tier that reached it has no further to go.
     const isAtTheLimit = (color: string) => /^#(000000|ffffff)$/i.test(color);
 
-    expect(weakest(vars["--ink-3"])).toBeGreaterThanOrEqual(4);
-    if (!isAtTheLimit(vars["--ink-2"]))
-      expect(weakest(vars["--ink-2"])).toBeGreaterThanOrEqual(weakest(vars["--ink-3"]) * 1.3 - 0.01);
-    if (!isAtTheLimit(vars["--ink"]))
-      expect(weakest(vars["--ink"])).toBeGreaterThanOrEqual(weakest(vars["--ink-2"]) * 1.3 - 0.01);
+    const quiet = required(vars["--ink-3"], "--ink-3");
+    const middle = required(vars["--ink-2"], "--ink-2");
+    const strong = required(vars["--ink"], "--ink");
+    expect(weakest(quiet)).toBeGreaterThanOrEqual(4);
+    if (!isAtTheLimit(middle)) expect(weakest(middle)).toBeGreaterThanOrEqual(weakest(quiet) * 1.3 - 0.01);
+    if (!isAtTheLimit(strong)) expect(weakest(strong)).toBeGreaterThanOrEqual(weakest(middle) * 1.3 - 0.01);
 
     // nit's marks, in every colour vision, and their text on their own tint.
     const own = FOR_COLOUR_BLINDNESS.test(name);
-    const isDark = colorUtils.isDarkSurface(vars["--page"]);
+    const isDark = colorUtils.isDarkSurface(required(vars["--page"], "--page"));
     for (const [vision, marks] of MARKS[isDark ? "dark" : "light"].entries())
       for (const [kind, lab] of own ? [] : marks) {
         const color = toHex(lab);
-        const ink = toHex(labelOf(lab, inkLab(vars["--ink"]), LABELS[isDark ? 0 : 1]));
+        const ink = toHex(labelOf(lab, inkLab(strong), labelShare(isDark)));
         const tints = panels.map((panel) => blendOver(panel, color, 0.16));
         expect([vision, kind, weakest(color) >= 3, weakest(ink, tints) >= 4.5]).toEqual([vision, kind, true, true]);
       }
@@ -190,12 +210,13 @@ for (const name of [...bundled, ...ZINC_THEMES.map((theme) => theme.name)]) {
     const accent = vars["--accent"];
     const accentInk = vars["--accent-ink"];
     // Without one, nit's own token stands.
-    if (accent && accentInk && !isAtTheLimit(accentInk) && accentInk !== vars["--ink"]) {
+    if (accent && accentInk && !isAtTheLimit(accentInk) && accentInk !== strong) {
       const tints = panels.map((panel) => blendOver(panel, accent, 0.16));
       expect(weakest(accentInk, tints)).toBeGreaterThanOrEqual(4.5);
     }
-    if (vars["--accent-solid"])
-      expect(contrastOnPanel(vars["--on-accent"], vars["--accent-solid"])).toBeGreaterThanOrEqual(4.5);
+    const accentSolid = vars["--accent-solid"];
+    if (accentSolid)
+      expect(contrastOnPanel(required(vars["--on-accent"], "--on-accent"), accentSolid)).toBeGreaterThanOrEqual(4.5);
   });
 }
 
@@ -205,12 +226,20 @@ const WASHES = [0, 0.1, 0.33];
 for (const theme of ZINC_THEMES)
   test(`${theme.displayName}: every part of code reads, on a plain line and on an added or removed one`, () => {
     const { style } = toHighlighterTheme(theme);
-    const [[, green], [, red]] = MARKS[theme.type][0];
+    const marks = MARKS[theme.type][0];
+    if (!marks) throw new Error(`missing ${theme.type} marks`);
+    const first = marks[0];
+    const second = marks[1];
+    if (!first || !second) throw new Error("missing mark colour");
+    const [, green] = first;
+    const [, red] = second;
     const lines = [green, red].flatMap((mark) =>
       WASHES.map((share) => blendOver(String(style.background), toHex(mark), share)),
     );
+    const plain = lines[0];
+    if (!plain) throw new Error("missing plain line");
     for (const [part, { color }] of Object.entries(style.syntax)) {
-      expect([part, contrastOnPanel(color, lines[0]) >= 4.5]).toEqual([part, true]);
+      expect([part, contrastOnPanel(color, plain) >= 4.5]).toEqual([part, true]);
       expect([part, lines.every((line) => contrastOnPanel(color, line) >= 3)]).toEqual([part, true]);
     }
   });

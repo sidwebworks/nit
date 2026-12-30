@@ -23,7 +23,7 @@ export const queryClient = new QueryClient({
   // A screen that shows nothing for a failure (`UNSAID`) leaves it in the console.
   queryCache: new QueryCache({
     onError: (error, query) => {
-      if (query.meta?.isUnsaid) console.warn(`nit: no ${query.queryKey[0]}`, error);
+      if (query.meta?.["isUnsaid"]) console.warn(`nit: no ${query.queryKey[0]}`, error);
     },
   }),
   defaultOptions: {
@@ -105,53 +105,125 @@ export async function setWaiting(found: Waiting) {
 
 /** Both sides of a file's text at this version of the review. */
 export const fileQuery = (rev: string, path: string, prev?: string) =>
-  queryOptions({ queryKey: ["file", rev, path, prev ?? ""], queryFn: () => api.file(path, prev), ...FIXED });
+  queryOptions({
+    queryKey: ["file", rev, path, prev ?? ""],
+    queryFn: ({ signal }) => api.file(path, prev, signal),
+    ...FIXED,
+  });
 
 /** The most files' text kept, in characters, for files no screen shows: a long read-through holds no more. */
 export const FILE_TEXT_KEPT = 64 * 1024 * 1024;
 
 /**
- * Keeps the text of files read under `most` characters in all: past it, the text read longest ago
- * goes, down to three quarters of it so a read-through doesn't sort the cache at every file. Text a
- * screen shows stays. Each answer otherwise goes five minutes after its last use (TanStack's `gcTime`).
+ * Per-file and history query families whose entries are bounded, beyond the text of `file`: a long
+ * session on many uses of one review must not keep every answer it ever read.
+ */
+export const BOUNDED_QUERY_FAMILIES = [
+  "file",
+  "blame",
+  "commit",
+  "commit-patch",
+  "owners",
+  "people",
+  "line-authors",
+  "sizes",
+  "lockfile",
+  "symbols",
+  "token-diff",
+  "identifiers",
+  "hover",
+  "highlight",
+  "conflict-file",
+  "search",
+  "image",
+  "image-diff",
+  "palette-index",
+  "palette-removed",
+  "outside",
+] as const;
+
+const BOUNDED = new Set<string>(BOUNDED_QUERY_FAMILIES);
+
+/** The most entries kept for each bounded family except `file`, whose text is bounded by characters. */
+export const MAX_FAMILY_ENTRIES = 200;
+
+/**
+ * Bounds what the cache keeps for per-file and long-lived query families (`BOUNDED_QUERY_FAMILIES`).
+ * `file` text is kept under `most` characters in all: past it, the text read longest ago goes,
+ * down to three quarters of it so a read-through doesn't sort the cache at every file. Every other
+ * bounded family keeps at most `MAX_FAMILY_ENTRIES` entries, dropping the unobserved ones least
+ * recently updated first (ties broken by query hash). Text a screen shows stays. Each answer
+ * otherwise goes five minutes after its last use (TanStack's `gcTime`).
  */
 export function boundFileText(client: QueryClient, most = FILE_TEXT_KEPT) {
   const cache = client.getQueryCache();
   const sizes = new Map<string, number>();
+  const counts = new Map<string, number>();
   let total = 0;
+  for (const query of cache.getAll()) {
+    const family = String(query.queryKey[0]);
+    if (BOUNDED.has(family)) counts.set(family, (counts.get(family) ?? 0) + 1);
+  }
   const sizeOf = (data: unknown) => {
     const text = data as FileContents | undefined;
     return (text?.old?.length ?? 0) + (text?.new?.length ?? 0);
   };
-  const trim = () => {
+  const trimFileText = () => {
     const kept = cache
       .findAll({ queryKey: ["file"] })
-      .toSorted((a, b) => a.state.dataUpdatedAt - b.state.dataUpdatedAt);
+      .toSorted((a, b) => a.state.dataUpdatedAt - b.state.dataUpdatedAt || a.queryHash.localeCompare(b.queryHash));
     for (const query of kept) {
       if (total <= (most * 3) / 4) break;
       if (query.getObserversCount() === 0) cache.remove(query);
     }
   };
+  const trimFamily = (family: string) => {
+    while ((counts.get(family) ?? 0) > MAX_FAMILY_ENTRIES) {
+      const kept = cache
+        .findAll({ queryKey: [family] })
+        .toSorted((a, b) => a.state.dataUpdatedAt - b.state.dataUpdatedAt || a.queryHash.localeCompare(b.queryHash));
+      const oldest = kept.find((query) => query.getObserversCount() === 0);
+      if (!oldest) return;
+      cache.remove(oldest);
+    }
+  };
   return cache.subscribe((event) => {
-    if (event.query.queryKey[0] !== "file") return;
-    const was = sizes.get(event.query.queryHash) ?? 0;
-    const now = event.type === "removed" ? 0 : sizeOf(event.query.state.data);
-    if (now === was) return;
-    total += now - was;
-    if (now) sizes.set(event.query.queryHash, now);
-    else sizes.delete(event.query.queryHash);
-    if (total > most) trim();
+    const family = String(event.query.queryKey[0]);
+    if (!BOUNDED.has(family)) return;
+    if (event.type === "added") counts.set(family, (counts.get(family) ?? 0) + 1);
+    else if (event.type === "removed") counts.set(family, Math.max(0, (counts.get(family) ?? 1) - 1));
+    if (family === "file") {
+      const was = sizes.get(event.query.queryHash) ?? 0;
+      const now = event.type === "removed" ? 0 : sizeOf(event.query.state.data);
+      if (now !== was) {
+        total += now - was;
+        if (now) sizes.set(event.query.queryHash, now);
+        else sizes.delete(event.query.queryHash);
+      }
+      if (total > most) trimFileText();
+      return;
+    }
+    const hasData = event.type === "added" && event.query.state.dataUpdatedAt > 0;
+    if (event.type === "updated" || event.type === "observerRemoved" || hasData) trimFamily(family);
   });
 }
 
 boundFileText(queryClient);
 
 export const fileSizesQuery = (rev: string, path: string, prev?: string) =>
-  queryOptions({ queryKey: ["sizes", rev, path, prev ?? ""], queryFn: () => api.fileSizes(path, prev), ...FIXED });
+  queryOptions({
+    queryKey: ["sizes", rev, path, prev ?? ""],
+    queryFn: ({ signal }) => api.fileSizes(path, prev, signal),
+    ...FIXED,
+  });
 
 /** What a lockfile's change does to its packages; null when its lines are shown instead. */
 export const lockfileQuery = (rev: string, path: string, prev?: string) =>
-  queryOptions({ queryKey: ["lockfile", rev, path, prev ?? ""], queryFn: () => api.lockfile(path, prev), ...FIXED });
+  queryOptions({
+    queryKey: ["lockfile", rev, path, prev ?? ""],
+    queryFn: ({ signal }) => api.lockfile(path, prev, signal),
+    ...FIXED,
+  });
 
 /** Every file of the repository, at one version of the review. */
 export const allFilesQuery = (rev: string) =>
@@ -173,51 +245,69 @@ export const commitSizesQuery = (rev: string) =>
 
 /** What one commit changed, as a patch. A commit never changes. */
 export const commitPatchQuery = (sha: string) =>
-  queryOptions({ queryKey: ["commit-patch", sha], queryFn: () => api.commitPatch(sha), ...FIXED });
+  queryOptions({ queryKey: ["commit-patch", sha], queryFn: ({ signal }) => api.commitPatch(sha, signal), ...FIXED });
 
 /** One commit, its message and what it changed. A commit never changes. */
 export const commitQuery = (sha: string) =>
-  queryOptions({ queryKey: ["commit", sha], queryFn: () => api.commit(sha), ...FIXED });
+  queryOptions({ queryKey: ["commit", sha], queryFn: ({ signal }) => api.commit(sha, signal), ...FIXED });
 
 /**
  * The commit that last changed each line of a file. Not fixed by the review's version: committing what you have changes no line of it.
  */
 export const blameQuery = (rev: string, path: string) =>
-  queryOptions({ queryKey: ["blame", rev, path], queryFn: () => api.blame(path), ...UNSAID });
+  queryOptions({ queryKey: ["blame", rev, path], queryFn: ({ signal }) => api.blame(path, signal), ...UNSAID });
 
 /**
  * A file's owners, for its header. Under the review's version: the base it is read from moves with
  * it. A header goes without them, so a failure isn't said there.
  */
 export const ownersQuery = (rev: string, path: string) =>
-  queryOptions({ queryKey: ["owners", rev, path], queryFn: () => api.owners(path), ...FIXED, ...UNSAID });
+  queryOptions({
+    queryKey: ["owners", rev, path],
+    queryFn: ({ signal }) => api.owners(path, signal),
+    ...FIXED,
+    ...UNSAID,
+  });
 
 /** Who knows a file. git blames it when asked: only for the file shown in the People pane. */
 export const filePeopleQuery = (rev: string, path: string) =>
-  queryOptions({ queryKey: ["people", rev, path], queryFn: () => api.filePeople(path), ...FIXED });
+  queryOptions({
+    queryKey: ["people", rev, path],
+    queryFn: ({ signal }) => api.filePeople(path, signal),
+    ...FIXED,
+  });
 
 /**
  * Who last changed each line of a file, for People and the diff. Read again when looked at anew:
  * committing what you have changes who wrote lines, and not the review's version.
  */
 export const lineAuthorsQuery = (rev: string, path: string) =>
-  queryOptions({ queryKey: ["line-authors", rev, path], queryFn: () => api.lineAuthors(path), staleTime: 30_000 });
+  queryOptions({
+    queryKey: ["line-authors", rev, path],
+    queryFn: ({ signal }) => api.lineAuthors(path, signal),
+    staleTime: 30_000,
+  });
 
 /** The reviewers nit suggests for this version of the review. */
 export const suggestionsQuery = (rev: string) =>
-  queryOptions({ queryKey: ["people", rev], queryFn: () => api.suggestions(), ...FIXED });
+  queryOptions({ queryKey: ["people", rev], queryFn: ({ signal }) => api.suggestions(signal), ...FIXED });
 
 /** A file's outline; the old side only when the diff needs it. */
 export const symbolsQuery = (rev: string, path: string, prev: string | undefined, withOld: boolean) =>
   queryOptions({
     queryKey: ["symbols", rev, path, prev ?? "", withOld],
-    queryFn: () => api.symbols(path, prev, withOld),
+    queryFn: ({ signal }) => api.symbols(path, prev, withOld, signal),
     ...FIXED,
   });
 
 /** What changed inside a file's changed lines, by syntax token. Without it, the word diff stays. */
 export const tokenDiffQuery = (rev: string, path: string) =>
-  queryOptions({ queryKey: ["token-diff", rev, path], queryFn: () => api.tokenDiff(path), ...FIXED, ...UNSAID });
+  queryOptions({
+    queryKey: ["token-diff", rev, path],
+    queryFn: ({ signal }) => api.tokenDiff(path, signal),
+    ...FIXED,
+    ...UNSAID,
+  });
 
 /**
  * What the change can break. Slow on a big change,
@@ -267,7 +357,7 @@ export const conflictsQuery = queryOptions({
 export const conflictFileQuery = (path: string) =>
   queryOptions({
     queryKey: ["conflict-file", path],
-    queryFn: () => api.conflictFile(path),
+    queryFn: ({ signal }) => api.conflictFile(path, signal),
     ...LIVE,
     retry: false,
   });
@@ -276,7 +366,7 @@ export const conflictFileQuery = (path: string) =>
 export const stagedFileQuery = (path: string) =>
   queryOptions({
     queryKey: [...conflictsQuery.queryKey, "staged", path],
-    queryFn: () => api.stagedFile(path),
+    queryFn: ({ signal }) => api.stagedFile(path, signal),
     ...LIVE,
     retry: false,
   });
@@ -285,7 +375,7 @@ export const stagedFileQuery = (path: string) =>
 export const identifiersQuery = (rev: string, at: At) =>
   queryOptions({
     queryKey: ["identifiers", rev, at.path, at.side, at.line],
-    queryFn: () => api.identifiers(at),
+    queryFn: ({ signal }) => api.identifiers(at, signal),
     ...FIXED,
     ...UNSAID,
   });
@@ -300,8 +390,8 @@ export const identifiersQuery = (rev: string, at: At) =>
 export const hoverQuery = (rev: string, at: At, col: number) =>
   queryOptions({
     queryKey: ["hover", rev, at.path, at.line, col],
-    queryFn: async () => {
-      const answer = await api.hover(at, col);
+    queryFn: async ({ signal }) => {
+      const answer = await api.hover(at, col, signal);
       const packages = answer.packages ?? null;
       if (answer.markdown) return { markdown: answer.markdown, packages, why: null };
       if (answer.why) return { markdown: "", packages, why: answer.why };

@@ -33,9 +33,9 @@ describe("the pages", () => {
   test("a link to another page names a page that exists", () => {
     const ids = new Set<string>(listed);
     const broken = pages.flatMap((page) =>
-      [...page.body.matchAll(/\]\(#([\w-]+)\)/g)]
-        .filter(([, to]) => !ids.has(to))
-        .map(([, to]) => `${page.id} → ${to}`),
+      [...page.body.matchAll(/\]\(#([\w-]+)\)/g)].flatMap(([, to]) =>
+        to !== undefined && !ids.has(to) ? [`${page.id} → ${to}`] : [],
+      ),
     );
     expect(broken).toEqual([]);
   });
@@ -43,9 +43,9 @@ describe("the pages", () => {
   test("a key a page names is an action that has one", () => {
     expect(keys.size).toBeGreaterThan(50);
     const unknown = pages.flatMap((page) =>
-      [...`${page.summary}\n${page.body}`.matchAll(/`key:([^`]+)`/g)]
-        .filter(([, id]) => !keys.has(id))
-        .map(([, id]) => `${page.id}: ${id}`),
+      [...`${page.summary}\n${page.body}`.matchAll(/`key:([^`]+)`/g)].flatMap(([, id]) =>
+        id !== undefined && !keys.has(id) ? [`${page.id}: ${id}`] : [],
+      ),
     );
     expect(unknown).toEqual([]);
   });

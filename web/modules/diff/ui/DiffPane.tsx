@@ -147,7 +147,7 @@ function contentOf(file: FileDiffMetadata, isSince: boolean, full: boolean): "im
 /** A file's change: its header, and its lines, its picture, or why it has neither. */
 export function DiffPane() {
   const file = useStore((s) => currentFileOf(s));
-  const { diff, isSince } = useShownDiff(file);
+  const { diff, isSince } = useShownDiff(file ?? null);
   // Pierre throws on expandUnchanged for a partial diff, so only once the file's full text is in.
   const full = useStore((s) => (file ? s.fullFiles.has(file.name) && !file.isPartial : false));
   const style = useStore((s) => s.style);
@@ -157,7 +157,7 @@ export function DiffPane() {
   useDragSelection();
   useCopyPastScreen();
   useQuietingClicks();
-  const packages = usePackages(file, isSince);
+  const packages = usePackages(file ?? null, isSince);
 
   if (!file || !diff) return null;
   const content = packages.shown ? "packages" : contentOf(file, isSince, full);
@@ -248,7 +248,7 @@ function FileName({ file, isLineless }: { file: FileDiffMetadata; isLineless: bo
     <>
       <FilePath
         path={file.name}
-        previous={from && !isMoved && !isLineless ? basename(from) : undefined}
+        {...(from && !isMoved && !isLineless ? { previous: basename(from) } : {})}
         scope={scope}
       />
       {from ? (

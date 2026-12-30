@@ -57,57 +57,62 @@ export const browserConnectionEnvironment = (): ConnectionEnvironment => {
 };
 
 export class ConnectionService extends Disposable implements IConnectionService {
-  private readonly _didReturn = this._register(new Emitter<void>());
-  readonly onDidReturn = this._didReturn.event;
-  private readonly _didChangeStarting = this._register(new Emitter<void>());
-  readonly onDidChangeStarting = this._didChangeStarting.event;
-  private readonly _connection: Actor<typeof connectionMachine>;
+  private readonly didReturn = this.register(new Emitter<void>());
+  readonly onDidReturn = this.didReturn.event;
+  private readonly didChangeStarting = this.register(new Emitter<void>());
+  readonly onDidChangeStarting = this.didChangeStarting.event;
+  private readonly connection: Actor<typeof connectionMachine>;
 
   constructor(
     state: { get(): { updating: unknown }; set(patch: { unreachable: boolean }): void },
-    private readonly _environment: ConnectionEnvironment,
+    private readonly environment: ConnectionEnvironment,
   ) {
     super();
-    const { askEveryMs, startWaitMs } = _environment;
-    this._connection = createActor(
+    const { askEveryMs, startWaitMs } = environment;
+    this.connection = createActor(
       connectionMachine.provide({
-        actors: { ask: createAsyncLogic({ run: () => _environment.ask().catch(() => false) }) },
+        actors: { ask: createAsyncLogic({ run: () => environment.ask().catch(() => false) }) },
         guards: { isUpdating: () => !!state.get().updating },
         actions: {
           say: (isGone) => {
             state.set({ unreachable: isGone });
-            if (!isGone) this._didReturn.fire();
+            if (!isGone) this.didReturn.fire();
           },
         },
       }),
       { input: { askEveryMs, startWaitMs } },
     );
     let { starting } = this;
-    this._connection.subscribe(() => {
+    const subscription = this.connection.subscribe(() => {
       if (starting === this.starting) return;
       starting = this.starting;
-      this._didChangeStarting.fire();
+      this.didChangeStarting.fire();
     });
-    this._connection.start();
-    this._register(toDisposable(() => this._connection.stop()));
+    this.connection.start();
+    this.register(
+      toDisposable(() => {
+        subscription.unsubscribe();
+        this.connection.stop();
+      }),
+    );
   }
 
   get canStart() {
-    return this._environment.app !== null;
+    return this.environment.app !== null;
   }
 
   get starting(): Starting {
-    return this._connection.getSnapshot().value.start;
+    return this.connection.getSnapshot().value.start;
   }
 
   start() {
-    if (!this._environment.app) return;
-    this._connection.send({ type: "START" });
-    this._environment.open(this._environment.app);
+    if (!this.environment.app) return;
+    this.connection.send({ type: "START" });
+    this.environment.open(this.environment.app);
   }
 
   lost() {
-    this._connection.send({ type: "LOST" });
+    this.connection.send({ type: "LOST" });
   }
 }
 

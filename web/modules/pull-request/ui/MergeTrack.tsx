@@ -134,6 +134,7 @@ function Checks({ said, checks, annotations }: { said: ReactNode; checks: Check[
         <ul id={listId} hidden={!isOpen} className="mt-1">
           {sorted.map((c, i) => {
             const lines = annotations.filter((a) => a.check === c.name && a.level !== "notice");
+            const first = lines[0];
             return (
               // biome-ignore lint/suspicious/noArrayIndexKey: matrix jobs can share a name
               <li key={i} className="-mx-1.5 flex h-7 items-center gap-2 rounded-control px-1.5 hover:bg-hover">
@@ -151,11 +152,11 @@ function Checks({ said, checks, annotations }: { said: ReactNode; checks: Check[
                     className="shrink-0 text-ink-3 opacity-0 group-hover/check:opacity-100"
                   />
                 </a>
-                {lines.length ? (
+                {first ? (
                   <button
                     type="button"
                     className="shrink-0 text-caption text-ink-3 tabular-nums hover:text-ink hover:underline"
-                    onClick={() => navigation.openLocation({ path: lines[0].path, line: lines[0].start })}
+                    onClick={() => navigation.openLocation({ path: first.path, line: first.start })}
                   >
                     {counted(lines.length, "line")}
                   </button>

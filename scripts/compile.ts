@@ -146,7 +146,7 @@ async function linuxInContainer(target: Target, onLine?: (line: string) => void)
   const owner = `${process.getuid?.() ?? 0}:${process.getgid?.() ?? 0}`;
   const build = `apk add --no-cache musl-dev gcc g++ make perl pkgconf clang-dev >/dev/null && cargo build --release -p nit --target ${triple}; built=$?; chown -R ${owner} /src/crates/target/linux /usr/local/cargo/registry; exit $built`;
   // The crates cargo downloads, shared with this machine's own, so each build fetches only new ones.
-  const registry = join(process.env.CARGO_HOME ?? join(homedir(), ".cargo"), "registry");
+  const registry = join(process.env["CARGO_HOME"] ?? join(homedir(), ".cargo"), "registry");
   mkdirSync(registry, { recursive: true });
   // nit Pro's build-time settings go into the container as they are set here (license.rs).
   const licence = LICENCE_ENV.filter((v) => process.env[v]).flatMap((v) => ["-e", v]);

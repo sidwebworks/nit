@@ -37,16 +37,17 @@ export function startChoices(
     ...branchesOf(bases).map(
       (b): Choice => ({ target: b.name, group: "Branches", name: b.name, title: b.subject, at: b.at }),
     ),
-    ...commits.map(
-      (c): Choice => ({
+    ...commits.map((c): Choice => {
+      const change = sizes[c.sha];
+      return {
         target: c.sha,
         group: "Latest commits",
         name: shortSha(c.sha),
         title: c.subject,
         at: c.at,
-        change: sizes[c.sha],
-      }),
-    ),
+        ...(change ? { change } : {}),
+      };
+    }),
     ...waiting.map(
       (pr): Choice => ({
         target: String(pr.number),

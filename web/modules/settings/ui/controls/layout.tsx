@@ -112,7 +112,7 @@ export function About({
   mark = "info",
 }: {
   label: string;
-  doc?: string;
+  doc?: string | undefined;
   example?: ReactNode;
   /** `caution`: something to know first, in orange. `problem`: something wrong, in red. */
   mark?: keyof typeof MARKS;
@@ -144,30 +144,30 @@ export function About({
 
 type RowProps = {
   label: string;
-  doc?: string;
+  doc?: string | undefined;
   /** What is too long for the line under the name: said in a popover by it. */
-  more?: string;
+  more?: string | undefined;
   example?: ReactNode;
   /** The action the row is about, by id: its key, yours if you bound another, shows by the name. */
-  action?: string;
+  action?: string | undefined;
   /** A fact about the thing named, small and after the name: a version. */
-  meta?: string;
+  meta?: string | undefined;
   /** The setting's key in config.toml: shown on hover or focus, copied on click. */
-  configKey?: string;
+  configKey?: string | undefined;
   /** What config.toml has wrong for this setting: a red mark by the name, the words in its popover. */
-  error?: string;
+  error?: string | undefined;
   /**
    * What stays wrong until it is dealt with (a command you typed that nit won't take, an update that
    * failed): in red where the line under the name is, with Try again. A click that failed is a toast.
    */
-  failed?: { said: string; retry: () => void };
-  find?: string;
+  failed?: { said: string; retry: () => void } | undefined;
+  find?: string | undefined;
   hint?: ReactNode;
   /** The control is a field that takes the room there is. */
-  wide?: boolean;
-  changed?: boolean;
+  wide?: boolean | undefined;
+  changed?: boolean | undefined;
   /** While a promise it gives is under way, the button shows it. */
-  onReset?: () => unknown;
+  onReset?: (() => unknown) | undefined;
   children: ReactNode;
 };
 

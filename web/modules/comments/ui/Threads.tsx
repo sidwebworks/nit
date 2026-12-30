@@ -162,7 +162,7 @@ function ReviewThread({ thread }: { thread: Thread }) {
         ))}
         {/* While you write a reply the composer's own foot is the card's. */}
         {replies.isWriting ? null : (
-          <ThreadActions thread={thread} onCollapse={thread.resolved ? () => setOpen(false) : undefined} />
+          <ThreadActions thread={thread} {...(thread.resolved ? { onCollapse: () => setOpen(false) } : {})} />
         )}
       </MessageCard>
     </MessageSlot>

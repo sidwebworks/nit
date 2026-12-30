@@ -53,7 +53,7 @@ const lines = [
   "| Language | nit's own reading | Language server |",
   "|---|---|---|",
   ...rows.map((cells) => {
-    const [lang, ...rest] = cells;
+    const [lang = "", ...rest] = cells;
     const server = rest[rest.length - 1];
     const results = header.slice(1, -1).map((s, i) => [s, rest[i]] as const);
     const failing = results.filter(([, c]) => c !== "ok" && c !== "n/a").map(([s]) => SCENARIOS[s] ?? s);

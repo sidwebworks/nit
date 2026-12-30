@@ -129,9 +129,9 @@ async function send(
   const isSent = hasBody(method);
   return fetch(url, {
     method,
-    signal: options.signal,
+    ...(options.signal ? { signal: options.signal } : {}),
     headers: { ...(isSent ? { "content-type": "application/json" } : {}), ...options.headers },
-    body: isSent ? JSON.stringify(body ?? {}) : undefined,
+    ...(isSent ? { body: JSON.stringify(body ?? {}) } : {}),
   }).catch((error: unknown) => {
     rememberAsked(error, said(method, url));
     if (isUnreachable(error)) unreachable.fire();
@@ -141,7 +141,7 @@ async function send(
 
 /** A request as an error names it: which one, not which review it was about nor what it asked. */
 const said = (method: string, url: string) =>
-  `${method} ${url.split("?")[0].replace(/^\/api\/v1\/reviews\/[^/]+/, "/api/v1/reviews/*")}`;
+  `${method} ${(url.split("?")[0] ?? url).replace(/^\/api\/v1\/reviews\/[^/]+/, "/api/v1/reviews/*")}`;
 
 /** What an answer holds, or its refusal thrown. An empty answer (204) is `{}`. */
 async function request<T>(
@@ -265,7 +265,7 @@ async function operated<T>(url: string, body: unknown, onStep: (e: LoadEvent) =>
  * one holds up no other. `signal` drops it, on the server too.
  */
 const ask = <K extends keyof Ops>(op: K, input: Ops[K]["input"], signal?: AbortSignal) =>
-  events.request(op, input, { review: pageReview, signal });
+  events.request(op, input, { review: pageReview, ...(signal ? { signal } : {}) });
 
 /** A server of yours as the form writes it (`conf/languages.rs`'s `Entry`). */
 export type ServerEntry = {
@@ -444,11 +444,15 @@ export const api = {
   replyChanges: (id: string, at_: number) => textOf(`${at()}/drafts/${named(id)}/changes?${q({ at: at_ })}`),
   desk: () => request<Desk>("GET", `${at()}/desk`),
   answerAgent: (id: string, body: string) => keyed<Draft>(`${at()}/drafts/${named(id)}/replies`, { body }),
-  search: (query: string, regex: boolean, caseSensitive: boolean, after?: string) =>
-    ask("search.text", { q: query, regex, case: caseSensitive, after }) as Promise<SearchResult>,
+  search: (query: string, regex: boolean, caseSensitive: boolean, after?: string, signal?: AbortSignal) =>
+    ask(
+      "search.text",
+      { q: query, regex, case: caseSensitive, ...(after !== undefined ? { after } : {}) },
+      signal,
+    ) as Promise<SearchResult>,
   /** The lines the change removed from the base that hold the text: the search can't find them on disk. */
-  searchRemoved: (query: string, regex = false, caseSensitive = false) =>
-    ask("search.removed", { q: query, regex, case: caseSensitive }) as Promise<RemovedMatch[]>,
+  searchRemoved: (query: string, regex = false, caseSensitive = false, signal?: AbortSignal) =>
+    ask("search.removed", { q: query, regex, case: caseSensitive }, signal) as Promise<RemovedMatch[]>,
   saveTheme: (theme: unknown) => request<{ ok: true }>("PUT", `${at()}/settings/theme`, { theme }),
   /** The fields of the layout given; the server keeps the ones left out. */
   saveLayout: (layout: unknown) => request<{ ok: true }>("PATCH", `${at()}/settings/layout`, layout),
@@ -485,10 +489,15 @@ export const api = {
    * the load as the server takes it.
    */
   review: (hide: string[], have?: string, onStep?: (e: LoadEvent) => void) =>
-    events.request("review.load", { hide, have }, { review: pageReview, onProgress: onStep }) as Promise<ReviewData>,
+    events.request(
+      "review.load",
+      { hide, ...(have !== undefined ? { have } : {}) },
+      { review: pageReview, ...(onStep ? { onProgress: onStep } : {}) },
+    ) as Promise<ReviewData>,
   /** The parts of the review's patch, by its fingerprint, for the files at these places in its list: a patch too big to come with the list comes a few files at a time. */
   reviewParts: (rev: string, at_: number[]) => ask("review.parts", { rev, at: at_ }) as Promise<(string | null)[]>,
-  file: (path: string, prev?: string) => ask("file.read", { path, prev }) as Promise<FileContents>,
+  file: (path: string, prev?: string, signal?: AbortSignal) =>
+    ask("file.read", { path, ...(prev !== undefined ? { prev } : {}) }, signal) as Promise<FileContents>,
   saveDraft: (d: Draft) => request<Draft>("PUT", `${at()}/drafts/${named(d.id)}`, d),
   deleteDraft: (id: string) => request("DELETE", `${at()}/drafts/${named(id)}`),
   applySuggestion: (id: string) => keyed(`${at()}/drafts/${named(id)}/apply`),
@@ -559,31 +568,41 @@ export const api = {
   openPluginSource: (name: string, review?: string | null) =>
     request<{ ok: true }>("POST", `${at(review)}/plugins/${named(name)}/source`),
 
-  symbols: (path: string, prev?: string, includeOld = true) =>
-    ask("file.symbols", { path, prev, old: includeOld }) as Promise<{ new: Sym[] | null; old: Sym[] | null }>,
+  symbols: (path: string, prev?: string, includeOld = true, signal?: AbortSignal) =>
+    ask("file.symbols", { path, ...(prev !== undefined ? { prev } : {}), old: includeOld }, signal) as Promise<{
+      new: Sym[] | null;
+      old: Sym[] | null;
+    }>,
   /** How large a file is on each side, in bytes; null where it isn't. */
-  fileSizes: (path: string, prev?: string) =>
-    ask("file.sizes", { path, prev }) as Promise<{ old: number | null; new: number | null }>,
-  lockfile: (path: string, prev?: string) => ask("file.lockfile", { path, prev }) as Promise<LockfileChanges | null>,
+  fileSizes: (path: string, prev?: string, signal?: AbortSignal) =>
+    ask("file.sizes", { path, ...(prev !== undefined ? { prev } : {}) }, signal) as Promise<{
+      old: number | null;
+      new: number | null;
+    }>,
+  lockfile: (path: string, prev?: string, signal?: AbortSignal) =>
+    ask("file.lockfile", { path, ...(prev !== undefined ? { prev } : {}) }, signal) as Promise<LockfileChanges | null>,
   /** Every file git tracks here. */
   allFiles: () => ask("files.all", {}) as Promise<string[]>,
   /** `own`: the review's commits; false when it has none and these are the branch's latest. */
   commits: () => ask("commits.list", {}) as Promise<{ own: boolean; commits: Commit[] }>,
   commitSizes: () => ask("commits.sizes", {}) as Promise<Record<string, CommitSize>>,
-  commitPatch: (sha: string) => ask("commit.patch", { sha }) as Promise<string>,
+  commitPatch: (sha: string, signal?: AbortSignal) => ask("commit.patch", { sha }, signal) as Promise<string>,
   /** One commit, its message and what it changed; a commit never changes. */
-  commit: (sha: string) => ask("commit.get", { sha }) as Promise<{ commit: Commit; size: CommitSize }>,
-  blame: (path: string) => ask("file.blame", { path }) as Promise<Blame>,
+  commit: (sha: string, signal?: AbortSignal) =>
+    ask("commit.get", { sha }, signal) as Promise<{ commit: Commit; size: CommitSize }>,
+  blame: (path: string, signal?: AbortSignal) => ask("file.blame", { path }, signal) as Promise<Blame>,
   /** A file's owners, from the repository's CODEOWNERS file: no history is read. */
-  owners: (path: string) => ask("file.owners", { path }) as Promise<FileOwners>,
+  owners: (path: string, signal?: AbortSignal) => ask("file.owners", { path }, signal) as Promise<FileOwners>,
   /** Who knows a file: its owners, and who changed the lines the review touches and keeps the file. */
-  filePeople: (path: string) => ask("file.people", { path }) as Promise<FilePeople>,
+  filePeople: (path: string, signal?: AbortSignal) => ask("file.people", { path }, signal) as Promise<FilePeople>,
   /** The reviewers nit suggests, and why. */
-  suggestions: () => ask("people.suggested", {}) as Promise<Suggestions>,
+  suggestions: (signal?: AbortSignal) => ask("people.suggested", {}, signal) as Promise<Suggestions>,
   /** Who last changed each line of a file of the review, on both sides. */
-  lineAuthors: (path: string) => ask("file.lineAuthors", { path }) as Promise<LineAuthors>,
+  lineAuthors: (path: string, signal?: AbortSignal) =>
+    ask("file.lineAuthors", { path }, signal) as Promise<LineAuthors>,
   files: (query: string) => ask("files.find", { q: query }) as Promise<string[]>,
-  tokenDiff: (path: string) => ask("file.tokenDiff", { path }) as Promise<TokenDiff | null>,
+  tokenDiff: (path: string, signal?: AbortSignal) =>
+    ask("file.tokenDiff", { path }, signal) as Promise<TokenDiff | null>,
   impact: (signal?: AbortSignal) => ask("change.impact", {}, signal) as Promise<Impact>,
   /** How much the change asks of its reviewer (`server/rating.rs`). */
   rating: (signal?: AbortSignal) => ask("change.rating", {}, signal) as Promise<Rating>,
@@ -591,8 +610,8 @@ export const api = {
   introduced: () => ask("change.introduced", {}) as Promise<Introduced>,
   merge: (signal?: AbortSignal) => ask("change.merge", {}, signal) as Promise<MergeCheck>,
   conflicts: () => request<Conflicts>("GET", `${at()}/conflicts`),
-  stagedFile: (path: string) => ask("conflict.staged", { path }) as Promise<StagedFile>,
-  conflictFile: (path: string) => ask("conflict.file", { path }) as Promise<ConflictFile>,
+  stagedFile: (path: string, signal?: AbortSignal) => ask("conflict.staged", { path }, signal) as Promise<StagedFile>,
+  conflictFile: (path: string, signal?: AbortSignal) => ask("conflict.file", { path }, signal) as Promise<ConflictFile>,
   /** Writes a path's result, or takes a side or deletes it, and stages it. */
   resolveConflict: (body: { path: string; seen: string; text?: string; take?: "ours" | "theirs" | "delete" }) =>
     keyed<{ ok: true }>(`${at()}/conflicts/resolve`, body),
@@ -617,7 +636,7 @@ export const api = {
   outside: (id: number) => ask("code.outside", { id }) as Promise<OutsideSource>,
   /** A package's card from its registry (npm, crates.io, Go's proxy, PyPI); asked on ⌘-click only. */
   packageInfo: (eco: string, name: string, spec = "") =>
-    ask("package.info", { eco, name, spec: spec || undefined }) as Promise<PackageInfo>,
+    ask("package.info", { eco, name, ...(spec ? { spec } : {}) }) as Promise<PackageInfo>,
   hover: (place: At, col: number, signal?: AbortSignal) =>
     asked(ask("code.hover", { ...place, col }, signal) as Promise<Hover>),
   /** Installs the checkout's own packages (no install scripts) and restarts the TypeScript server. */

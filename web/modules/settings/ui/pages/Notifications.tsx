@@ -49,7 +49,10 @@ function ReachAction({
       (e) => ({ shown: false, why: reasonOf(e) }),
     );
     if (!answer.shown)
-      notifications.error("The test notification didn't show", { why: answer.why, again: () => void test() });
+      notifications.error("The test notification didn't show", {
+        ...(answer.why !== undefined ? { why: answer.why } : {}),
+        again: () => void test(),
+      });
     void onDone();
   };
   if (reach === "denied" && mac)

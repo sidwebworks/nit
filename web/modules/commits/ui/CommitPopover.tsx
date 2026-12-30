@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { type CSSProperties, useEffect, useRef } from "react";
+import { type CSSProperties, useEffect, useEffectEvent, useRef } from "react";
 import { createPortal } from "react-dom";
 import { useShowCommit } from "~/modules/launchpad/open-other";
 import { ago } from "~/shared/lib/date";
@@ -27,25 +27,31 @@ export function CommitPopover({ sha, anchor, onClose }: { sha: string; anchor: P
   const ref = useRef<HTMLDivElement>(null);
   const query = useQuery(commitQuery(sha));
   const { opening, isListed, show } = useShowCommit();
+  const close = useEffectEvent(onClose);
+
+  useEffect(() => {
+    ref.current?.focus();
+  }, []);
 
   useEffect(() => {
     const outside = (e: PointerEvent) => {
-      if (!ref.current?.contains(e.target as Node)) onClose();
+      if (!ref.current?.contains(e.target as Node)) close();
     };
     const key = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       e.stopPropagation();
-      onClose();
+      close();
     };
+    const resize = () => close();
     document.addEventListener("pointerdown", outside, true);
     document.addEventListener("keydown", key, true);
-    window.addEventListener("resize", onClose);
+    window.addEventListener("resize", resize);
     return () => {
       document.removeEventListener("pointerdown", outside, true);
       document.removeEventListener("keydown", key, true);
-      window.removeEventListener("resize", onClose);
+      window.removeEventListener("resize", resize);
     };
-  }, [onClose]);
+  }, []);
 
   const above = anchor.top > window.innerHeight / 2;
   const width = Math.min(WIDTH, window.innerWidth - MARGIN * 2);
@@ -63,7 +69,9 @@ export function CommitPopover({ sha, anchor, onClose }: { sha: string; anchor: P
   return createPortal(
     <div
       ref={ref}
+      data-modal
       role="dialog"
+      tabIndex={-1}
       aria-label={`Commit ${shortSha(sha)}`}
       className="fixed z-50 flex flex-col overflow-hidden rounded-card bg-overlay text-body text-ink shadow-pop outline-none pop"
       style={style}

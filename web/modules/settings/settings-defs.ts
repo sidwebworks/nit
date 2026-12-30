@@ -334,7 +334,12 @@ export const ASIDE = [
 ] as const;
 
 const hide = (n: { key: keyof Prefs; config: string; label: string; doc?: string }) =>
-  pref(n.key, `diff.hide.${n.config}`, { label: n.label, doc: n.doc, find: "hide leave out noise", control: SWITCH });
+  pref(n.key, `diff.hide.${n.config}`, {
+    label: n.label,
+    ...(n.doc !== undefined ? { doc: n.doc } : {}),
+    find: "hide leave out noise",
+    control: SWITCH,
+  });
 export const LEAVE_OUT: { id: string; def: Def }[] = NOISE.map((n) => ({ id: n.id, def: hide(n) }));
 export const SET_ASIDE: { config: string; def: Def }[] = ASIDE.map((a) => ({ config: a.config, def: hide(a) }));
 

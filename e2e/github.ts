@@ -122,20 +122,22 @@ export async function startGitHub(): Promise<FakeGitHub> {
     if (query.trimStart().startsWith("mutation")) {
       const name = query.match(/(\w+)\(input/)?.[1] ?? "unknown";
       if (name === "addPullRequestReviewThread") {
-        const input = variables.input as {
-          path: string;
-          line?: number;
-          side?: "LEFT" | "RIGHT";
-          startLine?: number;
-          body: string;
-          subjectType?: string;
+        const { input } = variables as {
+          input: {
+            path: string;
+            line?: number;
+            side?: "LEFT" | "RIGHT";
+            startLine?: number;
+            body: string;
+            subjectType?: string;
+          };
         };
         state.threads.push({
           id: `posted-${++made}`,
           path: input.path,
           line: input.line ?? null,
-          side: input.side,
-          startLine: input.startLine,
+          ...(input.side !== undefined ? { side: input.side } : {}),
+          ...(input.startLine !== undefined ? { startLine: input.startLine } : {}),
           body: input.body,
           author: "me",
           file: input.subjectType === "FILE",
@@ -153,7 +155,8 @@ export async function startGitHub(): Promise<FakeGitHub> {
         state.reviews.push({ event, body: body ?? null });
         return { data: { submitPullRequestReview: { pullRequestReview: { url: reviewUrl() } } } };
       }
-      return { data: { [name]: { thread: { id: variables.id }, comment: { id: "c" } } } };
+      const { id } = variables;
+      return { data: { [name]: { thread: { id }, comment: { id: "c" } } } };
     }
     if (query.includes("states: PENDING")) return pr({ reviews: { nodes: [] } });
     if (query.includes("viewerViewedState"))

@@ -74,7 +74,7 @@ function setUp(search = "") {
   const review = {
     openFile: (index: number) => {
       opened.push(index);
-      steps.push(`open ${store.get().files[index].name}`);
+      steps.push(`open ${store.get().files[index]?.name}`);
       store.set({ current: index, page: "files" });
     },
     showWholeFile: async (path: string) => {

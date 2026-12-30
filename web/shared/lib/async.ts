@@ -44,14 +44,14 @@ export function retryEachFrame(attempt: () => boolean, maxFrames: number): IDisp
 
 /** Runs `run` for each of `items` in their order, at most `atOnce` at a time, and ends when all have. */
 export async function eachOf<T>(items: readonly T[], atOnce: number, run: (item: T) => Promise<unknown>) {
-  const left = [...items];
-  const next = async (): Promise<void> => {
-    const item = left.shift();
-    if (item === undefined) return;
-    await run(item);
-    return next();
+  const remaining = items[Symbol.iterator]();
+  const worker = async (): Promise<void> => {
+    for (let pulled = remaining.next(); !pulled.done; pulled = remaining.next()) {
+      await run(pulled.value);
+    }
   };
-  await Promise.all(Array.from({ length: Math.min(atOnce, left.length) }, next));
+  const workers = Math.min(Math.max(0, Math.floor(atOnce)), items.length);
+  await Promise.all(Array.from({ length: workers }, worker));
 }
 
 /** How many frames in a row nothing moves before a follower rests: a late redraw is a frame or two behind. */
@@ -127,28 +127,28 @@ export function runWhenIdle(run: () => void): IDisposable {
  * often it is asked, `run` happens once, `delayMs` after the last ask.
  */
 export class RunOnceScheduler implements IDisposable {
-  private _handle: ReturnType<typeof setTimeout> | undefined;
+  private handle: ReturnType<typeof setTimeout> | undefined;
 
   constructor(
-    private readonly _run: () => void,
-    private readonly _delayMs: number,
+    private readonly run: () => void,
+    private readonly delayMs: number,
   ) {}
 
   get isScheduled() {
-    return this._handle !== undefined;
+    return this.handle !== undefined;
   }
 
-  schedule(delayMs = this._delayMs) {
+  schedule(delayMs = this.delayMs) {
     this.cancel();
-    this._handle = setTimeout(() => {
-      this._handle = undefined;
-      this._run();
+    this.handle = setTimeout(() => {
+      this.handle = undefined;
+      this.run();
     }, delayMs);
   }
 
   cancel() {
-    clearTimeout(this._handle);
-    this._handle = undefined;
+    clearTimeout(this.handle);
+    this.handle = undefined;
   }
 
   dispose() {

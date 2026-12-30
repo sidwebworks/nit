@@ -14,7 +14,8 @@ const beingWritten = (page: Page) => page.getByRole("group", { name: "Comment dr
 
 const scroller = (page: Page) =>
   page.evaluate(() => {
-    const s = document.querySelector("[data-diff-scroll]")!;
+    const s = document.querySelector("[data-diff-scroll]");
+    if (!s) throw new Error("the diff scroller is missing");
     const box = s.getBoundingClientRect();
     return { top: s.scrollTop, height: s.clientHeight, from: box.top, to: box.bottom };
   });
@@ -60,7 +61,8 @@ test("Space and Page Down page the diff too, and ↓ goes on from the code you p
   // The line ↓ lands on is in sight: the diff didn't go back up to where the cursor was before.
   const line = page.locator("[data-additions] [data-line][data-selected-line]");
   await expect(line).toBeVisible();
-  const box = (await line.boundingBox())!;
+  const box = await line.boundingBox();
+  if (!box) throw new Error("the selected line has no box");
   const view = await scroller(page);
   expect(box.y).toBeGreaterThan(view.from);
   expect(box.y + box.height).toBeLessThan(view.to);
@@ -139,7 +141,8 @@ test("lines added above what you read leave it where it was on screen, though th
 async function composerInView(page: Page) {
   const composer = page.getByRole("textbox", { name: "Comment" });
   await expect(composer).toBeVisible();
-  const box = (await composer.boundingBox())!;
+  const box = await composer.boundingBox();
+  if (!box) throw new Error("the composer has no box");
   const view = await scroller(page);
   return box.y > view.from && box.y + box.height < view.to;
 }
@@ -155,15 +158,17 @@ test("after scrolling with the mouse, c comments on the line under the pointer, 
   await page.mouse.wheel(0, 2000);
   await expect.poll(top).toBe(2000);
   const under = await page.evaluate(
-    ([x, y]) => {
-      const rows = document.querySelector("diffs-container")!.shadowRoot!.querySelectorAll<HTMLElement>("[data-line]");
+    ({ x, y }) => {
+      const diff = document.querySelector("diffs-container");
+      const rows = diff?.shadowRoot?.querySelectorAll<HTMLElement>("[data-line]");
+      if (!rows) throw new Error("the diff rows are missing");
       const row = [...rows].find((r) => {
         const box = r.getBoundingClientRect();
-        return x! >= box.left && x! <= box.right && y! >= box.top && y! < box.bottom;
+        return x >= box.left && x <= box.right && y >= box.top && y < box.bottom;
       });
-      return row?.dataset.line ?? null;
+      return row?.getAttribute("data-line") ?? null;
     },
-    [900, from + height / 2],
+    { x: 900, y: from + height / 2 },
   );
   await page.keyboard.press("c");
   expect(await composerInView(page)).toBe(true);
@@ -220,14 +225,20 @@ test("Settings puts the minimap and sticky scroll away, and the diff gets its sc
   const minimap = page.locator("[data-minimap]");
   const pinned = page.locator(".sticky-scope");
   const scrollbar = () =>
-    page.evaluate(() => getComputedStyle(document.querySelector("[data-diff-scroll]")!).scrollbarWidth);
+    page.evaluate(() => {
+      const scroll = document.querySelector("[data-diff-scroll]");
+      if (!scroll) throw new Error("the diff scroller is missing");
+      return getComputedStyle(scroll).scrollbarWidth;
+    });
   const openInsidePay = async () => {
     await page.goto(`${review}?file=pay.ts`);
     await page.getByRole("button", { name: "More for this file" }).click();
     await page.getByRole("menuitem", { name: /Show the whole file/ }).click();
     await expect(newLine(page, 1)).toBeVisible();
     await page.evaluate(() => {
-      document.querySelector("[data-diff-scroll]")!.scrollTop = 2_000;
+      const scroll = document.querySelector("[data-diff-scroll]");
+      if (!scroll) throw new Error("the diff scroller is missing");
+      scroll.scrollTop = 2_000;
       return null;
     });
   };

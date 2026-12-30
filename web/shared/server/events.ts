@@ -18,6 +18,8 @@ export type Subscriber = {
   onSubscribed?(resumed: boolean): void;
   /** The topic was ended with a problem that won't pass: it isn't subscribed to again. */
   onEnded?(problem: Problem): void;
+  /** The connection was disposed: nothing more will come for this subscription. */
+  onDisposed?(): void;
 };
 
 export type RequestOptions = {
@@ -86,6 +88,124 @@ type Asking = {
 
 const FIRST_RETRY_MS = 500;
 const MAX_RETRY_MS = 5000;
+const CLOSED_MESSAGE = "nit's connection to this page closed.";
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const isProblem = (value: unknown): value is Problem => {
+  if (!isRecord(value)) return false;
+  if (
+    typeof value["type"] !== "string" ||
+    typeof value["title"] !== "string" ||
+    typeof value["status"] !== "number" ||
+    typeof value["detail"] !== "string" ||
+    typeof value["code"] !== "string" ||
+    typeof value["isTransient"] !== "boolean"
+  ) {
+    return false;
+  }
+  const locked = value["locked"];
+  if (locked !== undefined && !(isRecord(locked) && typeof locked["locked"] === "string")) return false;
+  const signedOut = value["signedOut"];
+  if (signedOut !== undefined && typeof signedOut !== "boolean") return false;
+  return true;
+};
+
+type Step = Extract<ServerFrame, { type: "progress" }>["step"];
+
+const isStep = (value: unknown): value is Step =>
+  isRecord(value) &&
+  (value["start"] === undefined || typeof value["start"] === "string") &&
+  (value["done"] === undefined || typeof value["done"] === "string") &&
+  (value["detail"] === undefined || typeof value["detail"] === "string") &&
+  (value["ms"] === undefined || typeof value["ms"] === "number");
+
+const isOperation = (value: unknown): value is Operation => {
+  if (!isRecord(value)) return false;
+  const id = value["id"];
+  const kind = value["kind"];
+  const state = value["state"];
+  const steps = value["steps"];
+  const result = value["result"];
+  const problem = value["problem"];
+  return (
+    typeof id === "string" &&
+    typeof kind === "string" &&
+    (state === "running" || state === "succeeded" || state === "failed") &&
+    Array.isArray(steps) &&
+    steps.every(isStep) &&
+    (result === null || isRecord(result)) &&
+    (problem === null || isProblem(problem)) &&
+    typeof value["createdAt"] === "number" &&
+    typeof value["updatedAt"] === "number"
+  );
+};
+
+/** Reads one frame from the socket, or null when it is malformed and must be ignored. */
+const decodeServerFrame = (data: unknown): ServerFrame | null => {
+  if (typeof data !== "string") return null;
+  let value: unknown;
+  try {
+    value = JSON.parse(data);
+  } catch {
+    return null;
+  }
+  if (!isRecord(value)) return null;
+  const type = value["type"];
+  if (typeof type !== "string") return null;
+  switch (type) {
+    case "subscribed": {
+      const topic = value["topic"];
+      const resumed = value["resumed"];
+      if (typeof topic !== "string" || typeof resumed !== "boolean") return null;
+      return { type: "subscribed", topic, resumed };
+    }
+    case "event": {
+      const topic = value["topic"];
+      const cursor = value["cursor"];
+      const event = value["event"];
+      if (typeof topic !== "string" || typeof cursor !== "string") return null;
+      if (!isRecord(event)) return null;
+      const eventType = event["type"];
+      if (typeof eventType !== "string") return null;
+      if (eventType === "operation" && !isOperation(event["operation"])) return null;
+      return {
+        type: "event",
+        topic,
+        cursor,
+        event: event as Extract<ServerFrame, { type: "event" }>["event"],
+      };
+    }
+    case "ended": {
+      const topic = value["topic"];
+      if (typeof topic !== "string") return null;
+      const problem = value["problem"];
+      if (problem === undefined) return { type: "ended", topic };
+      if (!isProblem(problem)) return null;
+      return { type: "ended", topic, problem };
+    }
+    case "progress": {
+      const id = value["id"];
+      const step = value["step"];
+      if (typeof id !== "number" || !isStep(step)) return null;
+      return { type: "progress", id, step };
+    }
+    case "result": {
+      const id = value["id"];
+      if (typeof id !== "number" || !("output" in value)) return null;
+      return { type: "result", id, output: value["output"] };
+    }
+    case "problem": {
+      const id = value["id"];
+      const problem = value["problem"];
+      if (typeof id !== "number" || !isProblem(problem)) return null;
+      return { type: "problem", id, problem };
+    }
+    default:
+      return null;
+  }
+};
 
 /**
  * The page's one connection to nit's server (`/api/v1/events`): topics it hears, typed requests it
@@ -94,39 +214,39 @@ const MAX_RETRY_MS = 5000;
  * and requests without an answer are sent again: they read and change nothing.
  */
 export class Events implements IDisposable {
-  private _actor: Actor<typeof socketMachine> | null = null;
-  /** Sends a frame while the socket is open; null otherwise. */
-  private _send: ((frame: ClientFrame) => void) | null = null;
-  private readonly _topics = new Map<string, Heard>();
-  private readonly _asking = new Map<number, Asking>();
-  private _lastId = 0;
-  private _presence: PresenceSource | null = null;
+  private actor: Actor<typeof socketMachine> | null = null;
+  /** Sends a frame while the socket is open, false when the socket refused it; null otherwise. */
+  private sendFrame: ((frame: ClientFrame) => boolean) | null = null;
+  private readonly topics = new Map<string, Heard>();
+  private readonly asking = new Map<number, Asking>();
+  private lastId = 0;
+  private presence: PresenceSource | null = null;
   /** The presence last said on this socket, so the same one isn't said twice. */
-  private _saidPresence = "";
-  private readonly _writing = new Map<string, string[]>();
-  private readonly _didClose = new Emitter<void>();
+  private saidPresence = "";
+  private readonly writing = new Map<string, string[]>();
+  private readonly didClose = new Emitter<void>();
   /** The socket closed, or couldn't open: nit may be gone. */
-  readonly onDidClose = this._didClose.event;
+  readonly onDidClose = this.didClose.event;
 
-  constructor(private readonly _environment: EventsEnvironment) {}
+  constructor(private readonly environment: EventsEnvironment) {}
 
   /** Hears `topic` until the result is disposed. One subscription is kept for every subscriber of a topic. */
   subscribe(topic: string, subscriber: Subscriber): IDisposable {
-    let heard = this._topics.get(topic);
+    let heard = this.topics.get(topic);
     if (!heard) {
       heard = { subscribers: new Set(), cursor: undefined, sentAfter: false, retryMs: FIRST_RETRY_MS, again: null };
-      this._topics.set(topic, heard);
-      this._subscribe(topic, heard);
+      this.topics.set(topic, heard);
+      this.subscribeTopic(topic, heard);
     }
     const kept = heard;
     kept.subscribers.add(subscriber);
-    this._connect();
+    this.connect();
     return toDisposable(() => {
       if (!kept.subscribers.delete(subscriber) || kept.subscribers.size) return;
       kept.again?.dispose();
-      if (this._topics.get(topic) !== kept) return;
-      this._topics.delete(topic);
-      this._send?.({ type: "unsubscribe", topic });
+      if (this.topics.get(topic) !== kept) return;
+      this.topics.delete(topic);
+      this.sendFrame?.({ type: "unsubscribe", topic });
     });
   }
 
@@ -140,12 +260,12 @@ export class Events implements IDisposable {
   request<K extends keyof Ops>(op: K, input: Ops[K]["input"], options: RequestOptions = {}): Promise<Ops[K]["output"]> {
     const { review, signal, onProgress } = options;
     if (signal?.aborted) return Promise.reject(signal.reason);
-    const id = ++this._lastId;
+    const id = ++this.lastId;
     const frame: Asking["frame"] = { type: "request", id, op: String(op), ...(review ? { review } : {}), input };
     return new Promise((resolve, reject) => {
       const drop = () => {
-        if (!this._asking.delete(id)) return;
-        this._send?.({ type: "cancel", id });
+        if (!this.asking.delete(id)) return;
+        this.sendFrame?.({ type: "cancel", id });
         reject(signal?.reason);
       };
       const stopHearing = () => signal?.removeEventListener("abort", drop);
@@ -153,7 +273,7 @@ export class Events implements IDisposable {
       const asking: Asking = {
         op: String(op),
         frame,
-        onProgress,
+        ...(onProgress ? { onProgress } : {}),
         isSent: false,
         resolve: (output) => {
           stopHearing();
@@ -164,12 +284,18 @@ export class Events implements IDisposable {
           reject(error);
         },
       };
-      this._asking.set(id, asking);
-      const wasStarted = this._actor !== null;
-      this._connect();
+      this.asking.set(id, asking);
+      const wasStarted = this.actor !== null;
+      this.connect();
       // Waiting to try again: a question is reason enough to try now.
-      if (!this._send) return void (wasStarted && this._actor?.send({ type: "RETRY" }));
-      this._send(frame);
+      if (!this.sendFrame) return void (wasStarted && this.actor?.send({ type: "RETRY" }));
+      if (!this.sendFrame(frame)) {
+        this.asking.delete(id);
+        const error = new NotConnected();
+        rememberAsked(error, asking.op);
+        asking.reject(error);
+        return;
+      }
       asking.isSent = true;
     });
   }
@@ -199,6 +325,10 @@ export class Events implements IDisposable {
             store.dispose();
             reject(problemError(problem, asked));
           },
+          onDisposed: () => {
+            store.dispose();
+            reject(new Error(CLOSED_MESSAGE));
+          },
         }),
       );
     });
@@ -206,57 +336,64 @@ export class Events implements IDisposable {
 
   /** Says whether the page is seen and in front: now, on every change, and on every reconnect. */
   tellPresence(source: PresenceSource): IDisposable {
-    this._presence = source;
-    const changes = source.onChange(() => this._sayPresence());
-    this._connect();
-    this._sayPresence();
+    this.presence = source;
+    const changes = source.onChange(() => this.sayPresence());
+    this.connect();
+    this.sayPresence();
     return toDisposable(() => {
       changes.dispose();
-      if (this._presence === source) this._presence = null;
+      if (this.presence === source) this.presence = null;
     });
   }
 
   /** The drafts being written in `review`'s page, for your coding agent: said now, and again after a reconnect. */
   tellWriting(review: string, drafts: string[]) {
-    if (drafts.length) this._writing.set(review, drafts);
-    else this._writing.delete(review);
-    this._connect();
-    this._send?.({ type: "writing", review, drafts });
+    if (drafts.length) this.writing.set(review, drafts);
+    else this.writing.delete(review);
+    this.connect();
+    this.sendFrame?.({ type: "writing", review, drafts });
   }
 
-  /** Closes the connection; what is still asked is rejected. A later use opens a new one. */
+  /** Closes the connection; what is still asked or followed is rejected. A later use opens a new one. */
   dispose() {
-    this._actor?.stop();
-    this._actor = null;
-    this._send = null;
-    for (const heard of this._topics.values()) heard.again?.dispose();
-    this._topics.clear();
-    const asking = [...this._asking.values()];
-    this._asking.clear();
-    for (const a of asking) a.reject(new Error("nit's connection to this page closed."));
-    this._writing.clear();
-    this._presence = null;
+    this.actor?.stop();
+    this.actor = null;
+    this.sendFrame = null;
+    const heardTopics = [...this.topics.values()];
+    this.topics.clear();
+    for (const heard of heardTopics) {
+      heard.again?.dispose();
+      heard.again = null;
+      const subscribers = [...heard.subscribers];
+      heard.subscribers.clear();
+      for (const subscriber of subscribers) subscriber.onDisposed?.();
+    }
+    const pending = [...this.asking.values()];
+    this.asking.clear();
+    for (const a of pending) a.reject(new Error(CLOSED_MESSAGE));
+    this.writing.clear();
+    this.presence = null;
   }
 
-  private _connect() {
-    if (this._actor) return;
-    this._actor = createActor(
+  private connect() {
+    if (this.actor) return;
+    this.actor = createActor(
       socketMachine.provide({
         actors: {
-          socket: createCallbackLogic<EventObject, undefined, SocketSaid>(({ sendBack }) => this._open(sendBack)),
+          socket: createCallbackLogic<EventObject, undefined, SocketSaid>(({ sendBack }) => this.open(sendBack)),
         },
       }),
     ).start();
   }
 
   /** Opens a socket and says when it opens and closes; the result closes it. */
-  private _open(say: (event: SocketSaid) => void) {
+  private open(say: (event: SocketSaid) => void) {
     let socket: EventSocket;
     try {
-      socket = this._environment.openSocket();
+      socket = this.environment.openSocket();
     } catch {
-      this._refuseUnsent();
-      this._didClose.fire();
+      this.refuseUnsent();
+      this.didClose.fire();
       say({ type: "CLOSED" });
       return noop;
     }
@@ -264,8 +401,8 @@ export class Events implements IDisposable {
     const lost = () => {
       if (!isOpen) return;
       isOpen = false;
-      this._send = null;
-      for (const heard of this._topics.values()) {
+      this.sendFrame = null;
+      for (const heard of this.topics.values()) {
         heard.again?.dispose();
         heard.again = null;
       }
@@ -273,68 +410,84 @@ export class Events implements IDisposable {
     socket.onopen = () => {
       isOpen = true;
       say({ type: "OPENED" });
-      const send = (frame: ClientFrame) => socket.send(JSON.stringify(frame));
-      this._send = send;
-      this._saidPresence = "";
-      this._sayPresence();
-      for (const [review, drafts] of this._writing) send({ type: "writing", review, drafts });
-      for (const [topic, heard] of this._topics) this._subscribe(topic, heard);
-      for (const asking of this._asking.values()) {
-        send(asking.frame);
-        asking.isSent = true;
+      const send = (frame: ClientFrame): boolean => {
+        try {
+          socket.send(JSON.stringify(frame));
+          return true;
+        } catch {
+          return false;
+        }
+      };
+      this.sendFrame = send;
+      this.saidPresence = "";
+      this.sayPresence();
+      for (const [review, drafts] of this.writing) send({ type: "writing", review, drafts });
+      for (const [topic, heard] of this.topics) this.subscribeTopic(topic, heard);
+      for (const asking of [...this.asking.values()]) {
+        if (send(asking.frame)) asking.isSent = true;
+        else {
+          this.asking.delete(asking.frame.id);
+          const error = new NotConnected();
+          rememberAsked(error, asking.op);
+          asking.reject(error);
+        }
       }
     };
-    socket.onmessage = (message) => this._receive(JSON.parse(message.data as string) as ServerFrame);
+    socket.onmessage = (message) => {
+      const frame = decodeServerFrame(message.data);
+      if (frame) this.receive(frame);
+    };
     socket.onclose = () => {
-      if (!isOpen) this._refuseUnsent();
+      if (!isOpen) this.refuseUnsent();
       lost();
-      this._didClose.fire();
+      this.didClose.fire();
       say({ type: "CLOSED" });
     };
     return () => {
-      socket.onclose = null;
+      socket.onopen = null;
       socket.onmessage = null;
+      socket.onclose = null;
       lost();
       socket.close();
     };
   }
 
   /** The socket didn't open: what was never sent fails, as a request to a gone server does. */
-  private _refuseUnsent() {
-    for (const [id, asking] of this._asking) {
+  private refuseUnsent() {
+    for (const [id, asking] of this.asking) {
       if (asking.isSent) continue;
-      this._asking.delete(id);
+      this.asking.delete(id);
       const error = new NotConnected();
       rememberAsked(error, asking.op);
       asking.reject(error);
     }
   }
 
-  private _subscribe(topic: string, heard: Heard) {
-    if (!this._send) return;
+  private subscribeTopic(topic: string, heard: Heard) {
+    if (!this.sendFrame) return;
     heard.sentAfter = heard.cursor !== undefined;
-    this._send({ type: "subscribe", topic, ...(heard.cursor !== undefined ? { after: heard.cursor } : {}) });
+    this.sendFrame({ type: "subscribe", topic, ...(heard.cursor !== undefined ? { after: heard.cursor } : {}) });
   }
 
-  private _sayPresence() {
-    if (!this._presence || !this._send) return;
-    const presence = this._presence.now();
+  private sayPresence() {
+    if (!this.presence || !this.sendFrame) return;
+    const presence = this.presence.now();
     const said = `${presence.visible}${presence.focused}`;
-    if (said === this._saidPresence) return;
-    this._saidPresence = said;
-    this._send({ type: "presence", ...presence });
+    if (said === this.saidPresence) return;
+    this.saidPresence = said;
+    this.sendFrame({ type: "presence", ...presence });
   }
 
-  private _receive(frame: ServerFrame) {
+  private receive(frame: ServerFrame) {
     switch (frame.type) {
       case "subscribed": {
-        const heard = this._topics.get(frame.topic);
+        const heard = this.topics.get(frame.topic);
         const resumed = frame.resumed && !!heard?.sentAfter;
         for (const subscriber of [...(heard?.subscribers ?? [])]) subscriber.onSubscribed?.(resumed);
         return;
       }
       case "event": {
-        const heard = this._topics.get(frame.topic);
+        const heard = this.topics.get(frame.topic);
         if (!heard) return;
         heard.cursor = frame.cursor;
         heard.retryMs = FIRST_RETRY_MS;
@@ -342,14 +495,14 @@ export class Events implements IDisposable {
         return;
       }
       case "ended":
-        return this._ended(frame.topic, frame.problem);
+        return this.ended(frame.topic, frame.problem);
       case "progress":
-        return this._asking.get(frame.id)?.onProgress?.(frame.step);
+        return this.asking.get(frame.id)?.onProgress?.(frame.step);
       case "result":
       case "problem": {
-        const asking = this._asking.get(frame.id);
+        const asking = this.asking.get(frame.id);
         if (!asking) return;
-        this._asking.delete(frame.id);
+        this.asking.delete(frame.id);
         if (frame.type === "result") asking.resolve(frame.output);
         else asking.reject(problemError(frame.problem, asking.op));
         return;
@@ -360,8 +513,8 @@ export class Events implements IDisposable {
   }
 
   /** A topic the server stopped: subscribed to again after a pause (that reopens a review), unless it was refused for good. */
-  private _ended(topic: string, problem: Problem | undefined) {
-    const heard = this._topics.get(topic);
+  private ended(topic: string, problem: Problem | undefined) {
+    const heard = this.topics.get(topic);
     if (!heard) return;
     if (problem && !problem.isTransient) {
       for (const subscriber of [...heard.subscribers]) subscriber.onEnded?.(problem);
@@ -370,7 +523,7 @@ export class Events implements IDisposable {
     heard.again?.dispose();
     heard.again = disposableTimeout(() => {
       heard.again = null;
-      if (this._topics.get(topic) === heard) this._subscribe(topic, heard);
+      if (this.topics.get(topic) === heard) this.subscribeTopic(topic, heard);
     }, heard.retryMs);
     heard.retryMs = Math.min(heard.retryMs * 2, MAX_RETRY_MS);
   }

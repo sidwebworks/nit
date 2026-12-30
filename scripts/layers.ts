@@ -90,6 +90,8 @@ function violations(file: string): string[] {
       if (/^export\b.*\bfrom\s+["'][.~]/.test(code)) found.push(`${at}: passed on from another file: import it from there`);
       if (OLD_QUERY.test(code)) found.push(`${at}: deprecated by TanStack Query: queryClient.query()`);
       if (/^(export\s+)?let\s/.test(code)) found.push(`${at}: a module-level let`);
+      if (/\b(?:private|protected)\s+(?:readonly\s+)?(?:async\s+)?(?:get\s+|set\s+)?_[A-Za-z0-9]/.test(code))
+        found.push(`${at}: private/protected member starts with _`);
       const quoted = /\bfrom\s+["']([.~]\/?[^"']*)["']|\bimport\s*\(\s*["']([.~]\/?[^"']*)["']/.exec(code);
       const target = quoted?.[1] ?? quoted?.[2];
       if (!target) return;
@@ -130,13 +132,14 @@ function crateViolations(): string[] {
   return readdirSync(crates).flatMap((name) => {
     const manifest = join(crates, name, "Cargo.toml");
     if (name === "target" || !statSync(join(crates, name)).isDirectory()) return [];
-    if (!(name in CRATE_RANK)) return [`crates/${name}: not in scripts/layers.ts's CRATE_RANK`];
+    const rank = CRATE_RANK[name];
+    if (rank === undefined) return [`crates/${name}: not in scripts/layers.ts's CRATE_RANK`];
     return readFileSync(manifest, "utf8")
       .split("\n")
       .flatMap((line, index) => {
         const dep = /^(nit(-[a-z]+)?)\s*[.=]/.exec(line)?.[1];
         if (!dep) return [];
-        const isUp = (CRATE_RANK[dep] ?? Infinity) >= CRATE_RANK[name];
+        const isUp = (CRATE_RANK[dep] ?? Infinity) >= rank;
         return isUp ? [`crates/${name}/Cargo.toml:${index + 1}: ${name} depends on ${dep}, which isn't below it`] : [];
       });
   });
@@ -175,13 +178,13 @@ const binary = join(crates, "nit", "src");
 
 /** A file's part: `daemon` for daemon.rs and daemon/x.rs, `app/hosts` for app/hosts.rs. */
 function partOf(path: string): string {
-  const [top, inner] = path.replace(/\.rs$/, "").split("/");
+  const [top = "", inner] = path.replace(/\.rs$/, "").split("/");
   return top === "app" && inner && inner !== "mod" ? `app/${inner}` : top;
 }
 
 /** What a module path names (`app::hosts::NAME`): its part. */
 function namedPart(path: string[]): string {
-  const [top, inner] = path;
+  const [top = "", inner] = path;
   return top === "app" && inner && /^[a-z_]+$/.test(inner) ? `app/${inner}` : top;
 }
 
@@ -217,7 +220,7 @@ function tree(code: string, at: number, prefix: string[]): { names: Named[]; end
   const step = (re: RegExp, from: number) => {
     re.lastIndex = from;
     const m = re.exec(code);
-    return m ? { text: m[1], end: re.lastIndex } : null;
+    return m ? { text: m[1] ?? "", end: re.lastIndex } : null;
   };
   const start = step(/\s*/y, at)?.end ?? at;
   const path = [...prefix];
@@ -252,9 +255,11 @@ function tree(code: string, at: number, prefix: string[]): { names: Named[]; end
 
 /** The inline modules of a file (`mod tests { … }`): each one's name and where it is. */
 function inlineModules(code: string): { name: string; from: number; to: number }[] {
-  return [...code.matchAll(/\bmod\s+([a-z_][a-z0-9_]*)\s*\{/g)].map((m) => {
+  return [...code.matchAll(/\bmod\s+([a-z_][a-z0-9_]*)\s*\{/g)].flatMap((m) => {
+    const name = m[1];
+    if (name === undefined) return [];
     const from = m.index + m[0].length - 1;
-    return { name: m[1], from, to: closing(code, from) };
+    return [{ name, from, to: closing(code, from) }];
   });
 }
 
@@ -265,7 +270,10 @@ function inlineModules(code: string): { name: string; from: number; to: number }
 export function partsNamed(name: string, source: string): { to: string; line: number }[] {
   const seen = new Set<string>();
   return namedPaths(name, source)
-    .filter(({ path }) => path.length > 0 && /^[a-z_]/.test(path[0]) && !path.includes("*"))
+    .filter(({ path }) => {
+      const first = path[0];
+      return first !== undefined && /^[a-z_]/.test(first) && !path.includes("*");
+    })
     .map(({ path, line }) => ({ to: namedPart(path), line }))
     .filter(({ to, line }) => {
       const key = `${line} ${to}`;
@@ -283,7 +291,8 @@ function namedPaths(name: string, source: string): { path: string[]; line: numbe
   const inline = inlineModules(code);
   return [...code.matchAll(/\b(crate|(?:super::)*super)::/g)].flatMap((m) => {
     const here = [...own, ...inline.filter((i) => i.from < m.index && m.index < i.to).map((i) => i.name)];
-    const prefix = m[1] === "crate" ? [] : here.slice(0, here.length - m[1].split("::").length);
+    const qualifier = m[1] ?? "";
+    const prefix = qualifier === "crate" ? [] : here.slice(0, here.length - qualifier.split("::").length);
     return tree(code, m.index + m[0].length, prefix).names.map((n) => ({ path: n.path, line: lineAt(n.index) }));
   });
 }
@@ -301,9 +310,14 @@ function partViolations(): string[] {
   return rustSources(binary).flatMap((file) => {
     const name = relative(binary, file);
     const from = partOf(name);
-    if (!(from in PART_RANK)) return [`crates/nit/src/${name}: ${from} is not in scripts/layers.ts's PART_RANK`];
+    const rank = PART_RANK[from];
+    if (rank === undefined) return [`crates/nit/src/${name}: ${from} is not in scripts/layers.ts's PART_RANK`];
     return partsNamed(name, readFileSync(file, "utf8"))
-      .filter(({ to }) => to !== from && !(PART_RANK[to] < PART_RANK[from]))
+      .filter(({ to }) => {
+        if (to === from) return false;
+        const toRank = PART_RANK[to];
+        return toRank === undefined || !(toRank < rank);
+      })
       .map(({ to, line }) => `crates/nit/src/${name}:${line}: ${from} names ${to}, which isn't below it`);
   });
 }

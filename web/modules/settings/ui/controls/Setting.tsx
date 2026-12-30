@@ -133,7 +133,7 @@ export function SavedSwitch({
       value ? "on" : "off",
     );
   const shown = saving.isWorking ? saving.of === "on" : on;
-  return <Switch on={shown} onChange={set} label={label} disabled={disabled} />;
+  return <Switch on={shown} onChange={set} label={label} {...(disabled !== undefined ? { disabled } : {})} />;
 }
 
 /** A config value that is on when it is `true`. */

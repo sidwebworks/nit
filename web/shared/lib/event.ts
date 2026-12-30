@@ -8,25 +8,25 @@ import { type IDisposable, noop, toDisposable } from "./lifecycle";
 export type Event<T> = (listener: (value: T) => void) => IDisposable;
 
 export class Emitter<T> implements IDisposable {
-  private readonly _listeners = new Set<(value: T) => void>();
+  private readonly listeners = new Set<(value: T) => void>();
 
   /** Subscribe; the result unsubscribes. */
   readonly event: Event<T> = (listener) => {
-    this._listeners.add(listener);
-    return toDisposable(() => this._listeners.delete(listener));
+    this.listeners.add(listener);
+    return toDisposable(() => this.listeners.delete(listener));
   };
 
   get hasListeners() {
-    return this._listeners.size > 0;
+    return this.listeners.size > 0;
   }
 
   /** Tells every listener there is now, in the order they subscribed. */
   fire(value: T) {
-    for (const listener of [...this._listeners]) if (this._listeners.has(listener)) listener(value);
+    for (const listener of [...this.listeners]) if (this.listeners.has(listener)) listener(value);
   }
 
   dispose() {
-    this._listeners.clear();
+    this.listeners.clear();
   }
 }
 
@@ -80,4 +80,4 @@ export function onceShown(run: () => void): IDisposable {
 }
 
 /** Whether to keep things still: you asked for it in Settings, or your system does. main.tsx keeps the page's mark on both. */
-export const isMotionReduced = () => document.documentElement.dataset.motion === "less";
+export const isMotionReduced = () => document.documentElement.dataset["motion"] === "less";

@@ -30,7 +30,7 @@ function answering(...answers: (() => Promise<Response>)[]) {
 
 const problem = (status: number, fields: Record<string, unknown>, headers: Record<string, string> = {}) =>
   Response.json(
-    { type: `urn:nit:problem:${fields.code ?? "x"}`, title: "Refused", status, ...fields },
+    { type: `urn:nit:problem:${fields["code"] ?? "x"}`, title: "Refused", status, ...fields },
     { status, headers: { "content-type": "application/problem+json", ...headers } },
   );
 
@@ -78,7 +78,7 @@ test("a keyed change lost on the way is sent again with the same key, at most th
   // The next action has a key of its own.
   const next = answering(async () => Response.json(posted));
   await posting();
-  expect(next[0].headers["idempotency-key"]).not.toBe(key);
+  expect(next[0]?.headers["idempotency-key"]).not.toBe(key);
 });
 
 test("a transient refusal is retried with the same key, waiting as Retry-After says, until it passes", async () => {
@@ -134,9 +134,9 @@ test("each change goes to its route, with its method: a body of JSON, none for a
     "PUT /api/v1/login-service/declined",
   ]);
   expect(sent[0]).toMatchObject({ headers: { "if-match": '"rev1"' }, body: { paths: ["a.ts"], viewed: true } });
-  expect(sent[1].body).toBeUndefined();
-  expect(sent[2].body).toEqual({ value: null });
-  expect(sent[5].body).toEqual({});
+  expect(sent[1]?.body).toBeUndefined();
+  expect(sent[2]?.body).toEqual({ value: null });
+  expect(sent[5]?.body).toEqual({});
 });
 
 test("AI that didn't start says which way: locked, signed out of GitHub, refused, or no answer to say", async () => {

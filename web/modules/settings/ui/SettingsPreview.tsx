@@ -74,7 +74,9 @@ function fileOf(s: Sample) {
   if (!file) {
     const name = `${s.id}.ts`;
     const patch = `diff --git a/${name} b/${name}\n--- a/${name}\n+++ b/${name}\n${s.hunk}\n`;
-    file = parsePatchFiles(patch, { cacheKeyPrefix: `settings-${s.id}` })[0].files[0];
+    const loaded = parsePatchFiles(patch, { cacheKeyPrefix: `settings-${s.id}` })[0]?.files[0];
+    if (!loaded) throw new Error(`Couldn't parse the sample diff for ${s.id}.`);
+    file = loaded;
     parsed.set(s.id, file);
   }
   return file;

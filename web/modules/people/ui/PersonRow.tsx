@@ -29,7 +29,7 @@ export function PersonRow({
 }: {
   who: Who;
   handle: string | null;
-  tag?: string;
+  tag?: string | undefined;
   why: ReactNode;
   share?: number;
   after?: ReactNode;
@@ -85,11 +85,12 @@ function ShareBar({ share, colour }: { share: number; colour: string | null }) {
 export function PickedBar() {
   const picked = useStore((s) => s.picked);
   const clipboard = useService(IClipboardService);
-  if (!picked.length) return null;
+  const first = picked[0];
+  if (!first) return null;
   return (
     <div className="flex items-center gap-1.5 shadow-hairline-t px-3 py-2 text-caption text-ink-2">
       <span className="min-w-0 flex-1 truncate">
-        {picked.length === 1 ? picked[0].name : `${picked.length} people`} picked
+        {picked.length === 1 ? first.name : `${picked.length} people`} picked
       </span>
       <Button tone="secondary" size="sm" onClick={() => clipboard.copy(mentions(picked), "the @-names")}>
         Copy @-names

@@ -114,7 +114,7 @@ export function CommitDetail({
 }
 
 /** A commit this one was made on: listed here, a click shows it. */
-function Parent({ sha, said }: { sha: string; said?: string }) {
+function Parent({ sha, said }: { sha: string; said?: string | undefined }) {
   if (said === undefined) return <span className="font-mono">{shortSha(sha)}</span>;
   return (
     <button

@@ -74,8 +74,10 @@ export function StartList() {
       setAt(next);
       listRef.current?.querySelector(`#start-${next}`)?.scrollIntoView({ block: "nearest" });
     } else if (e.key === "Enter" && active !== -1) {
+      const choice = list[active];
+      if (!choice) return;
       e.preventDefault();
-      void open(list[active].target);
+      void open(choice.target);
     } else if (e.key === "Escape") {
       if (typed) setTyped("");
       else e.currentTarget.blur();

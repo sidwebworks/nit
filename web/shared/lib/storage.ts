@@ -16,6 +16,8 @@ export type Kept = {
   /** Keeps `value` at `key`; null removes it. */
   keep(key: string, value: string | null): void;
   keys(): string[];
+  /** Stops listening for changes from other tabs, where the kept values came from a channel. */
+  dispose?(): void;
 };
 
 /** Where kept values are written: IndexedDB in the browser, a map in a test. */
@@ -27,7 +29,16 @@ export type KeptBackend = {
 
 /** A change one tab made, told to the others so what they hold in memory stays the same. */
 type Change = { key: string; value: string | null };
-export type Tabs = Pick<BroadcastChannel, "postMessage" | "addEventListener">;
+export type Tabs = Pick<BroadcastChannel, "postMessage" | "addEventListener"> &
+  Partial<Pick<BroadcastChannel, "removeEventListener">>;
+
+function parseChange(data: unknown): Change | null {
+  if (typeof data !== "object" || data === null) return null;
+  const { key, value } = data as { key?: unknown; value?: unknown };
+  if (typeof key !== "string") return null;
+  if (typeof value !== "string" && value !== null) return null;
+  return { key, value };
+}
 
 /** How long the page waits for what is kept before it goes on without it. */
 const LOAD_WAIT_MS = 1000;
@@ -126,7 +137,11 @@ export async function loadKept({
     memory.keep(change.key, change.value);
     write(change);
   }
-  tabs?.addEventListener("message", ({ data }: MessageEvent<Change>) => memory.keep(data.key, data.value));
+  const onTabMessage = ({ data }: MessageEvent<unknown>) => {
+    const change = parseChange(data);
+    if (change) memory.keep(change.key, change.value);
+  };
+  tabs?.addEventListener("message", onTabMessage);
   return {
     read: memory.read,
     keys: memory.keys,
@@ -134,6 +149,9 @@ export async function loadKept({
       memory.keep(key, value);
       tabs?.postMessage({ key, value } satisfies Change);
       write({ key, value });
+    },
+    dispose() {
+      tabs?.removeEventListener?.("message", onTabMessage);
     },
   };
 }
@@ -157,10 +175,17 @@ function indexedDbBackend(): KeptBackend {
  * What this browser keeps, read into memory. Once a page: through `keptQuery`
  * (`shared/server/query.ts`), which the root route loads before any page draws.
  */
-export function loadBrowserKept(): Promise<Kept> {
-  return typeof indexedDB === "undefined"
-    ? Promise.resolve(keptInMemory())
-    : loadKept({ backend: indexedDbBackend(), tabs: new BroadcastChannel(DATABASE) });
+export async function loadBrowserKept(): Promise<Kept> {
+  if (typeof indexedDB === "undefined") return keptInMemory();
+  const channel = new BroadcastChannel(DATABASE);
+  const kept = await loadKept({ backend: indexedDbBackend(), tabs: channel });
+  return {
+    ...kept,
+    dispose() {
+      kept.dispose?.();
+      channel.close();
+    },
+  };
 }
 
 /** This tab's own storage: it lasts over a reload, and no other tab reads it. */

@@ -79,8 +79,16 @@ const systemName = (s: System) => `${s.os} (${ARCHES[s.arch] ?? s.arch})`;
 export const asSentence = (reason: string) =>
   reason.replace(/^(?!nit\b)[a-z]/, (c) => c.toUpperCase()).replace(/[^.!?]$/, "$&.");
 
-/** Your home folder's name is yours: `/Users/ann/shop` is `~/shop`. */
-export const withoutHome = (text: string) => text.replaceAll(/\/(?:Users|home)\/[^/\s"':]+/g, "~");
+/**
+ * Your home folder's name is yours, and so are Windows drive homes and macOS temp folders:
+ * `/Users/ann/shop` is `~/shop`, `C:\Users\ann\shop` is `~\shop`, and
+ * `/private/var/folders/xx/yyyy/T/nit` is `~/nit`.
+ */
+export const withoutHome = (text: string) =>
+  text.replaceAll(
+    /(?:[A-Za-z]:[\\/][Uu]sers[\\/][^/\\\s"':]+|\/(?:Users|home)\/[^/\s"':]+|\/(?:private\/)?var\/folders\/[^/\s"':]+\/[^/\s"':]+\/T|\/private\/var\/tmp\/[^/\s"':]+)/g,
+    "~",
+  );
 
 /** A report's facts in the order they are read: what failed, then where it runs. */
 export function factsOf(

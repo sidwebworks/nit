@@ -98,7 +98,9 @@ test("the line between two panes runs their whole height, beside a pinned header
 
   // The pane's edge is what you drag: wherever a header lay over it, it couldn't be.
   const covered = await page.evaluate(() => {
-    const pane = document.querySelector('aside[aria-label="Files"]')!.getBoundingClientRect();
+    const el = document.querySelector('aside[aria-label="Files"]');
+    if (!el) throw new Error("the Files pane is missing");
+    const pane = el.getBoundingClientRect();
     const at = Array.from({ length: Math.floor(pane.height / 8) }, (_, i) => pane.top + 4 + i * 8);
     return at.filter((y) => !document.elementFromPoint(pane.right + 1, y)?.closest('[role="separator"]'));
   });

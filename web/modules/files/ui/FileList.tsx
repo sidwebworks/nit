@@ -1,11 +1,10 @@
 import { Menu } from "@base-ui/react/menu";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 import { IJobService } from "~/modules/ai/job-service";
 import { useIsAiLocked } from "~/modules/ai/license-service";
 import { useProGate } from "~/modules/ai/ui/CoReviewButton";
 import { listedOf } from "~/modules/review/viewed-service";
 import { ASIDE } from "~/modules/settings/settings-defs";
-import { oncePer } from "~/shared/lib/memo";
 import type { Prefs } from "~/shared/server/wire";
 import { IPreferencesService } from "~/shared/services/preferences-service";
 import { useService } from "~/shared/state/service";
@@ -121,7 +120,12 @@ function HideMenu({ hidden }: { hidden: number }) {
   const categories = useStore((s) => s.categories);
   // The same files the progress counts: viewed marks on paths no longer in the change aren't.
   const viewed = useStore((s) => listedOf(s).viewed);
-  const count = (c?: string) => (c ? Object.values(categories).filter((x) => x === c).length : viewed);
+  const counts = useMemo(() => {
+    const by = new Map<string, number>();
+    for (const category of Object.values(categories)) by.set(category, (by.get(category) ?? 0) + 1);
+    return by;
+  }, [categories]);
+  const count = (c?: string) => (c ? (counts.get(c) ?? 0) : viewed);
   return (
     <Menu.Root>
       <Tooltip label={hidden ? `Hide files: ${hidden} hidden` : "Hide files"}>
@@ -166,16 +170,40 @@ export const TreeTools = ({ children }: { children: ReactNode }) => (
   <div className="absolute top-2 right-2 z-10 flex h-7 items-center">{children}</div>
 );
 
-/** The files each filter keeps, worked out once per change of state: the list and every count read them. */
-const filesOf = oncePer((s: State) =>
-  filesBy({
-    shown: listedOf(s).shown,
+type FilesInputs = {
+  shown: string[];
+  viewed: ReadonlySet<string>;
+  drafts: State["drafts"];
+  threads: readonly { path: string; resolved: boolean }[];
+  findings: readonly { path: string }[];
+};
+
+const NO_THREADS: FilesInputs["threads"] = [];
+const NO_FINDINGS: FilesInputs["findings"] = [];
+
+/** The files each filter keeps, for a list and its marks: a new state object with the same inputs keeps the answer. */
+const filesFor = new WeakMap<FilesInputs["shown"], { inputs: FilesInputs; out: ReturnType<typeof filesBy> }>();
+
+function sameInputs(a: FilesInputs, b: FilesInputs) {
+  return a.viewed === b.viewed && a.drafts === b.drafts && a.threads === b.threads && a.findings === b.findings;
+}
+
+/** The files each filter keeps, worked out only when what decides it changes: cursor moves and the like don't touch it. */
+export function filesOf(s: State) {
+  const shown = listedOf(s).shown;
+  const inputs: FilesInputs = {
+    shown,
     viewed: s.viewed,
     drafts: s.drafts,
-    threads: readyGitHub(s)?.threads ?? [],
-    findings: s.security?.findings ?? [],
-  }),
-);
+    threads: readyGitHub(s)?.threads ?? NO_THREADS,
+    findings: s.security?.findings ?? NO_FINDINGS,
+  };
+  const kept = filesFor.get(shown);
+  if (kept && sameInputs(kept.inputs, inputs)) return kept.out;
+  const out = filesBy(inputs);
+  filesFor.set(shown, { inputs, out });
+  return out;
+}
 
 /** The list's filters, and what one says when it keeps no file. */
 const FILTERS: { value: FileFilter; label: string; none: string }[] = [

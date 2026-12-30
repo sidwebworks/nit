@@ -44,7 +44,7 @@ function Settings() {
       <SettingsDialog
         standalone={{
           close: () => void navigate({ to: "/" }),
-          page,
+          ...(page !== undefined ? { page } : {}),
           go: (id) => void navigate({ to: "/settings", search: (s) => ({ ...s, page: id }) }),
         }}
       />

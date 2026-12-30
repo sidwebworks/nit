@@ -38,9 +38,11 @@ export function FocusRail() {
   const bars = useMemo(() => {
     const s = { files, prefs, data, categories, viewed };
     const commented = new Set(drafted.split("\n"));
-    return shownOrderOf(s).map((i) => {
-      const { add, del } = stats(files[i]);
-      return { index: i, name: files[i].name, add, del, commented: commented.has(files[i].name) };
+    return shownOrderOf(s).flatMap((i) => {
+      const file = files[i];
+      if (!file) return [];
+      const { add, del } = stats(file);
+      return [{ index: i, name: file.name, add, del, commented: commented.has(file.name) }];
     });
   }, [files, prefs, data, categories, viewed, drafted]);
   return (

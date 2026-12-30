@@ -28,7 +28,8 @@ function diffOf(hunk: string) {
   const known = parsed.get(hunk);
   if (known) return known;
   const patch = `diff --git a/sum.ts b/sum.ts\n--- a/sum.ts\n+++ b/sum.ts\n${hunk}\n`;
-  const file = parsePatchFiles(patch, { cacheKeyPrefix: `pro-${parsed.size}` })[0].files[0];
+  const file = parsePatchFiles(patch, { cacheKeyPrefix: `pro-${parsed.size}` })[0]?.files[0];
+  if (!file) throw new Error("Couldn't parse the tour diff.");
   parsed.set(hunk, file);
   return file;
 }
@@ -160,7 +161,7 @@ export function ProTour() {
           >
             <span className="flex h-5 w-full items-center gap-2 text-body font-medium text-ink-2 group-aria-selected:text-ink">
               <span className="min-w-0 flex-1 truncate">{f.name}</span>
-              <Kbd action={f.action} quiet />
+              <Kbd {...(f.action !== undefined ? { action: f.action } : {})} quiet />
             </span>
             {i === at ? <span className="pt-0.5 pb-1 text-caption text-pretty text-ink-2">{f.text}</span> : null}
           </button>

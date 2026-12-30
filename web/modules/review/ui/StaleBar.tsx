@@ -84,7 +84,7 @@ function AgentWorking() {
     >
       <Agent />
       <Shimmer className="min-w-0 truncate text-ink-2">
-        Agent editing {files.length === 1 ? basename(files[0]) : `${files.length} files`}
+        Agent editing {files.length === 1 ? basename(files[0] ?? "") : `${files.length} files`}
       </Shimmer>
     </Bar>
   );

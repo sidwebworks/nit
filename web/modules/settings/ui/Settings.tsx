@@ -152,11 +152,11 @@ function useAttention(open: boolean): Partial<Record<SettingsPage, string>> {
         : chosen.runs === "claude"
           ? authStatus("Claude Code", claude, chosen.key !== null)
           : authStatus("Codex", codex, chosen.key !== null);
-  return {
-    ai: ai.ok ? undefined : ai.text,
-    connections: github && !github.login ? "GitHub isn't signed in" : undefined,
-    pro: isLocked ? "AI features are off" : undefined,
-  };
+  const attention: Partial<Record<SettingsPage, string>> = {};
+  if (!ai.ok) attention.ai = ai.text;
+  if (github && !github.login) attention.connections = "GitHub isn't signed in";
+  if (isLocked) attention.pro = "AI features are off";
+  return attention;
 }
 
 /**
@@ -351,7 +351,8 @@ export function SettingsDialog({
           PAGES.findIndex((p) => p.id === page),
           d,
         )
-      ].id;
+      ]?.id;
+    if (!next) return;
     go(next);
     if (focus) document.getElementById(`settings-nav-${next}`)?.focus();
   };

@@ -45,8 +45,8 @@ test("a language can have nit's choice, a server nit knows, or one of yours that
   const mine = [yours("tsgo", { ts: "typescript" }), yours("nixd", { nix: "nix" }), yours("oxc", { js: "javascript" })];
   const choices = choicesOf(typescript({ linters: [{ id: "oxc", server: null, problem: null }] }), mine);
   expect(choices.map((c) => c.id)).toEqual([null, "tsc", "tsrs", "tsgo"]);
-  expect(choices[0].about).toContain("tsc");
-  expect(choices[1].about).toBe("Not installed. Add @typescript/native-preview.");
+  expect(choices[0]?.about).toContain("tsc");
+  expect(choices[1]?.about).toBe("Not installed. Add @typescript/native-preview.");
   expect(choices[3]).toMatchObject({ about: "tsgo --stdio", yours: { id: "tsgo" } });
 });
 

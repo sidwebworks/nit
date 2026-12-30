@@ -298,7 +298,7 @@ function DraftRow({ d, onOpen }: { d: Draft; onOpen: () => void }) {
           <span>{where(d)}</span>
         </>
       }
-      on={d.anchor.length ? { side: d.side, text: d.anchor.at(-1) ?? "" } : undefined}
+      {...(d.anchor.length ? { on: { side: d.side, text: d.anchor.at(-1) ?? "" } } : {})}
       onOpen={onOpen}
     >
       {label ? (
@@ -325,7 +325,7 @@ function ThreadRow({ t }: { t: Thread }) {
   return (
     <CommentRow
       who={first.author}
-      on={text === null ? undefined : { side: t.side, text }}
+      {...(text === null ? {} : { on: { side: t.side, text } })}
       where={
         <>
           {t.comments.length > 1 ? (

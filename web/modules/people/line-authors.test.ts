@@ -16,6 +16,12 @@ import {
 
 const ada = { name: "Ada", handle: null, email: "ada@acme.io", role: null };
 const bob = { name: "Bob", handle: "@bob", email: "1+bob@users.noreply.github.com", role: "you" as const };
+const commitOf = (person: number) => {
+  const commit = authors.commits.find((c) => c.person === person);
+  if (!commit) throw new Error(`no commit for person ${person}`);
+  return commit;
+};
+
 const authors: LineAuthors = {
   people: [ada, bob],
   commits: [
@@ -34,7 +40,7 @@ const authors: LineAuthors = {
 
 describe("who wrote which line", () => {
   test("a line's author is found in its side's runs, and none outside them", () => {
-    expect(authorOf(authors, "additions", 2)).toEqual({ person: 0, commit: authors.commits[0] });
+    expect(authorOf(authors, "additions", 2)).toEqual({ person: 0, commit: commitOf(0) });
     expect(authorOf(authors, "additions", 3)).toEqual({ uncommitted: true });
     expect(authorOf(authors, "additions", 6)).toMatchObject({ person: 1 });
     expect(authorOf(authors, "additions", 7)).toBeNull();
@@ -56,8 +62,8 @@ describe("who wrote which line", () => {
 
   test("a line says who and how long ago, You for you, or that it isn't committed", () => {
     const when = () => "3d ago";
-    expect(blameLabel(authors, { person: 0, commit: authors.commits[0] }, when)).toBe("Ada · 3d ago");
-    expect(blameLabel(authors, { person: 1, commit: authors.commits[1] }, when)).toBe("You · 3d ago");
+    expect(blameLabel(authors, { person: 0, commit: commitOf(0) }, when)).toBe("Ada · 3d ago");
+    expect(blameLabel(authors, { person: 1, commit: commitOf(1) }, when)).toBe("You · 3d ago");
     expect(blameLabel(authors, { uncommitted: true }, when)).toBe("Not committed yet");
   });
 });
@@ -109,7 +115,7 @@ describe("marking the diff", () => {
     );
     expect(labels).toEqual(["Ada · 3d ago", null, "Not committed yet", "You · 3d ago", null, "You · 3d ago", null]);
     // Line 6 after a fold above it says who again.
-    expect(rowMarks(authors, add(4, 6), { picked: [], pointed: -1, withLabels: true, when })[1].label).toBe(
+    expect(rowMarks(authors, add(4, 6), { picked: [], pointed: -1, withLabels: true, when })[1]?.label).toBe(
       "You · 3d ago",
     );
   });

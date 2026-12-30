@@ -40,7 +40,11 @@ const launchpad = createRoute({
   path: "/",
   // What the list is narrowed to, so Back, Forward and a reload keep it.
   validateSearch: (search: Record<string, unknown>): Place =>
-    isQueue(search.show) ? { show: search.show } : typeof search.repo === "string" ? { repo: search.repo } : {},
+    isQueue(search["show"])
+      ? { show: search["show"] }
+      : typeof search["repo"] === "string"
+        ? { repo: search["repo"] }
+        : {},
   loader: async ({ context: { queryClient } }) => {
     // Over your reviews in the list, so the page is drawn with them: the last answer at once, a
     // first one if GitHub gives it soon enough. After that they come in on their own.
@@ -60,8 +64,8 @@ export const settings = createRoute({
   getParentRoute: () => root,
   path: "/settings",
   validateSearch: (search: Record<string, unknown>): { repo?: string; page?: string } => ({
-    ...(typeof search.repo === "string" ? { repo: search.repo } : {}),
-    ...(typeof search.page === "string" ? { page: search.page } : {}),
+    ...(typeof search["repo"] === "string" ? { repo: search["repo"] } : {}),
+    ...(typeof search["page"] === "string" ? { page: search["page"] } : {}),
   }),
   loaderDeps: ({ search }) => ({ repo: search.repo }),
   loader: async ({ deps, context: { queryClient } }) => {

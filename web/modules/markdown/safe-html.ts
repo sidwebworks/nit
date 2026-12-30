@@ -57,7 +57,7 @@ function attribute(tag: string, name: string, value: string): string | null {
   if (name === "href") return safeHref(value);
   if (name === "src") return safeSrc(value);
   if (name === "srcset")
-    return value.split(",").every((candidate) => safeSrc(candidate.trim().split(/\s+/)[0])) ? value : null;
+    return value.split(",").every((candidate) => safeSrc(candidate.trim().split(/\s+/)[0] ?? "")) ? value : null;
   if (name === "class")
     return (
       value
@@ -77,16 +77,19 @@ const NAMED = new Map([
   ["apos", "'"],
   ["nbsp", "\u00a0"],
 ]);
+/** A cap on what the table may keep, should Words ever name more references. */
+const NAMED_LIMIT = 4096;
 /** Words holds the whole table of named references: one it knows comes back as the character. */
 function named(name: string) {
-  let value = NAMED.get(name);
-  if (value === undefined) {
-    const out = /^<p>(.*)<\/p>\s*$/s.exec(wordsHtml(`&${name};`) ?? "")?.[1];
-    value = out && !out.startsWith("&") ? out : `&${name};`;
-    NAMED.set(name, value);
-  }
-  return value;
+  const known = NAMED.get(name);
+  if (known !== undefined) return known;
+  const out = /^<p>(.*)<\/p>\s*$/s.exec(wordsHtml(`&${name};`) ?? "")?.[1];
+  if (!out || out.startsWith("&")) return `&${name};`;
+  if (NAMED.size < NAMED_LIMIT) NAMED.set(name, out);
+  return out;
 }
+/** How many named references are kept; exported for the test that unknown names don't grow it. */
+export const namedCacheSize = () => NAMED.size;
 const decode = (text: string) =>
   text.replace(/&(?:#(\d+)|#x([\da-f]+)|(\w+));/gi, (_, dec?: string, hex?: string, name?: string) => {
     if (name) return named(name);
@@ -117,8 +120,9 @@ type Frame = { tag: string; children: SafeNode[]; dropped: boolean };
 
 export function safeHtml(html: string): SafeNode[] {
   const root: SafeNode[] = [];
-  const stack: Frame[] = [{ tag: "", children: root, dropped: false }];
-  const top = () => stack[stack.length - 1];
+  const rootFrame: Frame = { tag: "", children: root, dropped: false };
+  const stack: Frame[] = [rootFrame];
+  const top = (): Frame => stack[stack.length - 1] ?? rootFrame;
   const text = (raw: string) => {
     const frame = top();
     if (frame.dropped || raw === "") return;
@@ -131,11 +135,13 @@ export function safeHtml(html: string): SafeNode[] {
   };
   const close = (tags: string[], within?: Set<string>) => {
     for (let i = stack.length - 1; i > 0; i--) {
-      if (tags.includes(stack[i].tag)) {
+      const frame = stack[i];
+      if (!frame) return;
+      if (tags.includes(frame.tag)) {
         stack.length = i;
         return;
       }
-      if (within?.has(stack[i].tag)) return;
+      if (within?.has(frame.tag)) return;
     }
   };
 
@@ -170,8 +176,10 @@ export function safeHtml(html: string): SafeNode[] {
       const attrs: Record<string, string> = {};
       // As in a browser, the first of two attributes with one name is the one that counts.
       const seen = new Set<string>();
-      for (const a of m[3].matchAll(ATTRIBUTE)) {
-        const name = a[1].toLowerCase();
+      for (const a of (m[3] ?? "").matchAll(ATTRIBUTE)) {
+        const rawName = a[1];
+        if (!rawName) continue;
+        const name = rawName.toLowerCase();
         if (seen.has(name)) continue;
         seen.add(name);
         const value = attribute(tag, name, decode(a[2] ?? a[3] ?? a[4] ?? ""));

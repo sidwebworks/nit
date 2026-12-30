@@ -84,7 +84,7 @@ test("a partial file keeps only the selected lines through an unterminated last 
   review.getFileContents = async () => ({ old: null, new: "one\ntwo\nthree" });
   drafts.startComment();
   await wait(10);
-  expect(store.get().drafts[0].anchor).toEqual(["two", "three"]);
+  expect(store.get().drafts[0]?.anchor).toEqual(["two", "three"]);
 });
 
 test("a comment's edits send one save after the pause, kept in storage until the server has it", async () => {
@@ -92,7 +92,7 @@ test("a comment's edits send one save after the pause, kept in storage until the
   drafts.startComment();
   const id = store.get().editing as string;
   await wait(10);
-  expect(store.get().drafts[0].anchor).toEqual(["three"]);
+  expect(store.get().drafts[0]?.anchor).toEqual(["three"]);
   drafts.updateDraft(id, { body: "a" });
   drafts.updateDraft(id, { body: "ab" });
   expect(inFlight.unsaved.has(id)).toBe(true);
@@ -154,12 +154,12 @@ test("an AI finding is yours once you change its words, and the finding again wh
 
   // Opened and closed, or opened and discarded: nothing of it is yours.
   open();
-  expect(now().proposal).toEqual(finding.proposal);
+  expect(now()?.proposal).toEqual(finding.proposal);
   drafts.finishEditing();
-  expect(now().proposal).toEqual(finding.proposal);
+  expect(now()?.proposal).toEqual(finding.proposal);
   open();
   drafts.discardEditing("p");
-  expect(now().proposal).toEqual(finding.proposal);
+  expect(now()?.proposal).toEqual(finding.proposal);
   expect(store.get().editing).toBeNull();
 
   // Changed: yours. Discarded, or typed back as it was, or emptied: the finding, in its own words.
@@ -176,7 +176,7 @@ test("an AI finding is yours once you change its words, and the finding again wh
   ]) {
     open();
     drafts.updateDraft("p", { body: "from me" });
-    expect(now().proposal).toBeNull();
+    expect(now()?.proposal).toBeNull();
     takeBack();
     expect(now()).toMatchObject({ body: "from AI", proposal: finding.proposal });
     expect(store.get().editing).toBeNull();
@@ -194,6 +194,29 @@ test("an AI finding is yours once you change its words, and the finding again wh
   // Your own comment is deleted by Discard, as before.
   drafts.editDraft("p");
   drafts.discardEditing("p");
+  expect(store.get().drafts).toEqual([]);
+  drafts.dispose();
+});
+
+test("a changed finding's original is kept while it is there, and forgotten once a reload drops it", () => {
+  const { drafts, store } = setUp(async () => ({}));
+  const finding = { id: "p", path: "a.ts", body: "from AI", suggestion: null, proposal: { severity: "nit" } } as Draft;
+  store.set({ drafts: [finding] });
+  drafts.editDraft("p");
+  drafts.updateDraft("p", { body: "from me" });
+  // A reload that still has the draft keeps the finding to take the change back.
+  store.set({ drafts: [...store.get().drafts] });
+  drafts.discardEditing("p");
+  expect(store.get().drafts[0]).toMatchObject({ body: "from AI", proposal: finding.proposal });
+
+  // Changed again, then a reload drops the draft: the old finding is forgotten.
+  drafts.editDraft("p");
+  drafts.updateDraft("p", { body: "from me" });
+  store.set({ drafts: [] });
+  const empty = { ...finding, body: "", proposal: null, updatedAt: 2 } as Draft;
+  store.set({ drafts: [empty] });
+  drafts.editDraft("p");
+  drafts.finishEditing();
   expect(store.get().drafts).toEqual([]);
   drafts.dispose();
 });
@@ -347,7 +370,9 @@ test("an agent's comments join the drafts as they arrive, once, and aren't saved
   const { drafts, store, sent } = setUp(async () => ({}));
   drafts.startComment();
   const mine = store.get().editing as string;
-  const arrived = { ...store.get().drafts[0], id: "agent", body: "question: why?", proposal: null };
+  const first = store.get().drafts[0];
+  if (!first) throw new Error("expected the comment just started");
+  const arrived = { ...first, id: "agent", body: "question: why?", proposal: null };
   drafts.addArrived([arrived]);
   drafts.addArrived([arrived]);
   expect(store.get().drafts.map((d) => d.id)).toEqual([mine, "agent"]);
@@ -361,13 +386,16 @@ test("your agent's answer joins the comment's thread and leaves the words you ar
   drafts.startComment();
   const id = store.get().editing as string;
   drafts.updateDraft(id, { body: "read it once?" });
+  const first = store.get().drafts[0];
+  if (!first) throw new Error("expected the comment just started");
   const answered = {
-    ...store.get().drafts[0],
+    ...first,
     body: "an older copy",
     replies: [{ from: "agent" as const, body: "Read once now.", at: 2 }],
   };
   drafts.addArrived([answered]);
   const [shown] = store.get().drafts;
+  if (!shown) throw new Error("expected the comment to remain");
   expect(shown.body).toBe("read it once?");
   expect(shown.replies?.map((r) => r.body)).toEqual(["Read once now."]);
   drafts.dispose();
@@ -438,6 +466,7 @@ test("a comment shows in its file once that file is open, wherever you were", as
   const { drafts, store, review } = setUp(async () => ({}));
   drafts.startComment();
   const first = store.get().drafts[0];
+  if (!first) throw new Error("expected the comment just started");
   const there = { ...first, id: "there", path: "b.ts", side: "deletions" as const, start: 8, end: 9, body: "x" };
   store.set({
     drafts: [first, there],
@@ -467,7 +496,9 @@ test("a comment shows in its file once that file is open, wherever you were", as
 test("a comment put back shows where it is, not where you went meanwhile", async () => {
   const { drafts, store, toasts } = setUp(async () => ({}));
   drafts.startComment();
-  const mine = { ...store.get().drafts[0], body: "keep" };
+  const first = store.get().drafts[0];
+  if (!first) throw new Error("expected the comment just started");
+  const mine = { ...first, body: "keep" };
   store.set({ drafts: [mine], files: [{ name: "a.ts" }, { name: "b.ts" }] as FileDiffMetadata[] });
   drafts.removeDraft(mine.id);
   expect(store.get().drafts).toEqual([]);

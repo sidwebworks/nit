@@ -54,24 +54,24 @@ export interface IActionRegistry {
 export const IActionRegistry = createServiceId<IActionRegistry>("actionRegistry");
 
 export class ActionRegistry extends Disposable implements IActionRegistry {
-  private readonly _onDidChange = this._register(new Emitter<void>());
-  readonly onDidChange = this._onDidChange.event;
-  private _actions: readonly Action[] = [];
+  private readonly didChange = this.register(new Emitter<void>());
+  readonly onDidChange = this.didChange.event;
+  private registered: readonly Action[] = [];
 
   get actions() {
-    return this._actions;
+    return this.registered;
   }
 
   registerActions(actions: readonly Action[]) {
-    const ids = new Set(this._actions.map((a) => a.id));
+    const ids = new Set(this.registered.map((a) => a.id));
     const repeated = actions.find((a) => ids.has(a.id));
     if (repeated) throw new Error(`An action "${repeated.id}" is registered already.`);
-    this._actions = [...this._actions, ...actions];
-    this._onDidChange.fire();
+    this.registered = [...this.registered, ...actions];
+    this.didChange.fire();
     return toDisposable(() => {
       const gone = new Set(actions);
-      this._actions = this._actions.filter((a) => !gone.has(a));
-      this._onDidChange.fire();
+      this.registered = this.registered.filter((a) => !gone.has(a));
+      this.didChange.fire();
     });
   }
 }

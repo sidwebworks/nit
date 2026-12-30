@@ -560,7 +560,7 @@ function ReadMap({
   children,
 }: {
   seen: string[];
-  now?: string;
+  now?: string | undefined;
   /** What it said of each file, once it has. */
   notes?: ReadonlyMap<string, string>;
   /** How much was read, said under the bars until you point at a file. */

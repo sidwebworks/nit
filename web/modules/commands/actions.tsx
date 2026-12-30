@@ -429,7 +429,10 @@ export const actions: Action[] = [
     keys: ["e"],
     icon: <EditPencil />,
     when: () => !!focusedDraft(),
-    run: (services) => services.get(IDraftsService).editDraft(getState().focused!),
+    run: (services) => {
+      const draft = focusedDraft();
+      if (draft) services.get(IDraftsService).editDraft(draft.id);
+    },
   },
   {
     id: "delete-comment",
@@ -440,7 +443,10 @@ export const actions: Action[] = [
     icon: <Trash />,
     // A dismissed finding is folded already, and is never posted: there is nothing more to delete.
     when: () => !!focusedDraft() && !focusedDraft()?.proposal?.dismissed,
-    run: (services) => services.get(IDraftsService).removeDraft(getState().focused!),
+    run: (services) => {
+      const draft = focusedDraft();
+      if (draft) services.get(IDraftsService).removeDraft(draft.id);
+    },
   },
   {
     id: "apply-suggestion",
@@ -450,7 +456,10 @@ export const actions: Action[] = [
     keys: ["a"],
     icon: <CheckCircle />,
     when: () => focusedDraft()?.suggestion != null,
-    run: (services) => void services.get(IDraftsService).applySuggestion(getState().focused!),
+    run: (services) => {
+      const draft = focusedDraft();
+      if (draft) void services.get(IDraftsService).applySuggestion(draft.id);
+    },
   },
   {
     id: "revert-change",
@@ -481,7 +490,10 @@ export const actions: Action[] = [
     icon: <Send />,
     // One post at a time: while another is on its way, its button waits too.
     when: () => canPostNow(getState()) && !isPosting(getState()) && !!focusedDraft() && !focusedDraft()?.proposal,
-    run: (services) => void services.get(IReviewPostService).commentNow(getState().focused!),
+    run: (services) => {
+      const draft = focusedDraft();
+      if (draft) void services.get(IReviewPostService).commentNow(draft.id);
+    },
   },
   {
     id: "approve",
@@ -627,7 +639,10 @@ export const actions: Action[] = [
       const draft = focusedDraft();
       return !!draft && isWaiting(draft);
     },
-    run: (services) => services.get(IJobService).accept(getState().focused!),
+    run: (services) => {
+      const draft = focusedDraft();
+      if (draft) services.get(IJobService).accept(draft.id);
+    },
   },
   {
     id: "agent-panel",
@@ -759,7 +774,10 @@ export const actions: Action[] = [
     keys: ["r"],
     icon: <ChatLines />,
     when: () => !!focusedThread(),
-    run: (services) => services.get(IDraftsService).startReply(focusedThread()!.id),
+    run: (services) => {
+      const thread = focusedThread();
+      if (thread) services.get(IDraftsService).startReply(thread.id);
+    },
   },
   {
     id: "resolve",
@@ -770,8 +788,8 @@ export const actions: Action[] = [
     icon: <CheckCircle />,
     when: () => !!focusedThread(),
     run: (services) => {
-      const t = focusedThread()!;
-      void services.get(IGitHubService).setThreadResolved(t.id, !t.resolved);
+      const thread = focusedThread();
+      if (thread) void services.get(IGitHubService).setThreadResolved(thread.id, !thread.resolved);
     },
   },
   {
@@ -790,7 +808,10 @@ export const actions: Action[] = [
     keys: ["x"],
     icon: <CheckCircle />,
     when: () => withAgent(),
-    run: (services) => services.get(IDraftsService).removeDraft(focusedDraft()!.id, true),
+    run: (services) => {
+      const draft = focusedDraft();
+      if (draft) services.get(IDraftsService).removeDraft(draft.id, true);
+    },
   },
   {
     id: "undo",

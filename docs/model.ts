@@ -33,8 +33,10 @@ export function slug(text: string) {
 /** A page from its Markdown. Throws when it has no title or no summary, which its test catches first. */
 export function parsePage(id: string, group: string, source: string): DocPage {
   const match = /^# (.+)\n+([\s\S]*)$/.exec(source.trim());
-  if (!match) throw new Error(`The docs page "${id}" doesn't start with a "# " title`);
-  const [, title, rest] = match;
+  const title = match?.[1];
+  const rest = match?.[2];
+  if (title === undefined || rest === undefined)
+    throw new Error(`The docs page "${id}" doesn't start with a "# " title`);
   const [summary = "", ...after] = rest.split(/\n[^\S\n]*\n/);
   if (!summary.trim() || /^[#>|`\-*\d]/.test(summary.trim()))
     throw new Error(`The docs page "${id}" needs a paragraph under its title that says what it is for`);
@@ -44,7 +46,10 @@ export function parsePage(id: string, group: string, source: string): DocPage {
     group,
     title: title.trim(),
     summary: summary.replace(/\s*\n\s*/g, " ").trim(),
-    sections: [...body.matchAll(/^## (.+)$/gm)].map((m) => ({ id: slug(m[1]), title: m[1].trim() })),
+    sections: [...body.matchAll(/^## (.+)$/gm)].flatMap((m) => {
+      const section = m[1];
+      return section === undefined ? [] : [{ id: slug(section), title: section.trim() }];
+    }),
     body,
   };
 }

@@ -14,7 +14,7 @@ export function Tooltip({
   children,
 }: Hint & {
   label: string;
-  side?: "top" | "bottom" | "right";
+  side?: "top" | "bottom" | "right" | undefined;
   children: ReactElement<Record<string, unknown>>;
 }) {
   const shown = useHintKey({ keys, action });
@@ -49,7 +49,15 @@ export const TooltipProvider = ({ children }: { children: ReactNode }) => (
  * A key, with an edge round it: a sequence ("g d") is a key for each step, with "then" between. `quiet` draws the
  * label alone, for a hint in a row. `k` is a key as written; `action` names an action, and the key it has now shows.
  */
-export function Kbd({ k, action, quiet = false }: { k?: string; action?: string; quiet?: boolean }) {
+export function Kbd({
+  k,
+  action,
+  quiet = false,
+}: {
+  k?: string | undefined;
+  action?: string | undefined;
+  quiet?: boolean;
+}) {
   const shown = useHintKey({ keys: k, action });
   if (!shown) return null;
   const label = keyLabel(shown);
@@ -82,7 +90,7 @@ export function Kbd({ k, action, quiet = false }: { k?: string; action?: string;
  * A hint's key: `keys` for a key no action owns (Esc, Enter in a box), as written; `action` for an
  * action's, by its id, so the hint shows the key you bound to it, or none if you unbound it.
  */
-export type Hint = { keys?: string; action?: string };
+export type Hint = { keys?: string | undefined; action?: string | undefined };
 
 /** An action's keys now. The keybinding service answers (shared/services/keybinding-service.tsx). */
 type KeysOf = (action: string) => readonly string[];

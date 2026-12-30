@@ -1,7 +1,16 @@
 import { expect, spyOn, test } from "bun:test";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { api } from "./api";
-import { boundFileText, FILE_TEXT_KEPT, hoverQuery, keptQuery, warmCommits } from "./query";
+import {
+  BOUNDED_QUERY_FAMILIES,
+  boundFileText,
+  FILE_TEXT_KEPT,
+  fileQuery,
+  hoverQuery,
+  keptQuery,
+  MAX_FAMILY_ENTRIES,
+  warmCommits,
+} from "./query";
 
 test("a hover with nothing but why the server said nothing is an answer, asked again next time; with neither, it is none", async () => {
   const at = { path: "a.mjs", side: "additions", line: 3 } as const;
@@ -27,11 +36,11 @@ test("warming the commits page asks for the newest commit's patch only when it i
   });
   const patch = spyOn(api, "commitPatch").mockResolvedValue("diff --git a/a b/a\n");
   await warmCommits(new QueryClient(), "r1");
-  expect(patch.mock.calls).toEqual([["small"]]);
+  expect(patch.mock.calls.map(([sha]) => sha)).toEqual(["small"]);
 
   commits.mockResolvedValue({ own: true, commits: [commit("big")] });
   await warmCommits(new QueryClient(), "r2");
-  expect(patch.mock.calls).toEqual([["small"]]);
+  expect(patch.mock.calls.map(([sha]) => sha)).toEqual(["small"]);
   for (const spy of [commits, sizes, patch]) spy.mockRestore();
 });
 
@@ -51,6 +60,38 @@ test("reading 13,000 files' text keeps no more than the bound, letting the oldes
   expect(client.getQueryData(key(0))).toBeDefined();
   stop();
   bound();
+});
+
+test("long-lived query families are bounded, dropping the unobserved entries updated longest ago first", () => {
+  const client = new QueryClient();
+  const bound = boundFileText(client);
+  const families = BOUNDED_QUERY_FAMILIES.filter((family) => family !== "file");
+  for (const family of families) {
+    const key = (i: number) => [family, "rev", `k${i}`];
+    // The first entry stays on a screen the whole time.
+    const stop = new QueryObserver(client, { queryKey: key(0), enabled: false }).subscribe(() => {});
+    client.setQueryData(key(0), { data: 0 }, { updatedAt: 0 });
+    for (let i = 1; i <= MAX_FAMILY_ENTRIES + 25; i++) client.setQueryData(key(i), { data: i }, { updatedAt: i });
+    const kept = client.getQueryCache().findAll({ queryKey: [family] });
+    expect(kept.length).toBeLessThanOrEqual(MAX_FAMILY_ENTRIES);
+    expect(client.getQueryData(key(0))).toEqual({ data: 0 });
+    expect(client.getQueryData(key(1))).toBeUndefined();
+    expect(client.getQueryData(key(MAX_FAMILY_ENTRIES + 25))).toBeDefined();
+    stop();
+  }
+  bound();
+});
+
+test("file queries pass the query's abort signal to the api", async () => {
+  const client = new QueryClient();
+  let seen: AbortSignal | undefined;
+  const file = spyOn(api, "file").mockImplementation(async (_path, _prev, signal) => {
+    seen = signal;
+    return { old: "", new: "" };
+  });
+  await client.fetchQuery(fileQuery("r1", "a.ts"));
+  expect(seen).toBeInstanceOf(AbortSignal);
+  file.mockRestore();
 });
 
 test("what this browser keeps is read once a page, by whoever asks first, and a change is every reader's", async () => {

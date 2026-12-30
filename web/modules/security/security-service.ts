@@ -41,49 +41,49 @@ export const ISecurityService = createServiceId<ISecurityService>("securityServi
 type SecurityState = { security: SecurityScan | null; securityOpen: boolean };
 
 export class SecurityService implements ISecurityService {
-  private readonly _ask: (again: boolean, download?: boolean) => Effect.Effect<SecurityScan | null, unknown>;
+  private readonly ask: (again: boolean, download?: boolean) => Effect.Effect<SecurityScan | null, unknown>;
   /** Loaded once: before that, asking would start a scan for a page nobody has seen. */
-  private _loaded = false;
+  private loaded = false;
 
   constructor(
-    private readonly _state: IStore<SecurityState>,
-    private readonly _server: SecurityServer,
+    private readonly state: IStore<SecurityState>,
+    private readonly server: SecurityServer,
   ) {
-    const server = this._server;
-    this._ask = Effect.fn("Security.scan")(function* (again: boolean, download = false) {
+    const scanServer = this.server;
+    this.ask = Effect.fn("Security.scan")(function* (again: boolean, download = false) {
       yield* Effect.annotateCurrentSpan("security.again", again);
       yield* Effect.annotateCurrentSpan("security.download", download);
-      const { scan } = yield* server.scanSecurity(again, download);
+      const { scan } = yield* scanServer.scanSecurity(again, download);
       if (scan) yield* Effect.annotateCurrentSpan("security.running", isScanning(scan));
       return scan;
     });
   }
 
   async load() {
-    this._loaded = true;
-    this._put(await Effect.runPromise(this._ask(false)));
+    this.loaded = true;
+    this.put(await Effect.runPromise(this.ask(false)));
   }
 
   // A quick scan can end before the page's live connection opens, and its end is then told to nobody.
   async catchUp() {
-    if (this._loaded) await this.load();
+    if (this.loaded) await this.load();
   }
 
   scan() {
-    return this._scan(true, false);
+    return this.runScan(true, false);
   }
 
   download() {
-    return this._scan(false, true);
+    return this.runScan(false, true);
   }
 
-  private async _scan(again: boolean, download: boolean) {
-    this._state.set({ securityOpen: true });
-    const asked = await Effect.runPromiseExit(this._ask(again, download));
-    if (Exit.isSuccess(asked)) this._put(asked.value);
+  private async runScan(again: boolean, download: boolean) {
+    this.state.set({ securityOpen: true });
+    const asked = await Effect.runPromiseExit(this.ask(again, download));
+    if (Exit.isSuccess(asked)) this.put(asked.value);
     else {
-      const now = this._state.get().security;
-      this._put({
+      const now = this.state.get().security;
+      this.put({
         seq: (now?.seq ?? 0) + 1,
         key: now?.key ?? "",
         startedAt: Date.now(),
@@ -107,17 +107,17 @@ export class SecurityService implements ISecurityService {
   }
 
   handleEvent(scan: SecurityScan) {
-    this._put(scan);
+    this.put(scan);
   }
 
   show(open: boolean) {
-    this._state.set({ securityOpen: open });
+    this.state.set({ securityOpen: open });
   }
 
   /** Keeps `scan` unless the page has later news: a fast scan's end can pass the answer that started it. */
-  private _put(scan: SecurityScan | null) {
-    const now = this._state.get().security;
-    if (scan && !(now && scan.seq < now.seq)) this._state.set({ security: scan });
+  private put(scan: SecurityScan | null) {
+    const now = this.state.get().security;
+    if (scan && !(now && scan.seq < now.seq)) this.state.set({ security: scan });
   }
 }
 
@@ -184,13 +184,13 @@ export function summaryOf(scan: SecurityScan): Summary {
   const [failed, waiting] = [by("failed"), by("needs_database")];
   const ran = scan.scanners.some((s) => s.state === "done" && s.source !== "github");
   if (scan.findings.length) {
-    const worst = scan.findings[0].severity;
+    const worst = scan.findings[0]?.severity;
     const tone = worst === "low" ? "quiet" : "warn";
     return { text: counted(scan.findings.length, "finding"), tone, quiet: false };
   }
   if (isScanning(scan)) return { text: "Scanning", tone: "quiet", quiet: false };
-  if (waiting.length) return { text: `${waiting[0].name} needs its database`, tone: "quiet", quiet: false };
-  if (failed.length === 1) return { text: `${failed[0].name} failed`, tone: "fail", quiet: false };
+  if (waiting.length) return { text: `${waiting[0]?.name} needs its database`, tone: "quiet", quiet: false };
+  if (failed.length === 1) return { text: `${failed[0]?.name} failed`, tone: "fail", quiet: false };
   if (failed.length) return { text: `${failed.length} scanners failed`, tone: "fail", quiet: false };
   if (ran) return { text: "No findings", tone: "quiet", quiet: false };
   const installed = scan.scanners.some((s) => s.source !== "github" && s.state !== "missing");

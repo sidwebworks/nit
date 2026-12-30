@@ -20,7 +20,8 @@ function runOf(runs: readonly LineRun[], line: number): LineRun | null {
   let [lo, hi] = [0, runs.length];
   while (lo < hi) {
     const mid = (lo + hi) >>> 1;
-    if (runs[mid].line + runs[mid].lines <= line) lo = mid + 1;
+    const run = runs[mid];
+    if (run !== undefined && run.line + run.lines <= line) lo = mid + 1;
     else hi = mid;
   }
   const run = runs[lo];
@@ -80,7 +81,10 @@ export function linesByPerson(
   }
   const people = [...counts]
     .map(([person, n]) => ({ person, lines: n }))
-    .sort((a, b) => b.lines - a.lines || authors.people[a.person].name.localeCompare(authors.people[b.person].name));
+    .sort(
+      (a, b) =>
+        b.lines - a.lines || (authors.people[a.person]?.name ?? "").localeCompare(authors.people[b.person]?.name ?? ""),
+    );
   return { people, uncommitted, lines };
 }
 
@@ -88,7 +92,7 @@ export function linesByPerson(
 export function blameLabel(authors: LineAuthors, of: LineAuthorOf, when = ago): string {
   if ("uncommitted" in of) return "Not committed yet";
   const person = authors.people[of.person];
-  const name = person.role === "you" ? "You" : person.name;
+  const name = person?.role === "you" ? "You" : (person?.name ?? "Unknown");
   return `${name} · ${when(of.commit.at)}`;
 }
 
@@ -128,7 +132,7 @@ export function rowMarks(
       return { who: null, label: null };
     }
     const person = "uncommitted" in of ? -1 : of.person;
-    const at = person >= 0 ? picked[person] : -1;
+    const at = person >= 0 ? (picked[person] ?? -1) : -1;
     const who = at >= 0 ? String(at) : person >= 0 && person === pointed ? "p" : null;
     // Which commit, or -1 for lines not committed: a run is one of either.
     const key = "uncommitted" in of ? -1 : authors.commits.indexOf(of.commit);
@@ -148,7 +152,7 @@ export function pickedRuns(
   const runs: { side: Side; start: number; end: number; at: number }[] = [];
   for (const { side, line } of shown) {
     const of = authorOf(authors, side, line);
-    const at = of && !("uncommitted" in of) ? picked[of.person] : -1;
+    const at = of && !("uncommitted" in of) ? (picked[of.person] ?? -1) : -1;
     if (at < 0) continue;
     const run = runs.findLast((r) => r.side === side);
     if (run && run.at === at && run.end === line - 1) run.end = line;

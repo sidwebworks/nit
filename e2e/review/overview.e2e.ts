@@ -109,7 +109,12 @@ test("a press on the minimap beside a diff goes to that part of the file", async
   });
   await page.evaluate((to: { x: number; y: number } | null) => {
     const minimap = document.querySelector("[data-minimap]");
-    const press = { bubbles: true, button: 0, pointerId: 1, clientX: to?.x, clientY: to?.y };
+    const press: PointerEventInit = {
+      bubbles: true,
+      button: 0,
+      pointerId: 1,
+      ...(to ? { clientX: to.x, clientY: to.y } : {}),
+    };
     try {
       minimap?.dispatchEvent(new PointerEvent("pointerdown", press));
     } catch {

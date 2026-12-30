@@ -1,3 +1,9 @@
+/* A chapter of the reading order (modules/files/ui/Guide.tsx): skip off-screen chapters until scrolled near. */
+.guide-chapter {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 12rem;
+}
+
 /* Where there is to read (modules/files/ui/Breakdown.tsx). A bar's fill says how much its files ask of a reader. */
 [data-fill] {
   background: color-mix(in oklch, var(--ink) 46%, var(--page));

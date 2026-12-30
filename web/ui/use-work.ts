@@ -21,7 +21,7 @@ export function useWork(options?: { isDoneBrief?: boolean }) {
     isBusy: () => actor.getSnapshot().matches("working"),
     start: (work: Work, of?: string) => {
       if (actor.getSnapshot().status === "stopped") void work().catch(noop);
-      else send({ type: "START", work, of });
+      else send({ type: "START", work, ...(of !== undefined ? { of } : {}) });
     },
     clear: () => send({ type: "CLEAR" }),
   };

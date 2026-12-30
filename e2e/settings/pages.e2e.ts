@@ -56,7 +56,11 @@ test("a reload in Settings opens on Settings, with no review before it, and stay
   await page.goto(`${review}?file=pay.ts&panel=settings&page=connections`);
   const settings = page.getByRole("dialog", { name: "Settings" });
   await expect(settings.getByRole("button", { name: /^Connections/ })).toHaveAttribute("aria-current", "page");
-  await page.evaluate(() => document.querySelector('[role="dialog"]')!.toggleAttribute("data-first", true));
+  await page.evaluate(() => {
+    const dialog = document.querySelector('[role="dialog"]');
+    if (!dialog) throw new Error("the settings dialog is missing");
+    dialog.toggleAttribute("data-first", true);
+  });
 
   answer();
   await expect(page.locator("[data-diff-scroll]")).toHaveCount(1);

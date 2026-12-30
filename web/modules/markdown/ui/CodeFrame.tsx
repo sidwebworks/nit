@@ -9,7 +9,15 @@ import { Copy } from "~/ui/icons";
  * sideways inside itself, and fades at the edge that hides more, so it reads as "there's more"
  * rather than as cut off.
  */
-export function CodeFrame({ children, lang, source }: { children: ReactNode; lang?: string; source?: string }) {
+export function CodeFrame({
+  children,
+  lang,
+  source,
+}: {
+  children: ReactNode;
+  lang?: string | undefined;
+  source?: string | undefined;
+}) {
   const box = useRef<HTMLDivElement>(null);
   const [more, setMore] = useState({ before: false, after: false });
   useEffect(() => {
@@ -45,7 +53,7 @@ export function CodeFrame({ children, lang, source }: { children: ReactNode; lan
 }
 
 /** A named block's header: its language, and a button to copy it. */
-function CodeBlockHead({ lang, source, frame }: { lang?: string; source: string; frame: ReactNode }) {
+function CodeBlockHead({ lang, source, frame }: { lang?: string | undefined; source: string; frame: ReactNode }) {
   const clipboard = useService(IClipboardService);
   return (
     <div className="code-block">
@@ -80,7 +88,7 @@ export function DiffLines({ source }: { source: string }) {
           return (
             // biome-ignore lint/suspicious/noArrayIndexKey: lines of one fixed block
             <span key={i} className="line" data-kind={kind}>
-              <span className="sign">{marked ? line[0].trim() : ""}</span>
+              <span className="sign">{marked ? line.charAt(0).trim() : ""}</span>
               <span className="text">{(marked ? line.slice(1) : line) || " "}</span>
             </span>
           );

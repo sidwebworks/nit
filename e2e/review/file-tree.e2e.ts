@@ -22,16 +22,20 @@ test("a file clicked while the list is still scrolling opens", async ({ shop, pa
     Array.from({ length: 80 }, (_, i) => [`file-${String(i).padStart(2, "0")}.ts`, "a\n"]),
   );
   await shop.open({ "read.me": "a\n" }, many);
-  const list = (await fileRow(page, "file-05.ts").boundingBox())!;
+  const list = await fileRow(page, "file-05.ts").boundingBox();
+  if (!list) throw new Error("file-05.ts has no box");
 
   await page.mouse.move(list.x + 40, list.y + list.height / 2);
   // The list has moved and come to rest, and still counts as scrolling for a moment.
   const stillScrolling = () =>
     page.evaluate(async () => {
-      const tree = [...document.querySelectorAll("*")].find((e) =>
+      const owner = [...document.querySelectorAll("*")].find((e) =>
         e.shadowRoot?.querySelector("[data-file-tree-virtualized-scroll]"),
-      )!.shadowRoot!;
-      const list = tree.querySelector("[data-file-tree-virtualized-scroll]")!;
+      );
+      const tree = owner?.shadowRoot;
+      if (!tree) throw new Error("the file tree's shadow root is missing");
+      const list = tree.querySelector("[data-file-tree-virtualized-scroll]");
+      if (!list) throw new Error("the file tree's scroll container is missing");
       let before = 0;
       while (list.scrollTop === 0 || list.scrollTop !== before) {
         before = list.scrollTop;
@@ -72,7 +76,9 @@ test("folding a folder leaves the open file marked, and turns no arrow but its o
         (event) => {
           const { propertyName, target } = event as TransitionEvent;
           if (propertyName === "transform")
-            seen.push((target as Element).closest<HTMLElement>("[data-item-path]")?.dataset.itemPath ?? "");
+            seen.push(
+              (target as Element).closest<HTMLElement>("[data-item-path]")?.getAttribute("data-item-path") ?? "",
+            );
         },
         true,
       );

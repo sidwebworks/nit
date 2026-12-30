@@ -36,7 +36,7 @@ const html = (source: string, options?: Parameters<typeof markdownNodes>[1]) =>
 function elements(nodes: ReactNode): ReactElement<Record<string, unknown>>[] {
   if (Array.isArray(nodes)) return nodes.flatMap(elements);
   if (!isValidElement<Record<string, unknown>>(nodes)) return [];
-  return [nodes, ...elements(nodes.props.children as ReactNode)];
+  return [nodes, ...elements(nodes.props["children"] as ReactNode)];
 }
 
 test("an author's HTML can't run: no script, no handler, no javascript: link, no style or class of theirs", () => {
@@ -54,7 +54,9 @@ test("an author's HTML can't run: no script, no handler, no javascript: link, no
   expect(out).not.toMatch(/<script|<iframe|<svg|<style|<form|<button|<input/);
   expect(out).not.toMatch(/javascript:|data:text|onerror|onclick|position|inset-0|id="root"/i);
   expect(out).not.toContain("<a ");
-  expect(out).toContain('<img src="https://github.com/user-attachments/assets/1" alt=""/>');
+  expect(out).toContain(
+    '<img src="https://github.com/user-attachments/assets/1" alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer"/>',
+  );
   expect(out).toContain("<span>one</span>");
   expect(out).toContain("<div>over the page</div>");
 });
@@ -69,7 +71,9 @@ test("an image from elsewhere waits behind a button, in Markdown, in HTML and in
     ].join("\n\n"),
   );
   expect(out).toContain("Load image “pixel” from tracker.example</button>");
-  expect(out).toContain('<img src="https://github.com/user-attachments/assets/1" alt="ours"/>');
+  expect(out).toContain(
+    '<img src="https://github.com/user-attachments/assets/1" alt="ours" loading="lazy" decoding="async" referrerPolicy="no-referrer"/>',
+  );
   expect(out).toContain('<source srcSet="https://avatars.githubusercontent.com/u/1 2x"/>');
   expect(out.match(/Load image/g)).toHaveLength(3);
   expect(out).not.toMatch(/(src|srcset)="[^"]*tracker\.example/i);
@@ -92,8 +96,8 @@ test("the nth box drawn ticks the nth task in the source, and an author's own <i
   const boxes = elements(markdownNodes(source, { onToggleTask: (i) => ticked.push(i) })).filter(
     (e) => e.type === "input",
   );
-  expect(boxes.map((b) => b.props.checked)).toEqual([false, true, false, false]);
-  for (const box of boxes) (box.props.onChange as () => void)();
+  expect(boxes.map((b) => b.props["checked"])).toEqual([false, true, false, false]);
+  for (const box of boxes) (box.props["onChange"] as () => void)();
   expect(ticked).toEqual([0, 1, 2, 3]);
   expect(toggleTask(source, 2)).toContain("1. [x] loose");
   expect(html(source)).toContain(
@@ -113,8 +117,8 @@ test("a fence goes to the review's highlighter, a suggestion is drawn as one, an
   expect(rest).toContain("<code>let b;</code>");
   expect(rest).toContain('<pre class="wrap"><code>plain &lt;b&gt;</code></pre>');
   const diff = elements(markdownNodes("```suggestion\nlet b;\n```", { suggestionBase: ["var b;"] }))[0];
-  expect(diff.type).toBe(SuggestionDiff);
-  expect(diff.props).toEqual({ before: ["var b;"], after: ["let b;"] });
+  expect(diff?.type).toBe(SuggestionDiff);
+  expect(diff?.props).toEqual({ before: ["var b;"], after: ["let b;"] });
 });
 
 test("a ```diff fence is coloured line by line, and a ```text fence keeps its columns", () => {

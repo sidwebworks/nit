@@ -197,6 +197,7 @@ function ShortcutsWindow() {
     ),
     ...OWN,
   ];
+  const firstPointed = pointed[0];
   return (
     <Dialog.Root
       open
@@ -256,9 +257,9 @@ function ShortcutsWindow() {
               onPick={(key) => setFilter((was) => (was === keyLabel(key) ? "" : keyLabel(key)))}
             />
             <p className="flex h-9 min-w-0 items-center gap-2 text-caption text-ink-3">
-              {pointed.length ? (
+              {firstPointed ? (
                 <>
-                  <Kbd k={pointed[0].key} />
+                  <Kbd k={firstPointed.key} />
                   <span className="truncate">
                     {pointed.map((u, i) => (
                       <span key={u.id}>

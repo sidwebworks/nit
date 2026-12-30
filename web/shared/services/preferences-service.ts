@@ -51,97 +51,97 @@ export const IPreferencesService = createServiceId<IPreferencesService>("prefere
 const SAVE_PAUSE_MS = 300;
 
 export class PreferencesService extends Disposable implements IPreferencesService {
-  private readonly _onDidChangeHiddenChanges = this._register(new Emitter<void>());
-  readonly onDidChangeHiddenChanges = this._onDidChangeHiddenChanges.event;
+  private readonly hiddenChanges = this.register(new Emitter<void>());
+  readonly onDidChangeHiddenChanges = this.hiddenChanges.event;
 
   /** The last value nit took, per preference: what a refusal puts back. */
-  private readonly _savedValueByKey: Partial<Prefs> = {};
+  private readonly savedValueByKey: Partial<Prefs> = {};
   /**
    * The pause before each preference is saved. Pacer's plain Debouncer, with the save outside it:
    * an AsyncDebouncer clears the waiting call when an older save is answered, so an edit made
    * just before that answer was lost.
    */
-  private readonly _saveDebouncersByKey: Partial<Record<keyof Prefs, Debouncer<() => void>>> = {};
+  private readonly saveDebouncersByKey: Partial<Record<keyof Prefs, Debouncer<() => void>>> = {};
   /** Saves sent or waiting, per preference: while any are, a shared echo doesn't overwrite the page. */
-  private readonly _pendingSavesByKey = new Map<keyof Prefs, number>();
+  private readonly pendingSavesByKey = new Map<keyof Prefs, number>();
 
   constructor(
-    private readonly _state: IStore<PreferencesSlice>,
-    private readonly _savePreferences: (patch: Partial<Prefs>) => Promise<unknown>,
-    private readonly _notifications: INotificationService,
-    private readonly _queryClient: Pick<QueryClient, "invalidateQueries">,
+    private readonly state: IStore<PreferencesSlice>,
+    private readonly savePreferences: (patch: Partial<Prefs>) => Promise<unknown>,
+    private readonly notifications: INotificationService,
+    private readonly queryClient: Pick<QueryClient, "invalidateQueries">,
   ) {
     super();
   }
 
   updatePreferences(patch: Partial<Prefs>) {
-    const prefs = this._state.get().prefs;
+    const prefs = this.state.get().prefs;
     for (const key of Object.keys(patch) as (keyof Prefs)[]) {
-      if (!(key in this._savedValueByKey)) Object.assign(this._savedValueByKey, { [key]: prefs[key] });
-      const debouncer = this._saveDebouncerFor(key);
-      if (!debouncer.store.state.isPending) this._countPendingSave(key, 1); // one per save, not per call
+      if (!(key in this.savedValueByKey)) Object.assign(this.savedValueByKey, { [key]: prefs[key] });
+      const debouncer = this.saveDebouncerFor(key);
+      if (!debouncer.store.state.isPending) this.countPendingSave(key, 1); // one per save, not per call
       debouncer.maybeExecute();
     }
-    this._showPreferences(patch);
+    this.showPreferences(patch);
     // What is picked is saved at once, so a reload right after keeps it; only a number is held down
     // on its stepper. Picked again while that save is on its way, it waits too: two saves side by
     // side could land in either order.
     for (const key of Object.keys(patch) as (keyof Prefs)[])
-      if (typeof patch[key] !== "number" && this._pendingSavesByKey.get(key) === 1) this._saveDebouncerFor(key).flush();
+      if (typeof patch[key] !== "number" && this.pendingSavesByKey.get(key) === 1) this.saveDebouncerFor(key).flush();
   }
 
-  private _saveDebouncerFor(key: keyof Prefs) {
-    this._saveDebouncersByKey[key] ??= this._register(
-      disposablePacer(new Debouncer<() => void>(() => void this._save(key), { wait: SAVE_PAUSE_MS })),
+  private saveDebouncerFor(key: keyof Prefs) {
+    this.saveDebouncersByKey[key] ??= this.register(
+      disposablePacer(new Debouncer<() => void>(() => void this.save(key), { wait: SAVE_PAUSE_MS })),
     );
-    return this._saveDebouncersByKey[key];
+    return this.saveDebouncersByKey[key];
   }
 
   applySharedPreferences(shared: Prefs) {
-    const current = this._state.get().prefs;
+    const current = this.state.get().prefs;
     const prefs = { ...shared };
     for (const key of Object.keys(prefs) as (keyof Prefs)[])
-      if (this._pendingSavesByKey.has(key)) Object.assign(prefs, { [key]: current[key] });
-      else if (key in this._savedValueByKey) Object.assign(this._savedValueByKey, { [key]: shared[key] });
+      if (this.pendingSavesByKey.has(key)) Object.assign(prefs, { [key]: current[key] });
+      else if (key in this.savedValueByKey) Object.assign(this.savedValueByKey, { [key]: shared[key] });
     if (JSON.stringify(prefs) === JSON.stringify(current)) return;
     const isHiddenChanged = hiddenChangeKindsOf(prefs).join() !== hiddenChangeKindsOf(current).join();
-    this._state.set({ prefs });
-    void this._queryClient.invalidateQueries({ queryKey: configQuery.queryKey });
-    void this._queryClient.invalidateQueries({ queryKey: aiRunsQuery.queryKey });
-    if (isHiddenChanged) this._onDidChangeHiddenChanges.fire();
+    this.state.set({ prefs });
+    void this.queryClient.invalidateQueries({ queryKey: configQuery.queryKey });
+    void this.queryClient.invalidateQueries({ queryKey: aiRunsQuery.queryKey });
+    if (isHiddenChanged) this.hiddenChanges.fire();
   }
 
   /** Sends the preference as it stands now; a refusal puts back only what was refused. */
-  private async _save(key: keyof Prefs) {
-    const sent = this._state.get().prefs[key];
+  private async save(key: keyof Prefs) {
+    const sent = this.state.get().prefs[key];
     try {
-      await this._savePreferences({ [key]: sent });
-      Object.assign(this._savedValueByKey, { [key]: sent });
-      void this._queryClient.invalidateQueries({ queryKey: configQuery.queryKey }); // Settings reads the file again
-      void this._queryClient.invalidateQueries({ queryKey: aiRunsQuery.queryKey }); // the server decides what runs AI
+      await this.savePreferences({ [key]: sent });
+      Object.assign(this.savedValueByKey, { [key]: sent });
+      void this.queryClient.invalidateQueries({ queryKey: configQuery.queryKey }); // Settings reads the file again
+      void this.queryClient.invalidateQueries({ queryKey: aiRunsQuery.queryKey }); // the server decides what runs AI
     } catch (error) {
       const reason = reasonOf(error, "nit didn't take this value.");
       // A newer edit of the same preference is on its own way: leave it.
-      if (this._state.get().prefs[key] === sent) this._showPreferences({ [key]: this._savedValueByKey[key] });
-      this._notifications.error("Couldn't save that setting", {
+      if (this.state.get().prefs[key] === sent) this.showPreferences({ [key]: this.savedValueByKey[key] });
+      this.notifications.error("Couldn't save that setting", {
         why: reason,
         again: () => this.updatePreferences({ [key]: sent }),
       });
     } finally {
-      this._countPendingSave(key, -1);
+      this.countPendingSave(key, -1);
     }
   }
 
   /** The value on the page, and the review read again when it changes what the diff leaves out. */
-  private _showPreferences(patch: Partial<Prefs>) {
-    const before = hiddenChangeKindsOf(this._state.get().prefs).join();
-    this._state.set((s) => ({ prefs: { ...s.prefs, ...patch } }));
-    if (hiddenChangeKindsOf(this._state.get().prefs).join() !== before) this._onDidChangeHiddenChanges.fire();
+  private showPreferences(patch: Partial<Prefs>) {
+    const before = hiddenChangeKindsOf(this.state.get().prefs).join();
+    this.state.set((s) => ({ prefs: { ...s.prefs, ...patch } }));
+    if (hiddenChangeKindsOf(this.state.get().prefs).join() !== before) this.hiddenChanges.fire();
   }
 
-  private _countPendingSave(key: keyof Prefs, by: number) {
-    const count = (this._pendingSavesByKey.get(key) ?? 0) + by;
-    if (count > 0) this._pendingSavesByKey.set(key, count);
-    else this._pendingSavesByKey.delete(key);
+  private countPendingSave(key: keyof Prefs, by: number) {
+    const count = (this.pendingSavesByKey.get(key) ?? 0) + by;
+    if (count > 0) this.pendingSavesByKey.set(key, count);
+    else this.pendingSavesByKey.delete(key);
   }
 }

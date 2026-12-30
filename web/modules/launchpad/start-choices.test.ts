@@ -15,13 +15,14 @@ const bases: Bases = {
     merged: name === "origin/main" || name === "main",
   })),
 };
+const shaOf = (i: number) => `${i}`.repeat(40);
 const commits = Array.from({ length: 9 }, (_, i) => ({
-  sha: `${i}`.repeat(40),
+  sha: shaOf(i),
   subject: i === 8 ? "Round the total" : `Step ${i}`,
   at: i,
 })) as unknown as Commit[];
 const waiting = [{ number: 12, title: "Refunds", updatedAt: "2026-12-25T00:00:00Z" }] as WaitingPullRequest[];
-const all = startChoices(bases, commits, { [commits[0].sha]: { add: 1, del: 0, files: [] } }, waiting);
+const all = startChoices(bases, commits, { [shaOf(0)]: { add: 1, del: 0, files: [] } }, waiting);
 
 test("a branch is listed once, and one with nothing to review not at all", () => {
   expect(all.filter((c) => c.group === "Branches").map((c) => c.name)).toEqual(["fix/tax", "origin/spike"]);
@@ -47,7 +48,7 @@ test("typing finds past the first few, by name or by what it says", () => {
     ["Latest commits", "8888888"],
     ["As typed", "Round"],
   ]);
-  expect(marks.get(`${list[0].target}|t`)?.toSorted((a, b) => a - b)).toEqual([0, 1, 2, 3, 4]);
+  expect(marks.get(`${list[0]?.target}|t`)?.toSorted((a, b) => a - b)).toEqual([0, 1, 2, 3, 4]);
 });
 
 test("what is typed is a choice of its own, unless a row is exactly it", () => {

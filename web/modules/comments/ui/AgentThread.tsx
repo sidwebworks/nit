@@ -92,7 +92,7 @@ function Earlier({ replies, open, onToggle }: { replies: Reply[]; open: boolean;
         <Disclosure open={open} />
       </span>
       <span className="shrink-0 font-medium text-ink-2 tabular-nums">{replies.length} earlier</span>
-      {open ? null : <span className="min-w-0 truncate">{gist(latest.body)}</span>}
+      {open || !latest ? null : <span className="min-w-0 truncate">{gist(latest.body)}</span>}
     </button>
   );
 }

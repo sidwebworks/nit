@@ -65,7 +65,7 @@ test("a refused save puts back the value nit last took and says why, and Try aga
   await wait(350);
   expect(store.get().prefs.wrap).toBe(false);
   expect(toasts.map((t) => [t.title, t.description])).toEqual([["Couldn't save that setting", "not a number"]]);
-  toasts[0].actionProps?.onClick?.();
+  toasts[0]?.actionProps?.onClick?.();
   await wait(350);
   expect(sent).toEqual([{ wrap: true }, { wrap: true }]);
   preferences.dispose();

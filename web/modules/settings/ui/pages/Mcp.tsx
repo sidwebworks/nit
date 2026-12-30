@@ -53,8 +53,9 @@ const isNotOff = (value: unknown) => value !== false;
 
 /** `nit mcp`: nit's code tools for an agent of your own. Pick the agent; it shows the two commands to run. */
 export function Mcp() {
-  const [agent, setAgent] = useState(MCP_AGENTS[0].value);
+  const [agent, setAgent] = useState(MCP_AGENTS[0]?.value ?? "");
   const picked = MCP_AGENTS.find((a) => a.value === agent) ?? MCP_AGENTS[0];
+  if (!picked) return null;
   const find = MCP_AGENTS.map((a) => `${a.label} ${a.add}`).join(" ");
   return (
     <Page

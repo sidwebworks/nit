@@ -34,9 +34,10 @@ export function ProposalFacts({ proposal, said }: { proposal: Proposal; said: st
             <span className="mt-1.5 flex flex-wrap gap-1">
               {also.map((e) => {
                 const m = /^(.+?):(\d+)/.exec(e);
-                return m ? (
-                  <SourceChip key={e} title={e} onOpen={() => open(m[1], Number(m[2]))}>
-                    {basename(m[1])}:{m[2]}
+                const path = m?.[1];
+                return m && path ? (
+                  <SourceChip key={e} title={e} onOpen={() => open(path, Number(m[2]))}>
+                    {basename(path)}:{m[2]}
                   </SourceChip>
                 ) : null;
               })}

@@ -37,7 +37,7 @@ const HOLDERS = new Set(["apps", "crates", "libs", "modules", "packages", "servi
 
 export function areaOf(path: string) {
   const [first, second, ...rest] = path.split("/");
-  if (second === undefined) return "Top folder";
+  if (first === undefined || second === undefined) return "Top folder";
   return HOLDERS.has(first) && rest.length ? second : first;
 }
 
@@ -137,7 +137,7 @@ export const FEW = 10;
 
 /** The folder every one of these is in, as the names of its path. */
 function commonFolder(paths: string[]) {
-  const [first, ...rest] = paths.map((p) => p.split("/").slice(0, -1));
+  const [first = [], ...rest] = paths.map((p) => p.split("/").slice(0, -1));
   let depth = 0;
   while (depth < first.length && rest.every((p) => p[depth] === first[depth])) depth++;
   return first.slice(0, depth);

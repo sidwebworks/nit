@@ -17,6 +17,12 @@ import { ReviewService } from "./review-service";
 // Only the store's initial layout needed it; the theme tests in this run read their own.
 const wait = (ms = 10) => new Promise((resolve) => setTimeout(resolve, ms));
 
+function itemAt<T>(items: readonly T[], index: number): T {
+  const item = items[index];
+  if (item === undefined) throw new Error(`expected an item at ${index}`);
+  return item;
+}
+
 const PATCH = `diff --git a/a.ts b/a.ts
 --- a/a.ts
 +++ b/a.ts
@@ -215,9 +221,14 @@ test("a reload that answers after a newer one is dropped, and an unsaved local d
   unsaved.add("x");
   const older = review.loadReview();
   const newer = review.loadReview();
-  gates[1]();
+  const runGate = (i: number) => {
+    const gate = gates[i];
+    if (!gate) throw new Error(`expected gate ${i}`);
+    gate();
+  };
+  runGate(1);
   await newer;
-  gates[0]();
+  runGate(0);
   await older;
   expect(store.get().data?.repo).toBe("answer 3");
   expect(store.get().drafts.map((d) => d.body)).toEqual(["mine"]);
@@ -394,7 +405,7 @@ test("a big patch shows its first file from its part, opens another once its par
   expect(asked.at(-1)).toBe("parts 2");
   expect(store.get().current).toBe(2);
   expect(store.get().cursor).toEqual({ side: "deletions", line: 6 });
-  expect(store.get().files[2].hunks).toHaveLength(1);
+  expect(itemAt(store.get().files, 2).hunks).toHaveLength(1);
   expect(asked.filter((a) => a.startsWith("parts"))).toEqual(["parts 0,1", "parts 2"]);
 });
 
@@ -411,7 +422,7 @@ test("p from a big patch's first change goes round to the last file, though its 
     review: async () => reviewData(big, [], true),
   });
   await review.loadReview();
-  expect(store.get().files[2].hunks).toHaveLength(0); // only its header so far
+  expect(itemAt(store.get().files, 2).hunks).toHaveLength(0); // only its header so far
   review.jumpToChange(-1);
   await wait();
   expect(store.get().current).toBe(2);
@@ -471,7 +482,7 @@ test("a file with a hidden change stays at its hunks, shows whole with it, and f
   const contents = { old: `${before.join("\n")}\n`, new: `${after.join("\n")}\n` };
   queries.setQueryData(["file", hashText(patch), "a.ts", ""], contents);
   await review.loadReview();
-  const file = () => store.get().files[0];
+  const file = () => itemAt(store.get().files, 0);
   await review.hydrateFile(0);
   // Its sides don't line up past the hunk: Pierre would throw drawing the rest.
   expect([file().isPartial, file().hunks.length]).toEqual([true, 1]);
@@ -498,7 +509,8 @@ test("a file whose sides line up around its hunks is filled in from its text", a
   });
   await review.loadReview();
   await review.hydrateFile(0);
-  expect([store.get().files[0].isPartial, linesUp(store.get().files[0])]).toEqual([false, true]);
+  const file = itemAt(store.get().files, 0);
+  expect([file.isPartial, linesUp(file)]).toEqual([false, true]);
   // Expanding a separator leaves the whole-file toggle off.
   review.setSelection({ side: "additions", line: 5 }, { side: "additions", line: 4 });
   expect(review.getSelection()).toEqual({ side: "additions", start: 4, end: 5 });
@@ -526,16 +538,16 @@ test("reading through 2,000 files keeps only the files around you filled in with
   await review.loadReview();
   for (let i = 0; i < n; i++) {
     await review.openFile(i);
-    if (i % 100 === 0) await review.showWholeFile(store.get().files[i].name, true);
+    if (i % 100 === 0) await review.showWholeFile(itemAt(store.get().files, i).name, true);
   }
   await new Promise((done) => setTimeout(done, 0));
   const files = store.get().files;
-  expect(files[n - 1].isPartial).toBe(false);
+  expect(itemAt(files, n - 1).isPartial).toBe(false);
   expect(files.filter((f) => !f.isPartial).length).toBeLessThanOrEqual(5);
-  expect(files[100].isPartial).toBe(true);
+  expect(itemAt(files, 100).isPartial).toBe(true);
   await review.openFile(100);
-  expect(store.get().fullFiles.has(files[100].name)).toBe(true);
-  expect(store.get().files[100].isPartial).toBe(false);
+  expect(store.get().fullFiles.has(itemAt(files, 100).name)).toBe(true);
+  expect(itemAt(store.get().files, 100).isPartial).toBe(false);
 });
 
 test("a file left before its text is in is folded back once you move on", async () => {
@@ -564,7 +576,7 @@ test("a file left before its text is in is folded back once you move on", async 
   await wait();
   await review.openFile(0);
   await wait();
-  expect(store.get().files[5].isPartial).toBe(true);
+  expect(itemAt(store.get().files, 5).isPartial).toBe(true);
   review.dispose();
 });
 
@@ -589,8 +601,8 @@ test("a file clicked while a reload waits for the open one's part stays open", a
   review.openFile(2);
   await reload;
   await wait();
-  expect(store.get().files[store.get().current].name).toBe("c.ts");
-  expect(store.get().files[2].additionLines.join("")).toContain("SEVEN");
+  expect(itemAt(store.get().files, store.get().current).name).toBe("c.ts");
+  expect(itemAt(store.get().files, 2).additionLines.join("")).toContain("SEVEN");
 });
 
 test("coming back to an unchanged review says which patch the page has, and keeps its files", async () => {
@@ -680,5 +692,29 @@ test("a file still waited on doesn't open over where you went meanwhile", async 
   await opening;
   expect(store.get().current).toBe(0);
   expect(store.get().page).toBe("commits");
+  review.dispose();
+});
+
+test("a big review lets go of a file's part when it folds back, and asks for it again on return", async () => {
+  const n = 8;
+  const patch = Array.from(
+    { length: n },
+    (_, i) => `diff --git a/f${i}.ts b/f${i}.ts
+--- a/f${i}.ts
++++ b/f${i}.ts
+@@ -1 +1 @@
+-old${i}
++new${i}
+`,
+  ).join("");
+  const { review, store, asked } = setUp({ review: async () => reviewData(patch, [], true) });
+  await review.loadReview();
+  expect(asked.filter((a) => a.startsWith("parts"))).toEqual(["parts 0,1"]);
+  await review.openFile(5);
+  expect(itemAt(store.get().files, 5).hunks).toHaveLength(1);
+  await review.openFile(0);
+  // f0 was folded back and its part released, so opening it again asks for that part again.
+  expect(asked.filter((a) => a.startsWith("parts"))).toEqual(["parts 0,1", "parts 5,6", "parts 0,1"]);
+  expect(itemAt(store.get().files, 0).hunks).toHaveLength(1);
   review.dispose();
 });

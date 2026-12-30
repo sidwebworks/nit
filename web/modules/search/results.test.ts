@@ -22,7 +22,9 @@ rename to new.ts
  keep
 -tax there
 `;
-const files = parsePatchFiles(patch)[0].files;
+const parsed = parsePatchFiles(patch)[0];
+if (!parsed) throw new Error("expected a parsed patch");
+const files = parsed.files;
 const on = (path: string, line: number) => ({ path, line, text: "tax", ranges: [], before: [], after: [] });
 const was = (path: string, line: number) => ({ path, line, text: "tax", ranges: [] });
 const read = (pages: Parameters<typeof foundFiles>[0]) =>

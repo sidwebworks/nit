@@ -50,19 +50,19 @@ const ASK_AGAIN_MS = 2000;
 
 export class LicenseService extends Disposable implements ILicenseService {
   constructor(
-    private readonly _state: IStore<LicenseSlice>,
-    private readonly _queryClient: QueryClient,
+    private readonly state: IStore<LicenseSlice>,
+    private readonly queryClient: QueryClient,
     /** Says why the edition isn't known yet. */
     say: (message: string) => void = noop,
   ) {
     super();
     // Read as the page loads, and again and again while the system's prompt is unanswered.
-    const edition = new QueryObserver(_queryClient, {
+    const edition = new QueryObserver(queryClient, {
       ...licenseQuery,
       refetchInterval: ({ state }) => state.error instanceof KeychainWaits && ASK_AGAIN_MS,
     });
     let isHeld = false;
-    this._register(
+    this.register(
       toDisposable(
         edition.subscribe(({ error, isFetching }) => {
           // Asked again, it has no error until the answer: still the same prompt.
@@ -77,8 +77,8 @@ export class LicenseService extends Disposable implements ILicenseService {
 
   async loadLicense(check = false) {
     try {
-      if (check) await putLicense(this._queryClient, await readLicense(true));
-      else await this._queryClient.invalidateQueries({ queryKey: licenseQuery.queryKey });
+      if (check) await putLicense(this.queryClient, await readLicense(true));
+      else await this.queryClient.invalidateQueries({ queryKey: licenseQuery.queryKey });
     } catch (error) {
       // Held back: from here on it is asked for until the prompt is answered.
       if (error instanceof KeychainWaits) void this.loadLicense();
@@ -87,11 +87,11 @@ export class LicenseService extends Disposable implements ILicenseService {
   }
 
   get isAiLocked() {
-    return isAiLockedIn(this._queryClient);
+    return isAiLockedIn(this.queryClient);
   }
 
   openProSettings() {
-    this._state.set(atSettings("pro"));
+    this.state.set(atSettings("pro"));
   }
 }
 

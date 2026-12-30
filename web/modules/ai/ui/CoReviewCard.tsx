@@ -58,11 +58,11 @@ export function Row({
   whole = false,
 }: {
   dot: keyof typeof DOT;
-  place?: string;
+  place?: string | undefined;
   /** What kind of line it is, in words: not a place in the code. */
   label?: string;
   line: ReactNode;
-  onOpen?: () => void;
+  onOpen?: (() => void) | undefined;
   /** One more thing to do with what the row names, at its end. */
   action?: ReactNode;
   whole?: boolean;
@@ -191,7 +191,7 @@ const uncheckedOf = (r: CoReview): Line[] => [
           key: "unread",
           dot: "unchecked" as const,
           line: `Didn't say it read ${r.unread.map(basename).join(", ")}`,
-          path: r.unread[0],
+          path: r.unread[0] ?? null,
         },
       ]
     : []),

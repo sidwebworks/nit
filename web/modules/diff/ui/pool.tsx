@@ -7,7 +7,7 @@ import {
   type WorkerPoolOptions,
 } from "@pierre/diffs/react";
 import DiffWorker from "@pierre/diffs/worker/worker.js?worker";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { ISuggestionService } from "~/modules/comments/suggestion-service";
 import { HIGHLIGHTER, loadHighlighting } from "~/modules/highlight/ui/CodeBlock";
 import { HIGHLIGHT_AT_ONCE, lineDiffOf, withTokenDiff } from "~/modules/review/lines";
@@ -33,6 +33,57 @@ const POOL: WorkerPoolOptions = {
   // Highlights beats a worker round trip on anything this size; Shiki stays in the workers.
   ...(HIGHLIGHTER === "highlights" ? { mainThreadMaxCharacters: HIGHLIGHT_AT_ONCE } : {}),
 };
+
+/** How many highlighted files and diffs each kind of cache keeps around the open one. */
+const CACHE_KEEP = 24;
+
+function oldestKeys(cache: { keys(): Iterator<string> }, count: number) {
+  const keys: string[] = [];
+  for (let it = cache.keys(), next = it.next(); !next.done && keys.length < count; next = it.next())
+    keys.push(next.value);
+  return keys;
+}
+
+function trimCache(cache: { size: number; keys(): Iterator<string> }, evict: (key: string) => boolean) {
+  const excess = cache.size - CACHE_KEEP;
+  if (excess <= 0) return;
+  for (const key of oldestKeys(cache, excess)) evict(key);
+}
+
+function trimPoolCaches(pool: NonNullable<ReturnType<typeof useWorkerPool>>) {
+  const { fileCache, diffCache } = pool.inspectCaches();
+  trimCache(fileCache, (key) => pool.evictFileFromCache(key));
+  trimCache(diffCache, (key) => pool.evictDiffFromCache(key));
+}
+
+/**
+ * The pool's caches are LRUs already, and cut again here as the review moves: a former review's
+ * entries go at once, and each cache keeps only a bounded number of highlighted results. Trimming
+ * the oldest cannot drop the file on screen or what was prepared for the next keys.
+ */
+function BoundedCaches() {
+  const pool = useWorkerPool();
+  const rev = useStore((s) => s.rev);
+  const current = useStore((s) => s.current);
+  const lastRev = useRef<string | null>(null);
+  useEffect(() => {
+    if (!pool) return;
+    const previous = lastRev.current;
+    lastRev.current = rev;
+    if (previous === null || previous === rev) return;
+    const prefix = `p${previous}-`;
+    const { fileCache, diffCache } = pool.inspectCaches();
+    for (const key of oldestKeys(fileCache, fileCache.size)) if (key.startsWith(prefix)) pool.evictFileFromCache(key);
+    for (const key of oldestKeys(diffCache, diffCache.size)) if (key.startsWith(prefix)) pool.evictDiffFromCache(key);
+  }, [pool, rev]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: trim when the open file changes so caches stay bounded
+  useEffect(() => {
+    if (!pool) return;
+    trimPoolCaches(pool);
+    return () => trimPoolCaches(pool);
+  }, [pool, current]);
+  return null;
+}
 
 /** The pool owns the theme and how changed words are marked; this keeps it on what you chose. */
 function ThemeSync() {
@@ -122,6 +173,7 @@ export function HighlightPool({ children }: { children: ReactNode }) {
       }}
     >
       <ThemeSync />
+      <BoundedCaches />
       <HighlightAhead />
       {children}
     </WorkerPoolContextProvider>

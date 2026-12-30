@@ -46,5 +46,5 @@ test("a refused binding keeps the keys before it, and the reason without the key
   });
   await keybindings.setKeys("comment", ["x"]);
   expect(keybindings.getKeys(comment)).toEqual(["c"]);
-  expect(keybindings.bindingErrors.comment).toBe("there's no such key");
+  expect(keybindings.bindingErrors["comment"]).toBe("there's no such key");
 });

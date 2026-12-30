@@ -35,7 +35,7 @@ test("a pull request's own base comes first, as GitHub names it or as the review
     group: "Suggested",
     note: "the pull request's base",
   });
-  expect(first({ ...bases, pullRequest: "origin/v2" }, github("origin/next", "x")).base).toBe("origin/v2");
+  expect(first({ ...bases, pullRequest: "origin/v2" }, github("origin/next", "x"))?.base).toBe("origin/v2");
 });
 
 test("a review is on another base than its pull request by where the diffs start, not by name", () => {

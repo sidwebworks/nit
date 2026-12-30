@@ -258,7 +258,7 @@ function GroupRow({ group }: { group: Part }) {
       {isOpen ? (
         <div className="[--inset:36px]">
           <Some of={group.files} noun="file" className={MORE}>
-            {(f) => <FileLine key={f.path} file={f} place={isOneFolder ? "" : undefined} />}
+            {(f) => <FileLine key={f.path} file={f} {...(isOneFolder ? { place: "" } : {})} />}
           </Some>
         </div>
       ) : null}
@@ -426,7 +426,8 @@ const HUE = new Map(Object.entries(HUES).flatMap(([hue, kinds]) => kinds.map((ki
 export function FileIcon({ path }: { path: string }) {
   const icon = resolveIcon("file-tree-icon-file", path);
   const picture = PICTURES.get(icon.name);
-  if (!picture) return null;
+  const drawing = picture?.drawing;
+  if (!picture || !drawing) return null;
   return (
     <svg
       aria-hidden="true"
@@ -436,7 +437,7 @@ export function FileIcon({ path }: { path: string }) {
       data-file-hue={HUE.get(icon.token ?? "")}
       className="shrink-0 text-ink-3"
       // biome-ignore lint/security/noDangerouslySetInnerHtml: a drawing from the icon library, picked by name
-      dangerouslySetInnerHTML={{ __html: picture.drawing }}
+      dangerouslySetInnerHTML={{ __html: drawing }}
     />
   );
 }

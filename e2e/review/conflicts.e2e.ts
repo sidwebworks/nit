@@ -71,7 +71,8 @@ test("the whole file shows with each conflict in its place, and taking a side pu
   }
   await page.getByRole("button", { name: "1 file in conflict. Resolve" }).click();
 
-  const [first, second] = ["Conflict 1", "Conflict 2"].map((name) => page.getByRole("region", { name, exact: true }));
+  const first = page.getByRole("region", { name: "Conflict 1", exact: true });
+  const second = page.getByRole("region", { name: "Conflict 2", exact: true });
   await expect(second).toContainText("main two");
   // The first key pressed is one that needs the file read: both sides.
   await page.keyboard.press("3");

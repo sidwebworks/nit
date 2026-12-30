@@ -11,7 +11,6 @@ import { createServices } from "./app/services";
 import { Toasts } from "./app/Toasts";
 import { isYours } from "./modules/comments/drafts";
 import { IDraftsService } from "./modules/comments/drafts-service";
-import { loadHighlighting } from "./modules/highlight/ui/CodeBlock";
 import { IGitHubService } from "./modules/pull-request/github-service";
 import { ReportPanel } from "./modules/report/ui/ReportPanel";
 import { ILiveService } from "./modules/review/live-service";
@@ -108,8 +107,8 @@ const applyLook = () => {
   const { fontSize, colorVision, reduceMotion } = getState().prefs;
   const root = document.documentElement;
   root.style.setProperty("--code-size", `${fontSize}px`);
-  root.dataset.vision = colorVision;
-  root.dataset.motion = reduceMotion || systemMotion.matches ? "less" : "full";
+  root.dataset["vision"] = colorVision;
+  root.dataset["motion"] = reduceMotion || systemMotion.matches ? "less" : "full";
 };
 applyLook();
 pageLifetime.add(toDisposable(subscribeToStore(applyLook)));
@@ -123,19 +122,30 @@ const descriptionDrawn = async (github: State["github"]) => {
   await picture.decode().catch(noop);
 };
 
+type Page = { kept: Kept; services: ReturnType<typeof createServices> };
+
 // The page's services are made with what this browser keeps: the query the root route loads, asked
-// here too (it is read once).
-const pageMade = queryClient
-  .query(keptQuery)
-  .then((kept) => ({ kept, services: pageLifetime.add(createServices(kept)) }));
+// here too (it is read once). A hot update may dispose this page's lifetime first: make nothing.
+const pageMade: Promise<Page | null> = queryClient.query(keptQuery).then((kept) => {
+  if (pageLifetime.isDisposed) return null;
+  return { kept, services: pageLifetime.add(createServices(kept)) };
+});
 
 // A page says when nit's server is gone, and reads it again when it is back. A request that found no
 // server before the services were made is said once they are.
-pageLifetime.add(onDidNotReach(() => void pageMade.then(({ services }) => services.get(IConnectionService).lost())));
-void pageMade.then(startPage);
+pageLifetime.add(
+  onDidNotReach(() => {
+    if (pageLifetime.isDisposed) return;
+    void pageMade.then((made) => {
+      if (made && !pageLifetime.isDisposed) made.services.get(IConnectionService).lost();
+    });
+  }),
+);
+void pageMade.then((made) => made && startPage(made));
 
 /** The page's services at work, then the page drawn with them. */
-async function startPage({ kept, services }: Awaited<typeof pageMade>) {
+async function startPage({ kept, services }: Page) {
+  if (pageLifetime.isDisposed) return;
   // A page that showed nothing for want of nit's server loads again when it is back.
   const connection = services.get(IConnectionService);
   pageLifetime.add(
@@ -161,7 +171,10 @@ async function startPage({ kept, services }: Awaited<typeof pageMade>) {
    * (router.tsx): the first block drawn, in a comment, an answer or a hover, is never plain first.
    */
   const codeColoured = async () => {
+    // The Launchpad draws no code, so it doesn't load the highlighter and its themes.
+    if (!base && !location.pathname.startsWith("/settings")) return;
     const { darkThemeName: dark, lightThemeName: light } = services.get(IThemeService).controller.getState();
+    const { loadHighlighting } = await import("./modules/highlight/ui/CodeBlock");
     await loadHighlighting({ dark, light });
   };
 
@@ -179,8 +192,13 @@ async function startPage({ kept, services }: Awaited<typeof pageMade>) {
       .get(IReviewService)
       // The pull request you last saw is on screen already, so there is nothing to wait for.
       .loadReview({ at: placeInAddress(), ...(getState().github ? {} : { beside: pullRequest }) })
-      .then(() => navigation.applyUrl())
-      .then(() => pageLifetime.add(onceShown(() => void services.get(IDraftsService).restoreBackups())));
+      .then(() => {
+        if (!pageLifetime.isDisposed) navigation.applyUrl();
+      })
+      .then(() => {
+        if (!pageLifetime.isDisposed)
+          pageLifetime.add(onceShown(() => void services.get(IDraftsService).restoreBackups()));
+      });
     // What the window shows as you leave it is what a reload starts from (last-seen.ts).
     pageLifetime.add(onDom(window, "pagehide", () => rememberReview(kept)));
   } else {
@@ -200,6 +218,7 @@ async function startPage({ kept, services }: Awaited<typeof pageMade>) {
       FIRST_DRAW_MS,
     ),
   ]);
+  if (pageLifetime.isDisposed) return;
   container.root ??= createRoot(container);
   container.root.render(
     // A key a component handled itself (and prevented) is never also a shortcut.

@@ -67,7 +67,7 @@ export function Commits() {
     if (!by || from === -1 || !next) return;
     e.preventDefault();
     e.stopPropagation();
-    rows[from + by].focus();
+    rows[from + by]?.focus();
     setState({ pickedCommit: next.sha });
   };
 
@@ -95,20 +95,24 @@ export function Commits() {
         {/* biome-ignore lint/a11y/noStaticElementInteractions: the arrow keys of the rows in it */}
         <div ref={list} onKeyDown={onKeyDown} className="min-h-0 flex-1 scrolls">
           <ul className="pt-1 pb-12">
-            {commits.map((c, i) => (
-              <Row
-                key={c.sha}
-                commit={c}
-                graph={graph.rows[i]}
-                lanes={graph.lanes}
-                most={most}
-                hasAuthor={hasAuthors}
-                isPicked={c === current}
-                isOpening={opening === c.sha}
-                onPick={() => pick(c.sha)}
-                onOpen={() => void open(c.sha)}
-              />
-            ))}
+            {commits.map((c, i) => {
+              const row = graph.rows[i];
+              if (!row) return null;
+              return (
+                <Row
+                  key={c.sha}
+                  commit={c}
+                  graph={row}
+                  lanes={graph.lanes}
+                  most={most}
+                  hasAuthor={hasAuthors}
+                  isPicked={c === current}
+                  isOpening={opening === c.sha}
+                  onPick={() => pick(c.sha)}
+                  onOpen={() => void open(c.sha)}
+                />
+              );
+            })}
             {data.own ? (
               <li className="flex h-7 items-center gap-2 px-3 text-body text-ink-3">
                 <GraphBase open={graph.open} lanes={graph.lanes} />

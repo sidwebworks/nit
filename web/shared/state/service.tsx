@@ -1,6 +1,6 @@
 import { useSelector } from "@tanstack/react-store";
 import { Store as TanStackStore } from "@tanstack/store";
-import { createContext, type ReactNode, use, useSyncExternalStore } from "react";
+import { createContext, type ReactNode, use, useCallback, useSyncExternalStore } from "react";
 import type { Event } from "../lib/event";
 import { type IDisposable, toDisposable } from "../lib/lifecycle";
 
@@ -19,21 +19,21 @@ export type ServiceAccessor = Pick<ServiceCollection, "get">;
 
 /** The services of one page, by identifier. Disposing it disposes each, newest first. */
 export class ServiceCollection implements IDisposable {
-  private readonly _servicesById = new Map<string, unknown>();
+  private readonly servicesById = new Map<string, unknown>();
 
   set<T>(id: ServiceIdentifier<T>, service: T): T {
-    this._servicesById.set(id.id, service);
+    this.servicesById.set(id.id, service);
     return service;
   }
 
   get<T>(id: ServiceIdentifier<T>): T {
-    if (!this._servicesById.has(id.id)) throw new Error(`No ${id.id}: web/app/services.ts makes every service.`);
-    return this._servicesById.get(id.id) as T;
+    if (!this.servicesById.has(id.id)) throw new Error(`No ${id.id}: web/app/services.ts makes every service.`);
+    return this.servicesById.get(id.id) as T;
   }
 
   dispose() {
-    for (const service of [...this._servicesById.values()].reverse()) (service as Partial<IDisposable>).dispose?.();
-    this._servicesById.clear();
+    for (const service of [...this.servicesById.values()].reverse()) (service as Partial<IDisposable>).dispose?.();
+    this.servicesById.clear();
   }
 }
 
@@ -63,10 +63,13 @@ export function useServices(): ServiceAccessor {
  * return the same value while nothing changed (a field, not a new object).
  */
 export function useEvent<T>(event: Event<unknown>, read: () => T): T {
-  const subscribe = (onChange: () => void) => {
-    const subscription = event(onChange);
-    return () => subscription.dispose();
-  };
+  const subscribe = useCallback(
+    (onChange: () => void) => {
+      const subscription = event(onChange);
+      return () => subscription.dispose();
+    },
+    [event],
+  );
   return useSyncExternalStore(subscribe, read);
 }
 
@@ -114,4 +117,4 @@ export const useStoreSelector = <T extends object, U>(
   store: Store<T>,
   select: (state: T) => U,
   compare?: (a: U, b: U) => boolean,
-) => useSelector(store.source, select, { compare });
+) => useSelector(store.source, select, compare !== undefined ? { compare } : {});

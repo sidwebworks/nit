@@ -127,10 +127,10 @@ test("the newer copy of a draft wins, and the server's thread with your agent al
   const server = [{ ...draft("a", 50, "old"), replies: [reply] }, draft("b", 60, "server")];
   const merged = mergedDrafts(server, [draft("a", 70, "mine"), draft("b", 40, "stale")], atLoad());
   expect(merged.map((d) => d.body)).toEqual(["mine", "server"]);
-  expect(merged[0].replies).toEqual([reply]);
+  expect(merged[0]?.replies).toEqual([reply]);
   // Unsaved, yours wins even when older.
   expect(
-    mergedDrafts([draft("b", 60, "server")], [draft("b", 40, "typing")], atLoad({ unsaved: new Set(["b"]) }))[0].body,
+    mergedDrafts([draft("b", 60, "server")], [draft("b", 40, "typing")], atLoad({ unsaved: new Set(["b"]) }))[0]?.body,
   ).toBe("typing");
 });
 

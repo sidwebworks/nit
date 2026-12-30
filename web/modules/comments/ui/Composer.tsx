@@ -287,12 +287,12 @@ function Tools({ hidden, onEdit }: { hidden: boolean; onEdit: (run: (s: TextSele
   return (
     <div className={`ml-auto flex shrink-0 items-center ${hidden ? "invisible" : ""}`}>
       {TOOLS.map((group, i) => (
-        <div key={group[0].label} className={`flex items-center ${GIVES_WAY[i] ?? GIVES_WAY[2]}`}>
+        <div key={group[0]?.label ?? i} className={`flex items-center ${GIVES_WAY[i] ?? GIVES_WAY[2]}`}>
           {group.map((t) => (
             <IconButton
               key={t.label}
               label={t.label}
-              keys={t.keys}
+              {...(t.keys !== undefined ? { keys: t.keys } : {})}
               side="top"
               size="sm"
               onClick={() => onEdit(t.run)}
@@ -327,7 +327,7 @@ function ComposerFoot({ draft, hint, onSuggest }: { draft: Draft; hint: string |
               </span>
             </Button>
           ) : null}
-          <SaveState state={saving} hasContent={said} />
+          <SaveState {...(saving ? { state: saving } : {})} hasContent={said} />
         </>
       )}
       <span className="ml-auto" />

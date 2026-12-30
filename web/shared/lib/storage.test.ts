@@ -98,6 +98,49 @@ test("a change made in another tab is read in this one", async () => {
   expect(here.read("nit.home")).toBeNull();
 });
 
+test("a malformed change from another tab is ignored, and a valid one after it still applies", async () => {
+  let listener: ((event: MessageEvent) => void) | null = null;
+  const tabs = {
+    addEventListener: (_: string, added: (event: MessageEvent) => void) => {
+      listener = added;
+    },
+    postMessage: () => {},
+  } as Tabs;
+  const { backend } = fakeBackend();
+  const kept = await loadKept({ backend, tabs });
+  const say = (data: unknown) => listener?.({ data } as MessageEvent);
+  for (const bad of [
+    null,
+    undefined,
+    "text",
+    42,
+    {},
+    { key: 1, value: "x" },
+    { key: "bad", value: 2 },
+    { key: "bad", value: undefined },
+    { key: "bad", value: {} },
+  ])
+    say(bad);
+  expect(kept.keys()).toEqual([]);
+  say({ key: "good", value: "kept" });
+  expect(kept.read("good")).toBe("kept");
+  expect(kept.keys()).toEqual(["good"]);
+});
+
+test("disposing the kept values removes the tab listener", async () => {
+  const listeners = new Set<(event: MessageEvent) => void>();
+  const tabs = {
+    addEventListener: (_: string, listener: (event: MessageEvent) => void) => void listeners.add(listener),
+    removeEventListener: (_: string, listener: (event: MessageEvent) => void) => void listeners.delete(listener),
+    postMessage: () => {},
+  } as Tabs;
+  const { backend } = fakeBackend();
+  const kept = await loadKept({ backend, tabs });
+  expect(listeners.size).toBe(1);
+  kept.dispose?.();
+  expect(listeners.size).toBe(0);
+});
+
 test("this tab's own storage never throws: blocked, nothing is read and nothing is kept", () => {
   const blocked = () => {
     throw new DOMException("The operation is insecure.", "SecurityError");

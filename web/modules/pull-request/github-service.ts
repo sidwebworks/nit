@@ -37,28 +37,28 @@ export class GitHubService implements IGitHubService {
    * Counts loads, live pushes and resolves: a load answered after any of those since it was asked
    * is older than the screen, and is dropped.
    */
-  private _changeCount = 0;
+  private changeCount = 0;
 
   constructor(
-    private readonly _state: IStore<GitHubSlice>,
-    private readonly _api: GitHubApi,
-    private readonly _notifications: INotificationService,
+    private readonly state: IStore<GitHubSlice>,
+    private readonly api: GitHubApi,
+    private readonly notifications: INotificationService,
   ) {}
 
   async loadPullRequest(fresh = false) {
-    await this._load(fresh);
+    await this.load(fresh);
   }
 
   checkPullRequest() {
-    return this._load(true);
+    return this.load(true);
   }
 
   /** Whether the server answered: one that can't be reached leaves the screen as it was, and local review keeps working. */
-  private async _load(fresh: boolean) {
-    const loadNumber = ++this._changeCount;
+  private async load(fresh: boolean) {
+    const loadNumber = ++this.changeCount;
     try {
-      const github = await this._api.github(fresh);
-      if (loadNumber === this._changeCount) this._state.set({ github });
+      const github = await this.api.github(fresh);
+      if (loadNumber === this.changeCount) this.state.set({ github });
       return true;
     } catch {
       return false;
@@ -66,30 +66,30 @@ export class GitHubService implements IGitHubService {
   }
 
   applyLiveUpdate(github: GitHubState) {
-    this._changeCount++;
-    this._state.set((s) => liveGitHub(s, github));
+    this.changeCount++;
+    this.state.set((s) => liveGitHub(s, github));
   }
 
   markThreadSeen(id: string) {
-    const freshComments = afterSeeing(this._state.get(), id);
-    if (freshComments) this._state.set({ freshComments });
+    const freshComments = afterSeeing(this.state.get(), id);
+    if (freshComments) this.state.set({ freshComments });
   }
 
   async setThreadResolved(id: string, isResolved: boolean) {
     const showResolved = (to: boolean) =>
-      this._state.set((s) => {
+      this.state.set((s) => {
         const gh = readyGitHub(s);
         return gh
           ? { github: { ...gh, threads: gh.threads.map((t) => (t.id === id ? { ...t, resolved: to } : t)) } }
           : {};
       });
-    this._changeCount++;
+    this.changeCount++;
     showResolved(isResolved);
     try {
-      await this._api.resolveThread(id, isResolved);
+      await this.api.resolveThread(id, isResolved);
     } catch (error) {
       showResolved(!isResolved);
-      this._notifications.error("GitHub didn't accept that", { why: reasonOf(error) });
+      this.notifications.error("GitHub didn't accept that", { why: reasonOf(error) });
     }
   }
 }

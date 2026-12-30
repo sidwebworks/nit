@@ -64,7 +64,7 @@ test("an edit outside the commented lines is refused, and Esc keeps nothing", as
 test("going to another file keeps what was typed, and opens no composer there", async () => {
   const { suggestions, store, updates, edited } = setUp();
   await suggestions.startSuggestion("d1");
-  store.set({ files: [store.get().files[0], { name: "b.ts" } as FileDiffMetadata], current: 1 });
+  store.set({ files: [...store.get().files, { name: "b.ts" } as FileDiffMetadata], current: 1 });
   await suggestions.completeSuggestion(edited("one\nTWO\nthree\nfour"));
   expect(updates).toEqual([{ suggestion: "TWO\nthree" }, "let go d1"]);
   expect(store.get()).toMatchObject({ suggesting: null, editing: null });

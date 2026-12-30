@@ -1,6 +1,6 @@
 import { Popover } from "@base-ui/react/popover";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { type ComponentProps, useEffect, useState } from "react";
+import { type ComponentProps, type MouseEvent, useEffect, useState } from "react";
 import icon from "~/assets/icon.svg";
 import { PullRequestButton } from "~/modules/pull-request/ui/PullRequest";
 import {
@@ -120,8 +120,13 @@ function Pages() {
       onChange={go}
       options={[
         { value: "overview", label: "Overview", icon: <PageIcon /> },
-        { value: "files", label: "Files", icon: <Code />, total: count },
-        { value: "commits", label: "Commits", icon: <GitCommit />, total: commits },
+        { value: "files", label: "Files", icon: <Code />, ...(count !== undefined ? { total: count } : {}) },
+        {
+          value: "commits",
+          label: "Commits",
+          icon: <GitCommit />,
+          ...(commits !== undefined ? { total: commits } : {}),
+        },
       ]}
     />
   );
@@ -163,10 +168,14 @@ function PaneButtons() {
 /** The button itself: what it does, and how many comments go with it. */
 function Face({
   pending,
+  onClick,
   ...props
-}: { pending: number } & Omit<ComponentProps<typeof Button>, "children" | "tone" | "size">) {
+}: { pending: number; onClick?: ((event: MouseEvent<HTMLButtonElement>) => unknown) | undefined } & Omit<
+  ComponentProps<typeof Button>,
+  "children" | "tone" | "size" | "onClick"
+>) {
   return (
-    <Button {...props} tone="primary" size="sm">
+    <Button {...props} {...(onClick ? { onClick } : {})} tone="primary" size="sm">
       <Send width={14} height={14} className="hidden @max-2xl/title:block" />
       <span className="@max-2xl/title:sr-only">Submit review</span>
       {pending ? (

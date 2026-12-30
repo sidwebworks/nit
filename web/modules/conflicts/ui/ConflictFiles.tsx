@@ -210,7 +210,7 @@ export function AbortMerge() {
   );
 }
 
-function FileRow({ file, current, onPick }: { file: Listed; current: boolean; onPick?: () => void }) {
+function FileRow({ file, current, onPick }: { file: Listed; current: boolean; onPick?: (() => void) | undefined }) {
   const notifications = useService(INotificationService);
   return (
     <div
@@ -244,7 +244,7 @@ function FileRow({ file, current, onPick }: { file: Listed; current: boolean; on
 }
 
 /** The open file's conflicts, under it: a line of each, and what it was resolved to. Their places are there before the file is read. */
-function ConflictRows(props: { op: Operation; path: string; count: number; onPick?: () => void }) {
+function ConflictRows(props: { op: Operation; path: string; count: number; onPick?: (() => void) | undefined }) {
   const { op, path, count, onPick } = props;
   const file = useQuery(conflictFileQuery(path)).data;
   const all = useStore((s) => s.conflict.picks);

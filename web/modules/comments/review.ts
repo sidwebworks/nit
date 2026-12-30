@@ -41,7 +41,7 @@ export function splitLabel(body: string) {
   const m = body.match(LABEL);
   if (!m) return { label: null, rest: body };
   // The co-review writes the long word; it is the same label.
-  const label = m[1].toLowerCase();
+  const label = (m[1] ?? "").toLowerCase();
   return { label: label === "nitpick" ? "nit" : label, rest: body.slice(m[0].length) };
 }
 

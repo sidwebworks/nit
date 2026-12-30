@@ -184,7 +184,9 @@ function OfLine({ path, line, onShow }: { path: string; line: number; onShow: (s
   if (!blame || at === undefined) return null;
   if (at === null)
     return <span className={statusItem("text-ink-3 hover:bg-transparent")}>Line {line} isn't committed yet</span>;
-  const { sha, author, subject, at: when } = blame.commits[at];
+  const commit = blame.commits[at];
+  if (!commit) return null;
+  const { sha, author, subject, at: when } = commit;
   return (
     <Tooltip label={`Line ${line}: the commit that last changed it`} side="top">
       <button

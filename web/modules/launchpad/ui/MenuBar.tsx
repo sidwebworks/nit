@@ -24,7 +24,7 @@ import { Mark, RUNNING } from "./rows";
  */
 type InPanel = Window & {
   webkit?: { messageHandlers?: { nit?: { postMessage: (m: unknown) => void } } };
-  nitPanel?: (open: boolean) => void;
+  nitPanel?: ((open: boolean) => void) | undefined;
 };
 const menuBarIcon = () => (window as InPanel).webkit?.messageHandlers?.nit;
 const tell = (message: number | "close" | "stop") => menuBarIcon()?.postMessage(message);

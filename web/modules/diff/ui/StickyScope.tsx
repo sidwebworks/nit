@@ -36,7 +36,7 @@ function lineAt(lines: NodeListOf<HTMLElement>, top: number, y: number) {
   for (const row of lines) {
     const box = row.getBoundingClientRect();
     if (box.bottom <= top + y + 1) continue;
-    return { row, line: Number(row.dataset.line), top: box.top - top, bottom: box.bottom - top, box };
+    return { row, line: Number(row.dataset["line"]), top: box.top - top, bottom: box.bottom - top, box };
   }
   return null;
 }

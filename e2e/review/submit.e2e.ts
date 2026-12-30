@@ -139,7 +139,7 @@ test("Submit is green, and stays green with what is wrong said in its box once a
       if (!submit || !canvas) return "none";
       canvas.fillStyle = getComputedStyle(submit).backgroundColor;
       canvas.fillRect(0, 0, 1, 1);
-      const [red, green, blue] = canvas.getImageData(0, 0, 1, 1).data;
+      const [red = 0, green = 0, blue = 0] = canvas.getImageData(0, 0, 1, 1).data;
       return green > red && green > blue ? "green" : "not green";
     });
   await shop.open({ "total.ts": "total\n" }, { "total.ts": "total in cents\n" });

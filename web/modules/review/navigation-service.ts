@@ -141,42 +141,40 @@ const URL_WRITE_DELAY_MS = 120;
 const RETURN_WITHIN_MS = 1000;
 
 export class NavigationService extends Disposable implements INavigationService {
-  private _isApplyingUrl = false;
+  private isApplyingUrl = false;
   /** The latest file or line gone to: one still unfolding its file gives way to a later one. */
-  private _jumpCount = 0;
+  private jumpCount = 0;
   /** The URL has been read once: until then the store isn't where you are, and nothing is written. */
-  private _isReady = false;
-  private _panelKey: string | null;
+  private isReady = false;
+  private panelKey: string | null;
   /** A panel was opened or closed while the review was still loading: that is where you want to be. */
-  private _isPanelPicked = false;
+  private isPanelPicked = false;
   /** A closed panel is on its way back to the entry it opened from, at this depth. */
-  private _returningTo: number | null = null;
-  private readonly _returnExpected = this._register(new MutableDisposable());
-  private readonly _urlWriteScheduler = this._register(
-    new RunOnceScheduler(() => this._writeUrl(), URL_WRITE_DELAY_MS),
-  );
+  private returningTo: number | null = null;
+  private readonly returnExpected = this.register(new MutableDisposable());
+  private readonly urlWriteScheduler = this.register(new RunOnceScheduler(() => this.writeUrl(), URL_WRITE_DELAY_MS));
 
   constructor(
-    private readonly _state: IStore<NavigationSlice>,
-    private readonly _review: Pick<IReviewService, "openFile" | "showWholeFile">,
-    private readonly _api: NavigationApi,
-    private readonly _notifications: INotificationService,
-    private readonly _environment: NavigationEnvironment,
+    private readonly state: IStore<NavigationSlice>,
+    private readonly review: Pick<IReviewService, "openFile" | "showWholeFile">,
+    private readonly api: NavigationApi,
+    private readonly notifications: INotificationService,
+    private readonly environment: NavigationEnvironment,
   ) {
     super();
-    this._panelKey = panelKey(_state.get());
+    this.panelKey = panelKey(state.get());
     // The first change in a while schedules the write; the ones after it ride along.
-    this._register(
-      _state.onDidChange(() => {
-        this._panelMoved();
-        if (!this._urlWriteScheduler.isScheduled) this._urlWriteScheduler.schedule();
+    this.register(
+      state.onDidChange(() => {
+        this.panelMoved();
+        if (!this.urlWriteScheduler.isScheduled) this.urlWriteScheduler.schedule();
       }),
     );
-    this._register(onDom(_environment.target, "popstate", () => this._historyMoved()));
+    this.register(onDom(environment.target, "popstate", () => this.historyMoved()));
   }
 
   applyUrl() {
-    return this._applyUrl(false);
+    return this.applyAddress(false);
   }
 
   /**
@@ -184,51 +182,51 @@ export class NavigationService extends Disposable implements INavigationService 
    * screen is right already, and a jump made as it closed (a comment picked in it) is a place of
    * its own, over the one the panel opened from.
    */
-  private _historyMoved() {
-    this._returnExpected.clear();
-    const returned = this._returningTo !== null && this._historyDepth() === this._returningTo;
-    this._returningTo = null;
-    if (!returned) return void this._applyUrl(true);
-    this._urlWriteScheduler.cancel();
-    const { history, location } = this._environment;
-    const place = this._placeUrl();
+  private historyMoved() {
+    this.returnExpected.clear();
+    const returned = this.returningTo !== null && this.historyDepth() === this.returningTo;
+    this.returningTo = null;
+    if (!returned) return void this.applyAddress(true);
+    this.urlWriteScheduler.cancel();
+    const { history, location } = this.environment;
+    const place = this.placeUrl();
     if (place !== `${location.pathname}${location.search}`)
-      history.pushState({ depth: this._historyDepth() + 1 } satisfies Entry, "", place);
+      history.pushState({ depth: this.historyDepth() + 1 } satisfies Entry, "", place);
   }
 
   /** `isFromHistory`: Back or Forward, where an entry with no panel closes the one that is open. */
-  private async _applyUrl(isFromHistory: boolean) {
-    const address = readAddress(this._environment.location.search);
+  private async applyAddress(isFromHistory: boolean) {
+    const address = readAddress(this.environment.location.search);
     const { line, open, file } = address;
-    const isPicked = this._isPanelPicked && !isFromHistory;
-    this._isPanelPicked = false;
-    const { settingsPage, settingsDrawer } = this._state.get();
+    const isPicked = this.isPanelPicked && !isFromHistory;
+    this.isPanelPicked = false;
+    const { settingsPage, settingsDrawer } = this.state.get();
     const [panel, page] = isPicked
-      ? [panelOf(this._state.get()), settingsWord(settingsPage, settingsDrawer)]
+      ? [panelOf(this.state.get()), settingsWord(settingsPage, settingsDrawer)]
       : [address.panel, address.page];
-    this._isApplyingUrl = true;
+    this.isApplyingUrl = true;
     try {
-      if (panel || isFromHistory) this._state.set(withPanel(panel, page));
-      if (address.search) this._state.set({ searchOpen: true, search: address.search });
-      else if (this._state.get().searchOpen && !isFromHistory) this._state.set({ searchOpen: false });
+      if (panel || isFromHistory) this.state.set(withPanel(panel, page));
+      if (address.search) this.state.set({ searchOpen: true, search: address.search });
+      else if (this.state.get().searchOpen && !isFromHistory) this.state.set({ searchOpen: false });
       if (open) {
-        this._state.set(browsing(open, line || 1));
+        this.state.set(browsing(open, line || 1));
         return;
       }
-      const index = file ? fileIndexOf(this._state.get().files, file) : -1;
+      const index = file ? fileIndexOf(this.state.get().files, file) : -1;
       // A link to a file this change no longer has: that file as it is, never another in its place.
-      if (file && index === -1 && !isFromHistory) return void this._state.set(browsing(file, line || 1));
-      if (index === -1) return void (this._state.get().browse && this._state.set({ browse: null, peek: null }));
+      if (file && index === -1 && !isFromHistory) return void this.state.set(browsing(file, line || 1));
+      if (index === -1) return void (this.state.get().browse && this.state.set({ browse: null, peek: null }));
       // Whole before it opens, so it is drawn once.
-      if (address.isWhole) await this._review.showWholeFile(file as string, true);
-      if (!line) await this._review.openFile(index);
-      else await this._goToLine(index, address.side, line, false);
+      if (address.isWhole) await this.review.showWholeFile(file as string, true);
+      if (!line) await this.review.openFile(index);
+      else await this.jumpToLine(index, address.side, line, false);
     } finally {
       // Opening the file underneath goes to the code, and you are on a page over it.
-      if (panel && panel !== panelOf(this._state.get())) this._state.set(withPanel(panel, page));
-      this._isApplyingUrl = false;
-      this._isReady = true;
-      this._panelKey = panelKey(this._state.get());
+      if (panel && panel !== panelOf(this.state.get())) this.state.set(withPanel(panel, page));
+      this.isApplyingUrl = false;
+      this.isReady = true;
+      this.panelKey = panelKey(this.state.get());
     }
   }
 
@@ -237,28 +235,28 @@ export class NavigationService extends Disposable implements INavigationService 
    * history entry over the one you were on. Closing goes back to that one, when nothing moved
    * underneath meanwhile; else it only takes the panel out of the address.
    */
-  private _panelMoved() {
-    const next = panelKey(this._state.get());
-    if (next === this._panelKey) return;
-    const previous = this._panelKey;
-    this._panelKey = next;
-    if (!this._isReady && !this._isApplyingUrl) this._isPanelPicked = true;
-    if (this._isApplyingUrl || !this._isReady) return;
-    this._urlWriteScheduler.cancel();
-    const { history } = this._environment;
+  private panelMoved() {
+    const next = panelKey(this.state.get());
+    if (next === this.panelKey) return;
+    const previous = this.panelKey;
+    this.panelKey = next;
+    if (!this.isReady && !this.isApplyingUrl) this.isPanelPicked = true;
+    if (this.isApplyingUrl || !this.isReady) return;
+    this.urlWriteScheduler.cancel();
+    const { history } = this.environment;
     const entry = (history.state ?? {}) as Entry;
     const depth = entry.depth ?? 0;
-    const place = this._placeUrl(false);
+    const place = this.placeUrl(false);
     if (next) {
       const from = previous && entry.from !== undefined ? entry.from : place;
       const under = previous && entry.under !== undefined ? entry.under : depth;
       if (!previous) history.replaceState(history.state, "", place);
-      history.pushState({ depth: depth + 1, under, from } satisfies Entry, "", this._placeUrl());
+      history.pushState({ depth: depth + 1, under, from } satisfies Entry, "", this.placeUrl());
     } else if (entry.under !== undefined && depth > entry.under && entry.from === place) {
-      this._returningTo = entry.under;
+      this.returningTo = entry.under;
       // The browser may drop it (another page is loading): the next Back is then yours.
-      this._returnExpected.value = disposableTimeout(() => {
-        this._returningTo = null;
+      this.returnExpected.value = disposableTimeout(() => {
+        this.returningTo = null;
       }, RETURN_WITHIN_MS);
       history.go(entry.under - depth);
     } else {
@@ -267,16 +265,16 @@ export class NavigationService extends Disposable implements INavigationService 
   }
 
   get canGoBack() {
-    return this._historyDepth() > 0 || this._state.get().browse !== null;
+    return this.historyDepth() > 0 || this.state.get().browse !== null;
   }
 
   goBack() {
-    if (this._historyDepth() > 0) this._environment.history.back();
-    else if (this._state.get().browse) this._state.set({ browse: null, peek: null });
+    if (this.historyDepth() > 0) this.environment.history.back();
+    else if (this.state.get().browse) this.state.set({ browse: null, peek: null });
   }
 
   async openInEditor() {
-    const s = this._state.get();
+    const s = this.state.get();
     const file = currentFileOf(s);
     // A removed line isn't in your copy of the file: open it at the top.
     const at = s.browse
@@ -286,16 +284,16 @@ export class NavigationService extends Disposable implements INavigationService 
         : null;
     if (!at) return;
     try {
-      await this._api.openInEditor(at.path, at.line);
+      await this.api.openInEditor(at.path, at.line);
     } catch (error) {
-      this._notifications.error("Couldn't open your editor", { why: reasonOf(error) });
+      this.notifications.error("Couldn't open your editor", { why: reasonOf(error) });
     }
   }
 
   openSearch() {
-    const s = this._state.get();
+    const s = this.state.get();
     // In the left pane, so that is shown: over the code in a narrow window.
-    this._state.set({
+    this.state.set({
       searchOpen: true,
       palette: null,
       focusMode: false,
@@ -304,43 +302,43 @@ export class NavigationService extends Disposable implements INavigationService 
   }
 
   closeSearch() {
-    this._state.set({ searchOpen: false });
+    this.state.set({ searchOpen: false });
   }
 
   goToLine(index: number, side: Side, line: number) {
-    return this._goToLine(index, side, line);
+    return this.jumpToLine(index, side, line);
   }
 
   openLocation(location: { path: string; line: number; side?: Side }) {
     // A declaration the change removed is on the old side of its file, under its base name.
     if (location.side === "deletions") {
-      const index = this._state.get().files.findIndex((f) => (f.prevName ?? f.name) === location.path);
-      if (index !== -1) void this._goToLine(index, "deletions", location.line);
+      const index = this.state.get().files.findIndex((f) => (f.prevName ?? f.name) === location.path);
+      if (index !== -1) void this.jumpToLine(index, "deletions", location.line);
       return;
     }
-    const index = fileIndexOf(this._state.get().files, location.path);
-    if (index !== -1) return void this._goToLine(index, "additions", location.line);
-    this._pushHistoryEntry();
-    this._state.set(browsing(location.path, location.line));
+    const index = fileIndexOf(this.state.get().files, location.path);
+    if (index !== -1) return void this.jumpToLine(index, "additions", location.line);
+    this.pushHistoryEntry();
+    this.state.set(browsing(location.path, location.line));
   }
 
   async revealSymbol(symbol: Sym, side: Side, changedLine?: number) {
     const line = changedLine ?? symbol.nameLine;
-    if (this._state.get().overlay === "outline") this._state.set({ overlay: null });
-    const { browse, current, files } = this._state.get();
-    if (browse) return this._state.set({ ...uncovering(this._state.get()), browse: { ...browse, line } });
-    if (files[current]) await this._goToLine(current, side, line);
+    if (this.state.get().overlay === "outline") this.state.set({ overlay: null });
+    const { browse, current, files } = this.state.get();
+    if (browse) return this.state.set({ ...uncovering(this.state.get()), browse: { ...browse, line } });
+    if (files[current]) await this.jumpToLine(current, side, line);
   }
 
   goToFile(index: number) {
     if (index < 0) return;
-    this._jumpCount++;
-    this._pushHistoryEntry();
-    void this._review.openFile(index);
+    this.jumpCount++;
+    this.pushHistoryEntry();
+    void this.review.openFile(index);
   }
 
   openPath(path: string) {
-    const index = fileIndexOf(this._state.get().files, path);
+    const index = fileIndexOf(this.state.get().files, path);
     if (index === -1) this.openLocation({ path, line: 1 });
     else this.goToFile(index);
   }
@@ -350,66 +348,66 @@ export class NavigationService extends Disposable implements INavigationService 
    * folded away. That comes first: the file opens and the cursor lands in one step, so its top is
    * never on screen on the way to the line.
    */
-  private async _goToLine(index: number, side: Side, line: number, isRecorded = true) {
-    const path = this._state.get().files[index]?.name;
+  private async jumpToLine(index: number, side: Side, line: number, isRecorded = true) {
+    const path = this.state.get().files[index]?.name;
     if (path === undefined) return;
-    const jump = ++this._jumpCount;
+    const jump = ++this.jumpCount;
     const isFolded = (file: FileDiffMetadata) =>
-      !this._state.get().fullFiles.has(path) && isFoldedAway(file, { side, line });
-    const file = this._state.get().files[index];
+      !this.state.get().fullFiles.has(path) && isFoldedAway(file, { side, line });
+    const file = this.state.get().files[index];
+    if (!file) return;
     // Not one whose part of a big patch is still to come: that can't unfold before it opens.
-    if (file.hunks.length && isFolded(file)) await this._review.showWholeFile(path, true);
-    const at = fileIndexOf(this._state.get().files, path);
-    if (jump !== this._jumpCount || at === -1) return; // you went somewhere else, or the file is gone
-    if (isRecorded) this._pushHistoryEntry();
-    const opening = this._review.openFile(at); // also leaves a file opened outside the review
+    if (file.hunks.length && isFolded(file)) await this.review.showWholeFile(path, true);
+    const at = fileIndexOf(this.state.get().files, path);
+    if (jump !== this.jumpCount || at === -1) return; // you went somewhere else, or the file is gone
+    if (isRecorded) this.pushHistoryEntry();
+    const opening = this.review.openFile(at); // also leaves a file opened outside the review
     if (opening) {
       await opening;
-      const { files, current } = this._state.get();
-      if (jump !== this._jumpCount || files[current]?.name !== path) return; // somewhere else meanwhile
-      const opened = fileAt(this._state.get().files, path);
-      if (opened && isFolded(opened)) await this._review.showWholeFile(path, true);
+      const { files, current } = this.state.get();
+      if (jump !== this.jumpCount || files[current]?.name !== path) return; // somewhere else meanwhile
+      const opened = fileAt(this.state.get().files, path);
+      if (opened && isFolded(opened)) await this.review.showWholeFile(path, true);
     }
-    this._state.set({ cursor: { side, line }, anchor: null, peek: null, focused: null });
+    this.state.set({ cursor: { side, line }, anchor: null, peek: null, focused: null });
   }
 
-  private _historyDepth() {
-    return (this._environment.history.state as { depth?: number } | null)?.depth ?? 0;
+  private historyDepth() {
+    return (this.environment.history.state as { depth?: number } | null)?.depth ?? 0;
   }
 
   /** Before a jump: the current entry keeps where you were, and a new entry takes the jump. */
-  private _pushHistoryEntry() {
+  private pushHistoryEntry() {
     // A jump closes what is over the review: a panel, or a narrow window's file list or outline. A
     // panel closing now is on its way back to where it opened, and the entry is made there
-    // (`_historyMoved`): one made here would be gone back from.
-    this._state.set({ ...uncovering(this._state.get()), overlay: null });
-    if (this._returningTo !== null) return;
-    this._writeUrl();
-    this._environment.history.pushState({ depth: this._historyDepth() + 1 }, "", this._environment.location.href);
+    // (`historyMoved`): one made here would be gone back from.
+    this.state.set({ ...uncovering(this.state.get()), overlay: null });
+    if (this.returningTo !== null) return;
+    this.writeUrl();
+    this.environment.history.pushState({ depth: this.historyDepth() + 1 }, "", this.environment.location.href);
   }
 
   /** Rewrites the current history entry with where you are. */
-  private _writeUrl() {
-    this._urlWriteScheduler.cancel();
+  private writeUrl() {
+    this.urlWriteScheduler.cancel();
     // Before the address is read, writing it would lose the place it names.
-    if (!this._isReady || this._isApplyingUrl || this._returningTo !== null) return;
+    if (!this.isReady || this.isApplyingUrl || this.returningTo !== null) return;
     // With no file there is no place to write, only a panel to put in the address or take out.
-    const s = this._state.get();
-    const hasPanel = panelOf(s) !== null || readAddress(this._environment.location.search).panel !== null;
+    const s = this.state.get();
+    const hasPanel = panelOf(s) !== null || readAddress(this.environment.location.search).panel !== null;
     if (!s.files.length && !hasPanel) return;
-    const url = this._placeUrl();
-    const { pathname, search } = this._environment.location;
-    if (url !== `${pathname}${search}`)
-      this._environment.history.replaceState(this._environment.history.state, "", url);
+    const url = this.placeUrl();
+    const { pathname, search } = this.environment.location;
+    if (url !== `${pathname}${search}`) this.environment.history.replaceState(this.environment.history.state, "", url);
   }
 
-  private _placeUrl(isWithPanel = true) {
-    const s = this._state.get();
+  private placeUrl(isWithPanel = true) {
+    const s = this.state.get();
     const file = currentFileOf(s);
     // A cursor that isn't drawn is no place to come back to.
     const cursor = s.browse ? null : s.cursor === s.quietCursor ? null : s.cursor;
     const panel = isWithPanel ? panelOf(s) : null;
-    const { pathname, search } = this._environment.location;
+    const { pathname, search } = this.environment.location;
     return `${pathname}${writeAddress(search, {
       file: file && !s.browse ? file.name : null,
       open: s.browse?.path ?? null,

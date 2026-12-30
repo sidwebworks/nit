@@ -69,14 +69,16 @@ function paintRows(
 ) {
   const rows = [...root.querySelectorAll<HTMLElement>("[data-line]")].flatMap((row) => {
     const side = sideOf(row);
-    const line = Number(row.dataset.line);
+    const line = Number(row.dataset["line"]);
     return Number.isInteger(line) && !(isSince && side === "deletions") ? [{ row, side, line }] : [];
   });
   // In the order they are read, each side top to bottom: Pierre may keep a reused row where it was.
   rows.sort((a, b) => (a.side === b.side ? a.line - b.line : a.side === "deletions" ? -1 : 1));
   const marks = rowMarks(authors, rows, how);
   rows.forEach(({ row }, i) => {
-    set(row, WHO, marks[i].who);
-    set(row, BLAME, marks[i].label);
+    const mark = marks[i];
+    if (!mark) return;
+    set(row, WHO, mark.who);
+    set(row, BLAME, mark.label);
   });
 }

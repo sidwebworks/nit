@@ -81,15 +81,16 @@ function Risk({ risk, n }: { risk: RatingRisk | undefined; n: number | undefined
 function Flags({ review }: { review: RecentReview | undefined }) {
   const risks = review?.rating?.risks ?? [];
   const backdated = risks.filter((r) => r.kind === "backdated");
+  const firstBackdated = backdated[0];
   const found = risks.find((r) => r.kind === "found");
   return (
     <>
-      {backdated.length ? (
+      {firstBackdated ? (
         <Tooltip
           label={
             backdated.length === 1
-              ? riskLine(backdated[0])
-              : `${counted(backdated.length, "migration")} sort before ${backdated[0].newest}: a database that ran it runs them out of order, or never.`
+              ? riskLine(firstBackdated)
+              : `${counted(backdated.length, "migration")} sort before ${firstBackdated.newest}: a database that ran it runs them out of order, or never.`
           }
         >
           <span className="shrink-0 text-orange-ink">

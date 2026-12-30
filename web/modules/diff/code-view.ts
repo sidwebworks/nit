@@ -22,7 +22,7 @@ function drawnRows(selector = "[data-line]") {
  * takes its column's, where only the split view's old column has data-deletions.
  */
 export function sideOf(row: HTMLElement): Side {
-  const type = row.dataset.lineType;
+  const type = row.dataset["lineType"];
   if (type === "change-deletion") return "deletions";
   if (type === "change-addition") return "additions";
   return row.closest("[data-deletions]") ? "deletions" : "additions";
@@ -203,7 +203,7 @@ function lineAt(x: number, y: number): Point | null {
     const b = r.getBoundingClientRect();
     return x >= b.left && x <= b.right && y >= b.top && y < b.bottom;
   });
-  return row ? { side: sideOf(row), line: Number(row.dataset.line) } : null;
+  return row ? { side: sideOf(row), line: Number(row.dataset["line"]) } : null;
 }
 
 /** The line of the diff an event is on, if it is on one. */
@@ -211,7 +211,7 @@ export function lineOf(e: Event): Point | null {
   const row = e
     .composedPath()
     .find((n): n is HTMLElement => n instanceof HTMLElement && n.matches("[data-line]") && !n.isContentEditable);
-  return row ? { side: sideOf(row), line: Number(row.dataset.line) } : null;
+  return row ? { side: sideOf(row), line: Number(row.dataset["line"]) } : null;
 }
 
 /** Puts the cursor on a line without drawing it there: where the keys go on from. */
@@ -295,7 +295,7 @@ function topLine(box: DOMRect) {
   let top: { point: Point; at: number } | null = null;
   for (const r of drawnRows()) {
     const at = r.getBoundingClientRect().top - box.top;
-    if (at >= EDGE && (!top || at < top.at)) top = { point: { side: sideOf(r), line: Number(r.dataset.line) }, at };
+    if (at >= EDGE && (!top || at < top.at)) top = { point: { side: sideOf(r), line: Number(r.dataset["line"]) }, at };
   }
   return top;
 }

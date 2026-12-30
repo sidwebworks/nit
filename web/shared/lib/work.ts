@@ -46,6 +46,7 @@ export const workMachine = setup({
       after: {
         saidDone: ({ context }) => {
           if (context.isDoneBrief) return { target: "idle" };
+          return undefined;
         },
       },
     },
@@ -74,6 +75,7 @@ export const confirmMachine = setup({
       after: {
         asked: ({ context }) => {
           if (context.isBrief) return { target: "resting" };
+          return undefined;
         },
       },
     },
@@ -91,6 +93,13 @@ export type LoadEvent = { start?: string; done?: string; detail?: string; ms?: n
 export function stepped(steps: LoadStep[], event: LoadEvent, now = performance.now()): LoadStep[] {
   if (event.start !== undefined) return [...steps, { label: event.start, startedAt: now, done: false }];
   return steps.map((step) =>
-    step.label === event.done && !step.done ? { ...step, done: true, detail: event.detail, ms: event.ms } : step,
+    step.label === event.done && !step.done
+      ? {
+          ...step,
+          done: true,
+          ...(event.detail !== undefined ? { detail: event.detail } : {}),
+          ...(event.ms !== undefined ? { ms: event.ms } : {}),
+        }
+      : step,
   );
 }

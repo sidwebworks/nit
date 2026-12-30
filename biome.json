@@ -19,8 +19,11 @@
   "linter": {
     "rules": {
       "recommended": true,
+      "complexity": {
+        "useLiteralKeys": "off"
+      },
       "style": {
-        "noNonNullAssertion": "off",
+        "noNonNullAssertion": "error",
         "noRestrictedGlobals": {
           "level": "error",
           "options": {

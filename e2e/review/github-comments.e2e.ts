@@ -34,8 +34,9 @@ test("a GitHub comment moves down with its line when commits here add lines abov
       newLine(page, 23).boundingBox(),
       newLine(page, 24).boundingBox(),
     ]);
-    expect(box!.y).toBeGreaterThanOrEqual(line!.y + line!.height);
-    expect(box!.y + box!.height).toBeLessThanOrEqual(next!.y);
+    if (!box || !line || !next) throw new Error("a comment or line has no box");
+    expect(box.y).toBeGreaterThanOrEqual(line.y + line.height);
+    expect(box.y + box.height).toBeLessThanOrEqual(next.y);
   }).toPass({ timeout: 10_000 });
 });
 

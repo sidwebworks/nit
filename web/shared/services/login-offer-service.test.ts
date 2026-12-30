@@ -28,10 +28,10 @@ test("offered once, and only when the server says to", async () => {
 test("taking it turns it on and isn't a no as well; dismissing it says no", async () => {
   const taken = setUp(true);
   await taken.offers.offer();
-  taken.toasts[0].actionProps?.onClick?.();
+  taken.toasts[0]?.actionProps?.onClick?.();
   expect(taken.asked).toEqual(["login true"]);
   const dismissed = setUp(true);
   await dismissed.offers.offer();
-  dismissed.toasts[0].onClose?.();
+  dismissed.toasts[0]?.onClose?.();
   expect(dismissed.asked).toEqual(["declined"]);
 });

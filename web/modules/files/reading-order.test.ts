@@ -33,8 +33,8 @@ test("of what can break, a migration out of order is first, then the most used, 
 test("a large change groups its tests, docs and generated files, and a small one names them", () => {
   const tests = Array.from({ length: 4 }, (_, i) => file(`${i}.test.ts`, { kind: "tests" }));
   const code = Array.from({ length: 8 }, (_, i) => file(`${i}.ts`));
-  expect(stagesOf([...tests, ...code])[2].groups.map((g) => [g.name, g.files.length])).toEqual([["Tests", 4]]);
-  expect(stagesOf(tests)[2].groups).toEqual([]);
+  expect(stagesOf([...tests, ...code])[2]?.groups.map((g) => [g.name, g.files.length])).toEqual([["Tests", 4]]);
+  expect(stagesOf(tests)[2]?.groups).toEqual([]);
 });
 
 test("reading goes on at the first file on the list you haven't viewed, of those the file list shows", () => {
@@ -61,10 +61,10 @@ test("13,000 files, each with a risk, are each told their reason and place by pa
     { kind: "callers", name: `f${i}`, path: f.path, line: i + 2, removed: false, uses: f.uses, others: 0 },
   ]);
   const rating = { risks } as unknown as Rating;
-  const named = files.filter((f) => f.uses).map((f) => reasonsOf(f, rating)[0].words);
+  const named = files.filter((f) => f.uses).map((f) => reasonsOf(f, rating)[0]?.words ?? "");
   expect(named.length).toBe(files.filter((f) => f.uses).length);
   expect(named.every((words) => /uses? f\d+$/.test(words))).toBe(true);
   expect(files.every((f, i) => (riskIn(f.path, rating) as { line?: number } | undefined)?.line === i + 2)).toBe(true);
   const shown = new Set(files.slice(n - 1).map((f) => f.path));
-  expect(nextToRead(stagesOf(files), (path) => shown.has(path))).toBe(files[n - 1].path);
+  expect(nextToRead(stagesOf(files), (path) => shown.has(path))).toBe(files[n - 1]?.path ?? null);
 });

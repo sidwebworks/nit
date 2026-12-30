@@ -54,7 +54,7 @@ const kindOf = (k: string) => KIND[k] ?? { letter: k.slice(0, 1), color: "var(--
 /** Right-click on a symbol: go to it, find its references, copy its name. */
 function symbolMenu(target: Element, lookups: ILookupService, clipboard: IClipboardService): MenuItem[] | null {
   const row = target.closest<HTMLElement>("[data-symbol]");
-  const name = row?.dataset.symbol;
+  const name = row?.dataset["symbol"];
   if (!row || !name) return null;
   const go = () => row.click();
   return [
@@ -440,11 +440,11 @@ function SymbolRow({
   impact,
 }: {
   entry: Entry;
-  active?: boolean;
-  removed?: boolean;
+  active?: boolean | undefined;
+  removed?: boolean | undefined;
   side: Side;
-  changedView?: boolean;
-  impact?: ImpactSymbol;
+  changedView?: boolean | undefined;
+  impact?: ImpactSymbol | undefined;
 }) {
   const navigation = useService(INavigationService);
   const k = kindOf(entry.kind);

@@ -121,7 +121,7 @@ const MODES: Partial<Record<Mode, { name: string; icon: ReactNode; placeholder: 
 /** The groups plain typing lists under their names, after what matched by name. */
 const HEADED = new Set(["Repository", "Definitions", "In the code", "Removed by this change", "Search"]);
 /** A group's name without what it says of where it looked: "In the code · main, as on disk". */
-const groupName = (group: string) => group.split(" · ")[0];
+const groupName = (group: string) => group.split(" · ")[0] ?? group;
 
 /** `hold` keeps the list's height through the change it is called before, while answers are on their way. */
 function useHeldHeight(list: RefObject<HTMLElement | null>, isComing: boolean) {

@@ -39,7 +39,7 @@ const NOT_CRATE = new Set(
 
 function toPackage(eco: Ecosystem, line: string, name: string, from: number, spec?: string): Package | null {
   const col = line.indexOf(name, from);
-  return col < 0 ? null : { eco, name, spec: spec || undefined, col, end: col + name.length };
+  return col < 0 ? null : { eco, name, ...(spec ? { spec } : {}), col, end: col + name.length };
 }
 
 /** Every package named on the line; `packageAt` picks the one under a column. */
@@ -49,50 +49,66 @@ export function packagesOn(path: string, line: string): Package[] {
   let m: RegExpExecArray | null;
   if (file === "package.json") {
     m = /^\s*"([^"]+)"\s*:\s*"([^"]*)"/.exec(line);
-    if (m && NPM_NAME.exec(m[1])?.[0] === m[1] && NPM_SPEC.test(m[2]) && !NOT_NPM.has(m[1]))
-      out.push(toPackage("npm", line, m[1], 0, m[2]));
+    const name = m?.[1];
+    const spec = m?.[2];
+    if (name && spec !== undefined && NPM_NAME.exec(name)?.[0] === name && NPM_SPEC.test(spec) && !NOT_NPM.has(name))
+      out.push(toPackage("npm", line, name, 0, spec));
   } else if (file === "Cargo.toml") {
     m = /^\s*\[(?:[\w.'"()=\s-]*\.)?(?:dev-|build-)?dependencies\.([\w-]+)\]/.exec(line);
-    if (m) out.push(toPackage("cargo", line, m[1], line.lastIndexOf(".")));
+    const section = m?.[1];
+    if (section) out.push(toPackage("cargo", line, section, line.lastIndexOf(".")));
     m = /^\s*([\w-]+)\s*=\s*(?:"([^"]*)"|\{(.*)\})/.exec(line);
-    if (m && !NOT_CRATE.has(m[1])) {
+    const crate = m?.[1];
+    if (m && crate && !NOT_CRATE.has(crate)) {
+      const quoted = m[2];
       const table = m[3];
       // `foo = { package = "real-name", version = "1" }` is the crate real-name.
       const renamed = table ? /\bpackage\s*=\s*"([^"]+)"/.exec(table)?.[1] : undefined;
-      const spec = m[2] ?? (table ? /\bversion\s*=\s*"([^"]+)"/.exec(table)?.[1] : undefined);
+      const spec = quoted ?? (table ? /\bversion\s*=\s*"([^"]+)"/.exec(table)?.[1] : undefined);
       // A string is a version requirement; a table is a crates.io crate unless it only points
       // at a path or a git repository.
       const published =
-        m[2] !== undefined ? /^[\^~<>=*\d]/.test(m[2]) : !!spec || !/\b(?:path|git)\s*=/.test(table ?? "");
-      if (published) out.push({ ...(toPackage("cargo", line, m[1], 0, spec) as Package), name: renamed ?? m[1] });
+        quoted !== undefined ? /^[\^~<>=*\d]/.test(quoted) : !!spec || !/\b(?:path|git)\s*=/.test(table ?? "");
+      if (published) {
+        const pkg = toPackage("cargo", line, crate, 0, spec);
+        if (pkg) out.push({ ...pkg, name: renamed ?? crate });
+      }
     }
   } else if (file === "go.mod") {
     m = /^\s*(?:require\s+|replace\s+)?([\w.-]+\.[a-z]+\/[\w./~-]+)\s+(v[\w.+-]+)/.exec(line);
-    if (m) out.push(toPackage("go", line, m[1], 0, m[2]));
+    const mod = m?.[1];
+    const version = m?.[2];
+    if (mod && version) out.push(toPackage("go", line, mod, 0, version));
   } else if (/^requirements[\w.-]*\.txt$/.test(file) || /(^|\/)requirements\/[\w.-]+\.txt$/.test(path)) {
     m =
       /^\s*([A-Za-z0-9][\w.-]*)(?:\[[^\]]*\])?\s*((?:[=<>!~]=?|===)\s*[\w.*+!-]+(?:\s*,\s*[=<>!~]=?\s*[\w.*+!-]+)*)?/.exec(
         line,
       );
-    if (m && !line.trimStart().startsWith("-")) out.push(toPackage("pypi", line, m[1], 0, m[2]));
+    const name = m?.[1];
+    if (name && !line.trimStart().startsWith("-")) out.push(toPackage("pypi", line, name, 0, m?.[2]));
   } else if (file === "pyproject.toml") {
     // A requirement string in a list: "requests>=2.31", 'uvicorn[standard]'.
     m = /^\s*["']([A-Za-z0-9][\w.-]*)(?:\[[^\]]*\])?\s*((?:[=<>!~]=?)[^"';]*)?(?:;[^"']*)?["']\s*,?\s*$/.exec(line);
-    if (m) out.push(toPackage("pypi", line, m[1], 0, m[2]?.trim()));
+    const name = m?.[1];
+    if (name) out.push(toPackage("pypi", line, name, 0, m?.[2]?.trim()));
     // Poetry's table: requests = "^2.31".
     m = /^\s*([A-Za-z0-9][\w.-]*)\s*=\s*"([\^~<>=*\d][^"]*)"/.exec(line);
-    if (m && !NOT_CRATE.has(m[1]) && m[1] !== "python" && m[1] !== "requires-python")
-      out.push(toPackage("pypi", line, m[1], 0, m[2]));
+    const poetry = m?.[1];
+    const poetrySpec = m?.[2];
+    if (poetry && poetrySpec && !NOT_CRATE.has(poetry) && poetry !== "python" && poetry !== "requires-python")
+      out.push(toPackage("pypi", line, poetry, 0, poetrySpec));
   } else if (SCRIPT_FILE.test(file)) {
     const spec = /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)(["'])([^"']+)\1/g;
     for (m = spec.exec(line); m; m = spec.exec(line)) {
       // Bare only: not a relative path, an alias (~/, #, @/) or a built-in (node:, bun:).
-      const name = /^[.#~/]|^@\/|:/.test(m[2]) ? undefined : NPM_NAME.exec(m[2])?.[0];
+      const imported = m[2] ?? "";
+      const name = /^[.#~/]|^@\/|:/.test(imported) ? undefined : NPM_NAME.exec(imported)?.[0];
       if (name) out.push(toPackage("npm", line, name, m.index));
     }
   } else if (file.endsWith(".go")) {
     m = /^\s*(?:import\s+)?(?:[\w.]+\s+)?"([\w.-]+\.[a-z]+\/[^"\s]+)"\s*$/.exec(line);
-    if (m) out.push(toPackage("go", line, m[1], 0));
+    const pkg = m?.[1];
+    if (pkg) out.push(toPackage("go", line, pkg, 0));
   }
   return out.filter((p): p is Package => p !== null);
 }

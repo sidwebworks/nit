@@ -19,7 +19,7 @@ export const PostResult = Schema.Struct({
   /** Drafts on lines nit couldn't check against the PR's newest commit: not sent, still drafts. */
   unchecked: Schema.Array(Schema.Struct({ id: Schema.String, error: Schema.String })),
   /** GitHub took the comments and refused the verdict: they wait in your pending review there. */
-  submitError: Schema.optional(Schema.NullOr(Schema.String)),
+  submitError: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export type PostResult = typeof PostResult.Type;
 
@@ -255,8 +255,8 @@ export function refusalOf(status: number, body: unknown, asked: string): Refused
   if (said === 402 || problem.code === "locked")
     return new Locked(problem.detail || "AI features are part of nit Pro.", lockedReason(problem.locked));
   return new Refused(message, asked, said, problem.signedOut === true, {
-    code: problem.code,
-    isTransient: problem.isTransient,
+    ...(problem.code !== undefined ? { code: problem.code } : {}),
+    ...(problem.isTransient !== undefined ? { isTransient: problem.isTransient } : {}),
   });
 }
 

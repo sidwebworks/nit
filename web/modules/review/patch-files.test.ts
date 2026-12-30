@@ -3,6 +3,12 @@ import { parsePatchFiles, processFile } from "@pierre/diffs";
 import { stats } from "./lines";
 import { countsOf, PatchParts, patchParts, plainHeader } from "./patch-files";
 
+function firstOf<T>(items: readonly T[]): T {
+  const first = items[0];
+  if (first === undefined) throw new Error("expected at least one item");
+  return first;
+}
+
 /** The files of a patch as the page reads them from the server's list, the patch sent with it. */
 const filesOf = (patch: string) =>
   new PatchParts(
@@ -114,7 +120,7 @@ test("a plain header reads as Pierre reads it, and any other is left to Pierre",
 });
 
 test("a file's hunks are parsed once, when first read, and can be written", () => {
-  const [file] = filesOf(PATCH);
+  const file = firstOf(filesOf(PATCH));
   const hunks = file.hunks;
   expect(hunks).toHaveLength(2);
   expect(file.hunks).toBe(hunks);
@@ -130,12 +136,12 @@ test("a file read before its part came reads as its header, and is made again on
     "k",
     null,
   );
-  const [first] = parts.files;
+  const first = firstOf(parts.files);
   expect(parts.complete).toBe(false);
   expect(parts.lacking([first, parts.files[1]])).toEqual([0, 1]);
   expect(first.hunks).toEqual([]);
   expect(parts.arrived().size).toBe(0);
-  parts.add(0, list[0].text);
+  parts.add(0, firstOf(list).text);
   const again = parts.arrived().get(first);
   expect(again?.hunks).toHaveLength(2);
   expect(again?.name).toBe("src/a.ts");
@@ -143,4 +149,50 @@ test("a file read before its part came reads as its header, and is made again on
   expect(parts.addWhole(PATCH.replace("src/a.ts", "src/z.ts"))).toBe(false);
   expect(parts.addWhole(PATCH)).toBe(true);
   expect(parts.complete).toBe(true);
+});
+
+test("a file's part can be let go, and asked for and parsed again", () => {
+  const list = patchParts(PATCH);
+  const parts = new PatchParts(
+    list.map(({ text: _, ...file }) => file),
+    "k",
+    null,
+  );
+  const first = firstOf(parts.files);
+  expect(parts.forget(first)).toBe(false);
+  parts.add(0, firstOf(list).text);
+  expect(first.hunks).toHaveLength(2);
+  expect(parts.complete).toBe(false);
+  expect(parts.forget(first)).toBe(true);
+  expect(parts.forget(first)).toBe(false);
+  expect(parts.lacking([first])).toEqual([0]);
+  expect(first.hunks).toEqual([]);
+  expect(parts.arrived().size).toBe(0);
+  parts.add(0, firstOf(list).text);
+  expect(first.hunks).toHaveLength(2);
+  // The whole patch puts back every part let go.
+  expect(parts.addWhole(PATCH)).toBe(true);
+  expect(parts.complete).toBe(true);
+  expect(parts.forget(first)).toBe(true);
+  expect(parts.complete).toBe(false);
+  parts.addWhole(PATCH);
+  expect(parts.complete).toBe(true);
+});
+
+test("a file let go, read before its part comes back, is made again when the part arrives", () => {
+  const list = patchParts(PATCH);
+  const parts = new PatchParts(
+    list.map(({ text: _, ...file }) => file),
+    "k",
+    null,
+  );
+  const first = firstOf(parts.files);
+  parts.add(0, firstOf(list).text);
+  expect(first.hunks).toHaveLength(2);
+  parts.forget(first);
+  expect(first.hunks).toEqual([]);
+  parts.add(0, firstOf(list).text);
+  const again = parts.arrived().get(first);
+  expect(again?.hunks).toHaveLength(2);
+  expect(again?.name).toBe("src/a.ts");
 });

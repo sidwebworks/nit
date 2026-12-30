@@ -58,26 +58,28 @@ export function checked(name: string, raw: unknown): Case | string {
   for (const key of ["repo", "base", "head"] as const) {
     if (typeof c[key] !== "string" || !c[key]) return `${name}: ${key} is a string it needs`;
   }
-  if (!Array.isArray(c.expected)) return `${name}: expected is a list (empty for a clean change)`;
-  for (const [i, e] of (c.expected as unknown[]).entries()) {
+  if (!Array.isArray(c["expected"])) return `${name}: expected is a list (empty for a clean change)`;
+  for (const [i, e] of (c["expected"] as unknown[]).entries()) {
     const f = e as Record<string, unknown>;
-    const lines = f?.lines;
+    const lines = f?.["lines"];
     const isLines =
       Array.isArray(lines) &&
       (lines.length === 1 || lines.length === 2) &&
       lines.every((n) => Number.isInteger(n) && (n as number) > 0);
-    if (typeof f?.id !== "string" || typeof f.path !== "string" || !isLines)
+    if (typeof f?.["id"] !== "string" || typeof f["path"] !== "string" || !isLines)
       return `${name}: expected[${i}] needs id, path and lines ([line] or [first, last])`;
-    if (f.words !== undefined && !(Array.isArray(f.words) && f.words.every((w) => typeof w === "string")))
+    const words = f["words"];
+    if (words !== undefined && !(Array.isArray(words) && words.every((w) => typeof w === "string")))
       return `${name}: expected[${i}].words is a list of strings`;
   }
+  const about = typeof c["about"] === "string" ? c["about"] : undefined;
   return {
     name,
-    repo: resolve((c.repo as string).replace(/^~(?=\/|$)/, homedir())),
-    base: c.base as string,
-    head: c.head as string,
-    expected: c.expected as Expected[],
-    about: typeof c.about === "string" ? c.about : undefined,
+    repo: resolve((c["repo"] as string).replace(/^~(?=\/|$)/, homedir())),
+    base: c["base"] as string,
+    head: c["head"] as string,
+    expected: c["expected"] as Expected[],
+    ...(about !== undefined ? { about } : {}),
   };
 }
 

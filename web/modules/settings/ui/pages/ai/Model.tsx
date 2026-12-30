@@ -98,7 +98,7 @@ export function ModelRow({
  * Community: asking an agent or a provider starts it, which is AI. The way to nit Pro, as other AI
  * features give.
  */
-function LockedRow({ label, find, said }: { label: string; find?: string; said: string }) {
+function LockedRow({ label, find, said }: { label: string; find?: string | undefined; said: string }) {
   const license = useService(ILicenseService);
   return (
     <Row label={label} find={find} doc={said}>

@@ -14,11 +14,11 @@ export const ILoginOfferService = createServiceId<ILoginOfferService>("loginOffe
 const TOAST_ID = "nit-login";
 
 export class LoginOfferService implements ILoginOfferService {
-  private _hasOffered = false;
+  private hasOffered = false;
 
   constructor(
-    private readonly _notifications: INotificationService,
-    private readonly _api: {
+    private readonly notifications: INotificationService,
+    private readonly api: {
       about(): Promise<AboutNit>;
       setLoginService(on: boolean): Promise<unknown>;
       declineLogin(): Promise<unknown>;
@@ -26,11 +26,11 @@ export class LoginOfferService implements ILoginOfferService {
   ) {}
 
   async offer(known?: AboutNit) {
-    const about = known ?? (await this._api.about().catch(() => null));
-    if (!about?.offerLogin || this._hasOffered) return;
-    this._hasOffered = true;
+    const about = known ?? (await this.api.about().catch(() => null));
+    if (!about?.offerLogin || this.hasOffered) return;
+    this.hasOffered = true;
     let isAnswered = false;
-    this._notifications.toastManager.add({
+    this.notifications.toastManager.add({
       id: TOAST_ID,
       title: "Start nit when you log in?",
       timeout: 0,
@@ -39,16 +39,16 @@ export class LoginOfferService implements ILoginOfferService {
         children: "Start at login",
         onClick: () => {
           isAnswered = true;
-          this._notifications.toastManager.close(TOAST_ID);
-          this._api.setLoginService(true).then(
-            () => this._notifications.info("nit starts when you log in"),
-            (e: Error) => this._notifications.error(e.message),
+          this.notifications.toastManager.close(TOAST_ID);
+          this.api.setLoginService(true).then(
+            () => this.notifications.info("nit starts when you log in"),
+            (e: Error) => this.notifications.error(e.message),
           );
         },
       },
       // Dismissed: not asked again. Settings has the switch.
       onClose: () => {
-        if (!isAnswered) void this._api.declineLogin().catch(noop);
+        if (!isAnswered) void this.api.declineLogin().catch(noop);
       },
     });
   }

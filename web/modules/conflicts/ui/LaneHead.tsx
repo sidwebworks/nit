@@ -50,8 +50,10 @@ export function useVersionDiff(version: ConflictVersion | null, path: string, id
   return useMemo(() => {
     if (!version?.patch) return null;
     const file = parsePatchFiles(version.patch, { cacheKeyPrefix: id })[0]?.files[0];
+    if (!file) return null;
     // git names the sides by their ids: the path is what says how to colour them.
-    return file ? { ...file, name: path, prevName: undefined } : null;
+    const { prevName: _prevName, ...rest } = file;
+    return { ...rest, name: path };
   }, [version, path, id]);
 }
 

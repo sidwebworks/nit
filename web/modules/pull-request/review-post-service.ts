@@ -3,7 +3,7 @@ import { createActor, createAsyncLogic, waitFor } from "xstate";
 import { isYours } from "~/modules/comments/drafts";
 import { type IDraftsService, NotSaved } from "~/modules/comments/drafts-service";
 import type { IReviewService } from "~/modules/review/review-service";
-import { noop } from "~/shared/lib/lifecycle";
+import { Disposable, noop, toDisposable } from "~/shared/lib/lifecycle";
 import type { Kept } from "~/shared/lib/storage";
 import { counted } from "~/shared/lib/words";
 import type { PostResult, Refused, Unsure } from "~/shared/server/answers";
@@ -121,116 +121,123 @@ const UNSURE: NotPosted = {
 /** Your last review on GitHub, as the page last read it. */
 const lastReview = (s: Pick<State, "github">): MyReview | null => readyGitHub(s)?.myReview ?? null;
 
-export class ReviewPostService implements IReviewPostService {
+export class ReviewPostService extends Disposable implements IReviewPostService {
   /** One post at a time, and what became of the last (`review-post-machine.ts`). */
-  private readonly _post = createActor(
+  private readonly postActor = createActor(
     reviewPostMachine.provide({
       actors: {
         sendReview: createAsyncLogic<ReviewOutcome>({
-          run: ({ signal }) => Effect.runPromise(this._sendReview(), { signal }),
+          run: ({ signal }) => Effect.runPromise(this.sendReview(), { signal }),
         }),
         sendComment: createAsyncLogic<CommentOutcome, { id: string }>({
-          run: ({ input, signal }) => Effect.runPromise(this._sendComment(input.id), { signal }),
+          run: ({ input, signal }) => Effect.runPromise(this.sendComment(input.id), { signal }),
         }),
       },
     }),
   );
 
   constructor(
-    private readonly _state: IStore<ReviewPostSlice>,
-    private readonly _api: ReviewPostApi,
-    private readonly _drafts: Pick<IDraftsService, "readyToPost" | "finishEditing">,
-    private readonly _review: Pick<IReviewService, "loadReview">,
-    private readonly _gitHub: Pick<IGitHubService, "loadPullRequest">,
-    private readonly _notifications: INotificationService,
-    private readonly _summary: SummaryStore,
-    private readonly _summaryOf: (id: string) => SummaryStore,
+    private readonly state: IStore<ReviewPostSlice>,
+    private readonly api: ReviewPostApi,
+    private readonly drafts: Pick<IDraftsService, "readyToPost" | "finishEditing">,
+    private readonly review: Pick<IReviewService, "loadReview">,
+    private readonly gitHub: Pick<IGitHubService, "loadPullRequest">,
+    private readonly notifications: INotificationService,
+    private readonly summary: SummaryStore,
+    private readonly summaryOf: (id: string) => SummaryStore,
     /** A review was posted whole. */
-    private readonly _onDidPost: () => void = noop,
+    private readonly onDidPost: () => void = noop,
   ) {
-    const saved = _summary.read();
-    if (saved) _state.set({ reviewSummary: saved });
-    this._post.subscribe(({ value, context }) => {
+    super();
+    const saved = summary.read();
+    if (saved) state.set({ reviewSummary: saved });
+    const subscription = this.postActor.subscribe(({ value, context }) => {
       const { notPosted, held, refused, comment } = context;
       const sending = value === "sendingReview" ? "review" : value === "sendingComment" ? { comment } : null;
-      _state.set({ post: { sending, notPosted, held, refused } });
+      state.set({ post: { sending, notPosted, held, refused } });
     });
-    this._post.start();
+    this.register(
+      toDisposable(() => {
+        subscription.unsubscribe();
+        this.postActor.stop();
+      }),
+    );
+    this.postActor.start();
   }
 
   setSummary(text: string) {
-    this._state.set({ reviewSummary: text });
-    this._summary.write(text);
+    this.state.set({ reviewSummary: text });
+    this.summary.write(text);
   }
 
   setVerdict(event: ReviewEvent) {
-    this._state.set({ reviewVerdict: event });
+    this.state.set({ reviewVerdict: event });
   }
 
   moveSummary(id: string) {
-    const text = this._state.get().reviewSummary;
+    const text = this.state.get().reviewSummary;
     if (!text) return;
-    this._summaryOf(id).write(text);
-    this._summary.write("");
+    this.summaryOf(id).write(text);
+    this.summary.write("");
   }
 
   async commentNow(id: string) {
     // One post at a time: a comment sent while the review (or another comment) is on its way
     // could reach GitHub twice. Its composer stays open meanwhile; the buttons and keys wait too.
-    if (isPosting(this._state.get())) return;
-    if (this._state.get().editing === id) this._drafts.finishEditing(true);
-    const draft = this._state.get().drafts.find((d) => d.id === id);
+    if (isPosting(this.state.get())) return;
+    if (this.state.get().editing === id) this.drafts.finishEditing(true);
+    const draft = this.state.get().drafts.find((d) => d.id === id);
     // Left empty, finishing removed it: nothing to post.
     if (!draft || !isYours(draft)) return;
-    this._post.send({ type: "COMMENT", id });
-    await this._settled();
+    this.postActor.send({ type: "COMMENT", id });
+    await this.settled();
   }
 
   async submit() {
-    const s = this._state.get();
+    const s = this.state.get();
     if (isPosting(s) || (whatPosts(s).nothing && canPostNow(s))) return;
     // A composer left open posts as it stands: what is typed after would be a second comment.
-    if (canPostNow(s)) this._drafts.finishEditing();
-    this._post.send({ type: "SUBMIT" });
-    await this._settled();
+    if (canPostNow(s)) this.drafts.finishEditing();
+    this.postActor.send({ type: "SUBMIT" });
+    await this.settled();
   }
 
-  private _settled() {
-    return waitFor(this._post, (now) => now.matches("idle"));
+  private settled() {
+    return waitFor(this.postActor, (now) => now.matches("idle"));
   }
 
   /** Reads the pull request again, for as long as a post waits for it. */
-  private readonly _readPullRequest = Effect.tryPromise(() => this._gitHub.loadPullRequest(true)).pipe(
+  private readonly readPullRequest = Effect.tryPromise(() => this.gitHub.loadPullRequest(true)).pipe(
     Effect.timeoutOption(RELOAD_WAIT),
     Effect.ignore,
   );
 
   /** The comments on screen, saved as they stand: nit posts those, not whatever it holds. */
-  private _saved(only?: string[]) {
-    return Effect.tryPromise({ try: () => this._drafts.readyToPost(only), catch: () => new NotSaved() });
+  private saved(only?: string[]) {
+    return Effect.tryPromise({ try: () => this.drafts.readyToPost(only), catch: () => new NotSaved() });
   }
 
   /**
    * The threads first, then the pending cards go: no moment with a comment nowhere. Not for long,
    * and a read that fails is no failure to post: GitHub has it already.
    */
-  private readonly _readBack = Effect.suspend(() =>
-    this._readPullRequest.pipe(Effect.andThen(Effect.tryPromise(() => this._review.loadReview()).pipe(Effect.ignore))),
+  private readonly readBack = Effect.suspend(() =>
+    this.readPullRequest.pipe(Effect.andThen(Effect.tryPromise(() => this.review.loadReview()).pipe(Effect.ignore))),
   );
 
   /**
    * Sends to GitHub. When no answer comes back, a review of yours that wasn't there just before is
    * this one, posted; with none to see it stays `Unsure`.
    */
-  private _send(event: ReviewEvent, summary: string, ids: string[], single = false) {
+  private send(event: ReviewEvent, summary: string, ids: string[], single = false) {
     return Effect.suspend(() => {
-      const before = lastReview(this._state.get());
-      return this._api.postReview(event, summary, ids, single).pipe(
-        Effect.tap(() => this._readBack),
+      const before = lastReview(this.state.get());
+      return this.api.postReview(event, summary, ids, single).pipe(
+        Effect.tap(() => this.readBack),
         Effect.catchTag("Unsure", (unsure) =>
-          this._readBack.pipe(
+          this.readBack.pipe(
             Effect.flatMap(() => {
-              const now = lastReview(this._state.get());
+              const now = lastReview(this.state.get());
               if (!now || now.url === before?.url) return Effect.fail(unsure);
               return Effect.succeed<PostResult>({
                 url: now.url,
@@ -247,19 +254,19 @@ export class ReviewPostService implements IReviewPostService {
   }
 
   /** Posts one comment on its own. Whatever goes wrong is an outcome: it has no other way to fail. */
-  private _sendComment(id: string): Effect.Effect<CommentOutcome> {
+  private sendComment(id: string): Effect.Effect<CommentOutcome> {
     const self = this;
     return Effect.gen(function* (): Effect.fn.Return<CommentOutcome, NotSaved | Refused | Unsure> {
       // GitHub didn't answer a moment ago, or this is a retry: look once more before saying why not.
-      if (!canPostNow(self._state.get())) yield* self._readPullRequest;
-      const gh = self._state.get().github;
+      if (!canPostNow(self.state.get())) yield* self.readPullRequest;
+      const gh = self.state.get().github;
       // The card says why: the reason's first sentence is enough there.
       if (gh?.status === "unavailable") return failed(gh.reason.match(/^.*?[.!?](?=\s|$)/)?.[0] ?? gh.reason);
       if (gh?.status !== "ready") return failed("nit hasn't reached GitHub yet.");
 
-      const [saved] = yield* self._saved([id]);
+      const [saved] = yield* self.saved([id]);
       if (!saved) return { type: "posted" }; // deleted meanwhile: nothing to post
-      const result = yield* self._send("COMMENT", "", [saved], true);
+      const result = yield* self.send("COMMENT", "", [saved], true);
       if (!result.posted.includes(id)) {
         const kept = result.unchecked.find((u) => u.id === id);
         if (kept) return { type: "failed", notPosted: unchecked(kept.error) };
@@ -267,13 +274,13 @@ export class ReviewPostService implements IReviewPostService {
         return failed(why ?? result.submitError ?? "GitHub didn't take it.");
       }
       if (result.submitError) {
-        self._notifications.error(
+        self.notifications.error(
           `GitHub has your comment in a pending review, but didn't publish it: ${result.submitError} Submit your review (${keyLabel("Mod+Shift+Enter")}) to publish it.`,
         );
         return { type: "held" };
       }
       const asFile = result.asFileComments.length > 0;
-      self._sayPosted(result, asFile ? "Comment posted, as a file comment that names the line" : "Comment posted");
+      self.sayPosted(result, asFile ? "Comment posted, as a file comment that names the line" : "Comment posted");
       return { type: "posted" };
     }).pipe(
       Effect.catchTags({
@@ -286,9 +293,9 @@ export class ReviewPostService implements IReviewPostService {
   }
 
   /** Posts the review. Whatever goes wrong is an outcome: it has no other way to fail. */
-  private _sendReview(): Effect.Effect<ReviewOutcome> {
+  private sendReview(): Effect.Effect<ReviewOutcome> {
     const self = this;
-    const s = this._state.get();
+    const s = this.state.get();
     const { github: gh, reviewSummary } = s;
     const { event } = whatPosts(s);
     // What the box says stays the box's: the summary as typed is never cleared by a failure.
@@ -298,24 +305,24 @@ export class ReviewPostService implements IReviewPostService {
       return Effect.succeed(failed(`${why}${kept}`, true));
     }
     return Effect.gen(function* (): Effect.fn.Return<ReviewOutcome, NotSaved | Refused | Unsure> {
-      const ids = yield* self._saved();
-      const result = yield* self._send(event, reviewSummary, ids);
+      const ids = yield* self.saved();
+      const result = yield* self.send(event, reviewSummary, ids);
       if (result.submitError) {
         const why = `GitHub holds your comments in a pending review: ${result.submitError} Pick another verdict and submit again.`;
         return { type: "held", notPosted: { said: "Not published.", why } };
       }
       // What GitHub took is up, summary and verdict with it: they are not sent a second time
       // with the comments that are left.
-      self._clearPosted({ reviewSummary, reviewVerdict: s.reviewVerdict });
+      self.clearPosted({ reviewSummary, reviewVerdict: s.reviewVerdict });
       const left = leftBehind(result);
       if (left) return { type: "partly", ...left };
-      self._state.set({ submitOpen: false });
+      self.state.set({ submitOpen: false });
       const asFiles = result.asFileComments.length;
-      self._sayPosted(
+      self.sayPosted(
         result,
         asFiles ? `Review posted · ${asFiles} as file comments` : `Review posted on #${gh.pr.number}`,
       );
-      self._onDidPost();
+      self.onDidPost();
       return { type: "posted" };
     }).pipe(
       Effect.catchTags({
@@ -331,14 +338,14 @@ export class ReviewPostService implements IReviewPostService {
   }
 
   /** The summary and the verdict that were posted go; what was written since is yours to post. */
-  private _clearPosted(posted: Pick<ReviewPostSlice, "reviewSummary" | "reviewVerdict">) {
-    const now = this._state.get();
+  private clearPosted(posted: Pick<ReviewPostSlice, "reviewSummary" | "reviewVerdict">) {
+    const now = this.state.get();
     if (now.reviewSummary === posted.reviewSummary) this.setSummary("");
-    if (now.reviewVerdict === posted.reviewVerdict) this._state.set({ reviewVerdict: "COMMENT" });
+    if (now.reviewVerdict === posted.reviewVerdict) this.state.set({ reviewVerdict: "COMMENT" });
   }
 
-  private _sayPosted({ url }: Pick<PostResult, "url">, said: string) {
-    this._notifications.notify(
+  private sayPosted({ url }: Pick<PostResult, "url">, said: string) {
+    this.notifications.notify(
       said,
       url ? { label: "Open", run: () => window.open(url, "_blank", "noopener") } : undefined,
     );

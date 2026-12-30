@@ -64,6 +64,7 @@ export function PaneHeader<T extends string>({
   label: string;
 }) {
   const open = options.find((o) => o.value === value) ?? options[0];
+  if (!open) return null;
   return (
     <div className="relative z-10 flex h-9 shrink-0 items-center gap-1.5 pr-1.5 pl-3 shadow-hairline-b">
       <h2 className="truncate text-body font-medium text-ink">{open.label}</h2>

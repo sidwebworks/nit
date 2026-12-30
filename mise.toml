@@ -79,7 +79,7 @@ depends = ["build:ui"]
 dir = "e2e"
 run = """
 bun install --frozen-lockfile
-bun ../node_modules/typescript/bin/tsc --noEmit -p .
+bun check -p .
 cargo build --manifest-path ../crates/Cargo.toml -p nit
 bunx --bun playwright install chromium
 bunx --bun playwright test "$@"
@@ -96,8 +96,8 @@ depends = ["install", "install:e2e"]
 run = [
   "cargo fmt --manifest-path crates/Cargo.toml --check",
   "cargo clippy --manifest-path crates/Cargo.toml --all-targets -- -D warnings",
-  "bunx tsc --noEmit",
-  "bunx tsc --noEmit -p e2e",
+  "bun check",
+  "bun check -p e2e",
   "bunx biome check web e2e scripts docs vite.config.ts",
   "bun scripts/languages.ts --check",
   "bun scripts/layers.ts --check",

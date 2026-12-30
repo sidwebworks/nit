@@ -272,7 +272,7 @@ export function PluginDrawer({ name }: { name: string | null }) {
       open={name !== null}
       onOpenChange={(isOpen) => !isOpen && openPlugin(null)}
       title={plugin?.label ?? shown ?? ""}
-      about={plugin?.version || undefined}
+      {...(plugin?.version ? { about: plugin.version } : {})}
       width="w-[560px]"
     >
       <SidePanelBody className="px-5 pt-4 pb-6">

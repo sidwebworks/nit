@@ -121,7 +121,7 @@ test("a scan's end that passes the answer starting it stays: the older answer do
   const { security, state } = setUp(Effect.succeed({ scan: running(5) }));
   security.handleEvent(scan({ seq: 6, scanners: [run({ state: "failed", error: "no database" })] }));
   await security.scan();
-  expect(state().security?.scanners[0].state).toBe("failed");
+  expect(state().security?.scanners[0]?.state).toBe("failed");
 });
 
 test("a scan the server refuses shows as failed, in its words, with the way to scan again", async () => {
@@ -184,6 +184,7 @@ test("the co-review's word on a finding is matched by its scanner, path and rule
 
 test("what matters here comes first and what doesn't apply last, and the count says so", () => {
   const [a, b, c, d] = ["A", "B", "C", "D"].map((rule) => finding({ rule }));
+  if (!a || !b || !c || !d) throw new Error("expected four findings");
   const verdicts = [
     { scanner: "trivy", path: a.path, rule: "A", matters: false, why: "never called" },
     { scanner: "trivy", path: c.path, rule: "C", matters: true, why: "called with the user's name" },
@@ -247,7 +248,7 @@ test("a scan of 50,000 findings, each judged, is ordered, counted and placed in 
   const n = 50_000;
   const levels = ["critical", "high", "medium", "low"] as const;
   const many = Array.from({ length: n }, (_, i) =>
-    finding({ path: `f${i % 500}.json`, rule: `R${i}`, end: i % 97, severity: levels[i % 4] }),
+    finding({ path: `f${i % 500}.json`, rule: `R${i}`, end: i % 97, severity: levels[i % 4] ?? "low" }),
   );
   // Every third matters, every third doesn't, the rest weren't judged.
   const verdicts = many
@@ -255,8 +256,11 @@ test("a scan of 50,000 findings, each judged, is ordered, counted and placed in 
     .map((f, i) => ({ scanner: f.scanner, path: f.path, rule: f.rule, matters: i % 2 === 0, why: "" }));
   const ranked = byVerdict(many, verdicts);
   expect(ranked.length).toBe(n);
-  expect(verdictOf(verdicts, ranked[0])?.matters).toBe(true);
-  expect(verdictOf(verdicts, ranked[n - 1])?.matters).toBe(false);
+  const first = ranked[0];
+  const last = ranked[n - 1];
+  if (!first || !last) throw new Error("expected ranked findings");
+  expect(verdictOf(verdicts, first)?.matters).toBe(true);
+  expect(verdictOf(verdicts, last)?.matters).toBe(false);
   expect(verdictsSaid(many, verdicts)).toBe(
     `The co-review says ${counted(Math.ceil(verdicts.length / 2), "matters", "matter")} here, ${counted(Math.floor(verdicts.length / 2), "doesn't", "don't")} apply`,
   );

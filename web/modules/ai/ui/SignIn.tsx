@@ -37,6 +37,7 @@ export const signInMachine = setup({
       on: {
         SEEN: ({ event }) => {
           if (event.isSignedIn) return { target: "back" };
+          return undefined;
         },
       },
     },
@@ -44,6 +45,7 @@ export const signInMachine = setup({
       on: {
         SEEN: ({ event }) => {
           if (!event.isSignedIn) return { target: "waiting" };
+          return undefined;
         },
       },
     },

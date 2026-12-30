@@ -32,11 +32,11 @@ test("while nit isn't answering, a card at the bottom centre of every screen say
 
   await gone();
   await expect(page.getByText("Run nit in a terminal to start it.")).toBeVisible();
-  const [box, bar, width] = [
-    (await page.locator(".connection").boundingBox())!,
-    (await page.locator("[data-foot-bar]").boundingBox())!,
-    await page.evaluate(() => innerWidth),
-  ];
+  const box = await page.locator(".connection").boundingBox();
+  const bar = await page.locator("[data-foot-bar]").boundingBox();
+  if (!box) throw new Error("the connection card has no box");
+  if (!bar) throw new Error("the foot bar has no box");
+  const width = await page.evaluate(() => innerWidth);
   expect(Math.abs(box.x + box.width / 2 - width / 2)).toBeLessThan(2);
   // Just above the status bar, and off it.
   expect(bar.y - box.y - box.height).toBeGreaterThan(0);

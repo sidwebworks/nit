@@ -68,7 +68,7 @@ test("small files drawn alike share a stretch of the bar, and none of its lines 
 test("13,000 small files drawn alike become one stretch each kind, in order, with every line kept", () => {
   const files = many("src", 13_000, 1).map((f, i) => ({ ...f, viewed: i % 2 === 0 }));
   const ordered = inOrder(files, fill);
-  expect(ordered.slice(-1)[0].viewed).toBe(true);
+  expect(ordered.at(-1)?.viewed).toBe(true);
   const stretches = stretchesOf(ordered, 1_000_000, fill);
   expect(stretches.map((s) => [s.fill, s.files.length])).toEqual([
     ["read", 6_500],

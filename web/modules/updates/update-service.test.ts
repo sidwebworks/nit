@@ -229,7 +229,7 @@ test("an updated nit says so once, however it was updated, and shows what change
   service.applyStatus(updated);
   expect(toasts.map((t) => t.title)).toEqual(["Updated to nit 1.2.0"]);
   expect(seen()).toBe(1);
-  toasts[0].data?.notes?.();
+  toasts[0]?.data?.notes?.();
   expect(state.whatsNew).toEqual({ from: "1.1.0", to: "1.2.0", upcoming: false });
 });
 

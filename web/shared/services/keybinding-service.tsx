@@ -53,88 +53,88 @@ type BindingEntry = Pick<ConfigSetting, "value" | "from" | "error">;
 const isUsable = (e: BindingEntry) => !e.error && Array.isArray(e.value) && e.value.every((k) => typeof k === "string");
 
 export class KeybindingService extends Disposable implements IKeybindingService {
-  private readonly _onDidChange = this._register(new Emitter<void>());
-  readonly onDidChange = this._onDidChange.event;
+  private readonly didChange = this.register(new Emitter<void>());
+  readonly onDidChange = this.didChange.event;
 
-  private _customKeys: CustomKeys = {};
-  private _bindingErrors: Readonly<Record<string, string>> = {};
-  private _isSheetOpen = false;
+  private keysByAction: CustomKeys = {};
+  private errorByAction: Readonly<Record<string, string>> = {};
+  private sheetOpen = false;
 
   constructor(
-    private readonly _api: KeybindingApi,
-    private readonly _actions: { readonly actions: readonly KeyedAction[] },
+    private readonly api: KeybindingApi,
+    private readonly actions: { readonly actions: readonly KeyedAction[] },
   ) {
     super();
   }
 
   get customKeys() {
-    return this._customKeys;
+    return this.keysByAction;
   }
 
   get bindingErrors() {
-    return this._bindingErrors;
+    return this.errorByAction;
   }
 
   get isSheetOpen() {
-    return this._isSheetOpen;
+    return this.sheetOpen;
   }
 
   async loadBindings() {
-    const { entries, problems } = await this._api.configListing();
-    for (const e of entries) if (e.key.startsWith(CONFIG_PREFIX)) this._take(e.key.slice(CONFIG_PREFIX.length), e);
+    const { entries, problems } = await this.api.configListing();
+    for (const e of entries) if (e.key.startsWith(CONFIG_PREFIX)) this.take(e.key.slice(CONFIG_PREFIX.length), e);
     // A binding nit refused (no such action, a key it doesn't know) is listed apart, with the reason.
     for (const p of problems)
       if (p.key.startsWith(CONFIG_PREFIX))
-        this._take(
+        this.take(
           p.key.slice(CONFIG_PREFIX.length),
           null,
           p.line ? `config.toml line ${p.line}: ${p.message}` : p.message,
         );
-    this._onDidChange.fire();
+    this.didChange.fire();
   }
 
   getKeys(action: { id: string; keys: string[] }) {
-    return keysWith(action, this._customKeys);
+    return keysWith(action, this.keysByAction);
   }
 
   async setKeys(id: string, keys: readonly string[] | null) {
-    await this._saveKeys(id, keys);
+    await this.saveKeys(id, keys);
   }
 
   /** Sets the keys and says how nit answered: saved, refused (with its reason), or not reached. */
-  private async _saveKeys(id: string, keys: readonly string[] | null) {
-    const before = this._customKeys[id];
-    const { [id]: _, ...rest } = this._customKeys;
-    this._customKeys = keys ? { ...rest, [id]: keys } : rest;
-    this._onDidChange.fire();
+  private async saveKeys(id: string, keys: readonly string[] | null) {
+    const before = this.keysByAction[id];
+    const { [id]: _, ...rest } = this.keysByAction;
+    this.keysByAction = keys ? { ...rest, [id]: keys } : rest;
+    this.didChange.fire();
     try {
-      this._take(id, await this._api.setConfig(CONFIG_PREFIX + id, keys));
+      this.take(id, await this.api.setConfig(CONFIG_PREFIX + id, keys));
     } catch (error) {
       // The server names the key first ("keys.x: there's no action…"); the sheet already shows which.
       const reason = reasonOf(error).replace(`${CONFIG_PREFIX}${id}: `, "");
-      this._take(id, before ? { value: before, from: "user" } : null, reason);
+      this.take(id, before ? { value: before, from: "user" } : null, reason);
     }
-    this._onDidChange.fire();
+    this.didChange.fire();
   }
 
   keysOf(id: string) {
-    const action = this._actions.actions.find((a) => a.id === id);
+    const action = this.actions.actions.find((a) => a.id === id);
     return action ? this.getKeys(action) : [];
   }
 
-  openShortcutsSheet(isOpen = !this._isSheetOpen) {
-    this._isSheetOpen = isOpen;
-    this._onDidChange.fire();
+  openShortcutsSheet(isOpen = !this.sheetOpen) {
+    this.sheetOpen = isOpen;
+    this.didChange.fire();
   }
 
   /** What the config says of one binding: its keys if usable, its problem if any. */
-  private _take(id: string, entry: BindingEntry | null, error?: string) {
-    const { [id]: _, ...rest } = this._customKeys;
-    this._customKeys =
+  private take(id: string, entry: BindingEntry | null, error?: string) {
+    const { [id]: _, ...rest } = this.keysByAction;
+    this.keysByAction =
       entry && entry.from !== "default" && isUsable(entry) ? { ...rest, [id]: entry.value as string[] } : rest;
-    const { [id]: __, ...others } = this._bindingErrors;
+    const { [id]: __, ...others } = this.errorByAction;
     const reason = error ?? entry?.error;
-    this._bindingErrors = reason ? { ...others, [id]: reason } : others;
+    this.errorByAction = reason ? { ...others, [id]: reason } : others;
   }
 }
 

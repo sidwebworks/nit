@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { Markdown } from "~/modules/markdown/ui/Markdown";
+import { lazy, Suspense } from "react";
 import { reasonOf } from "~/shared/server/answers";
 import { changesQuery } from "~/shared/server/query";
 import { useService } from "~/shared/state/service";
@@ -10,6 +10,7 @@ import { SidePanel, SidePanelActions, SidePanelBody } from "~/ui/SidePanel";
 import { IUpdateService, useOffer } from "../update-service";
 
 const RELEASES = "https://github.com/sidwebworks/nit/releases";
+const Markdown = lazy(() => import("~/modules/markdown/ui/Markdown").then((m) => ({ default: m.Markdown })));
 
 /** What the sheet says it shows: what a newer nit brings, what changed since an update, or all. */
 function heading(from: string | null, to: string, upcoming: boolean) {
@@ -85,7 +86,9 @@ function Notes({ from, to }: { from: string | null; to: string | null }) {
         nit {r.version}
       </h3>
       <div className="px-3 pt-2.5 pb-5 text-body text-ink">
-        <Markdown source={r.notes} />
+        <Suspense fallback={<Waiting className="text-caption">Reading the notes</Waiting>}>
+          <Markdown source={r.notes} />
+        </Suspense>
       </div>
     </section>
   ));
@@ -96,7 +99,8 @@ export type ReleaseNotes = { version: string; notes: string };
 
 /** "1.10.0" is newer than "1.9.2": numbers, not text. */
 export function isNewer(version: string, than: string) {
-  const [a, b] = [version, than].map((v) => v.split(".").map(Number));
+  const a = version.split(".").map(Number);
+  const b = than.split(".").map(Number);
   for (let i = 0; i < Math.max(a.length, b.length); i++) {
     const by = (a[i] ?? 0) - (b[i] ?? 0);
     if (by) return by > 0;

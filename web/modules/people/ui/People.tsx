@@ -191,7 +191,10 @@ function FileAuthors({ rev, file }: { rev: string; file: FileDiffMetadata }) {
   const shown = useMemo(() => (authors.data ? linesByPerson(authors.data, rows(file)) : null), [authors.data, file]);
   const owners = people.data?.owners;
   const tagOf = (role: "you" | "author" | null) => (role === "you" ? "You" : role === "author" ? "Author" : undefined);
-  const wrote = (shown?.people ?? []).map(({ person, lines }) => ({ author: authors.data!.people[person], lines }));
+  const wrote = (shown?.people ?? []).flatMap(({ person, lines }) => {
+    const author = authors.data?.people[person];
+    return author ? [{ author, lines }] : [];
+  });
   // Who keeps it by its commits, and wrote none of these lines.
   const keepers = (people.data?.experts.people ?? []).filter(
     (e) => e.commits > 0 && !wrote.some((w) => isSamePerson(whoOf(w.author), whoOf(e))),

@@ -45,7 +45,7 @@ const DARK: SavedTheme = { mode: "dark", lightThemeName: "pierre-light", darkThe
 test("the saved choice is put on the page as it starts", () => {
   const { themes, root } = setUp(DARK, async () => ({}));
   expect(themes.controller.getState().mode).toBe("dark");
-  expect(root.dataset.scheme).toBe("dark");
+  expect(root.dataset["scheme"]).toBe("dark");
   expect(root.style.colorScheme).toBe("dark");
   themes.dispose();
 });

@@ -81,12 +81,12 @@ function useResults(search: Term) {
     queryKey: ["search", rev, term.query, term.regex, term.caseSensitive],
     // The folder is searched as it is on disk, and what the change removed is only on the base: asked
     // for with the first page, so the list comes in whole.
-    queryFn: async ({ pageParam }) => {
+    queryFn: async ({ pageParam, signal }) => {
       const [found, removed] = await Promise.all([
-        api.search(term.query, term.regex, term.caseSensitive, pageParam),
-        pageParam ? undefined : api.searchRemoved(term.query, term.regex, term.caseSensitive).catch(() => []),
+        api.search(term.query, term.regex, term.caseSensitive, pageParam, signal),
+        pageParam ? undefined : api.searchRemoved(term.query, term.regex, term.caseSensitive, signal).catch(() => []),
       ]);
-      return { ...found, removed };
+      return removed === undefined ? found : { ...found, removed };
     },
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last) => last.next ?? undefined,
@@ -100,10 +100,11 @@ function useResults(search: Term) {
     // Say so: an empty list would read as "nothing typed yet".
     if (typed && q.error) return { files: [], next: null, error: q.error.message };
     if (!pages) return null;
+    const regexError = pages[0]?.regexError;
     return {
       files: foundFiles(pages, files),
       next: pages.at(-1)?.next ?? null,
-      regexError: pages[0]?.regexError,
+      ...(regexError !== undefined ? { regexError } : {}),
     };
   }, [typed, q.error, pages, files]);
   const isAnswered = typed && !q.isPlaceholderData && !!q.data;
@@ -183,8 +184,10 @@ export function SearchList() {
     setState({ marking: true });
   };
   const pick = (index: number) => {
+    const found = flat[index];
+    if (!found) return;
     setActive(index);
-    openAt(flat[index]);
+    openAt(found);
   };
   // Enter before the answer is in opens its first match once it is, not one of the search before.
   const opensFirst = useRef<string | null>(null);
@@ -245,17 +248,22 @@ export function SearchList() {
           increaseViewportBy={400}
           groupContent={(gi) => {
             const g = groups[gi];
+            if (!g) return null;
             return (
               <div className="bg-canvas">
                 <FileRow path={g.path} count={g.list.length} isChanged={g.isChanged} />
               </div>
             );
           }}
-          itemContent={(i) => (
-            <div className="px-1.5">
-              <MatchRow match={flat[i]} isActive={i === active} onPick={() => pick(i)} />
-            </div>
-          )}
+          itemContent={(i) => {
+            const match = flat[i];
+            if (!match) return null;
+            return (
+              <div className="px-1.5">
+                <MatchRow match={match} isActive={i === active} onPick={() => pick(i)} />
+              </div>
+            );
+          }}
         />
       ) : null}
     </section>

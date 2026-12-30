@@ -50,7 +50,7 @@ export function StopButton({ tone, size }: { tone: "secondary" | "ghost"; size?:
   const agentService = useService(IAgentService);
   const stopping = useStopping();
   return (
-    <Button tone={tone} size={size} disabled={stopping} onClick={agentService.stop}>
+    <Button tone={tone} {...(size ? { size } : {})} disabled={stopping} onClick={agentService.stop}>
       {stopping ? "Stopping…" : "Stop"}
     </Button>
   );

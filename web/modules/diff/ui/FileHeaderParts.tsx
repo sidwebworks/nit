@@ -104,7 +104,11 @@ export function FileActions({ file, full, image }: { file: FileDiffMetadata; ful
                 </span>
                 <span className="min-w-0 flex-1 truncate">{it.label}</span>
                 {it.checked ? <Check width={14} height={14} className="text-accent-ink" /> : null}
-                <Kbd k={it.keys} action={it.action} quiet />
+                <Kbd
+                  {...(it.keys !== undefined ? { k: it.keys } : {})}
+                  {...(it.action !== undefined ? { action: it.action } : {})}
+                  quiet
+                />
               </Menu.Item>
             ))}
             {more.length ? <div className="mx-1 my-1 h-px bg-line" /> : null}

@@ -8,13 +8,13 @@ import { defineConfig, type Plugin } from "vite";
 
 // The running nit that `mise dev:ui` forwards the page's requests to, and the name it answers a
 // page at (`address` in `crates/nit/src/daemon.rs`): any other host is sent on to that one.
-const port = process.env.NIT_PORT ?? 5486;
+const port = process.env["NIT_PORT"] ?? 5486;
 const api = `http://127.0.0.1:${port}`;
 
 /** nit's per-install secret (`crates/nit/src/daemon.rs`): the proxy signs in as you, so the dev page needs no link. */
 function signedIn() {
   const data =
-    process.env.NIT_DATA_DIR ?? join(process.env.XDG_DATA_HOME ?? join(homedir(), ".local/share"), "nit");
+    process.env["NIT_DATA_DIR"] ?? join(process.env["XDG_DATA_HOME"] ?? join(homedir(), ".local/share"), "nit");
   try {
     return `nit=${readFileSync(join(data, "secret"), "utf8").trim()}`;
   } catch {

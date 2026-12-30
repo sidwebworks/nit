@@ -145,7 +145,9 @@ function Rows({ of, count }: { of: [indent: number, width: number][]; count: num
   return (
     <div aria-hidden className="coming min-h-0 flex-1 overflow-hidden px-3">
       {Array.from({ length: Math.ceil(count) }, (_, i) => {
-        const [indent, width] = of[i % of.length];
+        const row = of[i % of.length];
+        if (!row) return null;
+        const [indent, width] = row;
         return (
           // biome-ignore lint/suspicious/noArrayIndexKey: bars that never move
           <div key={i} className="flex h-7 items-center gap-2" style={{ paddingLeft: indent }}>

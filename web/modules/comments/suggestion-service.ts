@@ -42,28 +42,27 @@ const lineText = (file: FileDiffMetadata, n: number) => (file.additionLines[n - 
 
 export class SuggestionService implements ISuggestionService {
   /** What ending the edit session means: Esc drops it. ⌘↵ keeps it, and so does going elsewhere. */
-  private _decision: "save" | "cancel" = "save";
+  private decision: "save" | "cancel" = "save";
 
   constructor(
-    private readonly _state: IStore<SuggestionSlice>,
-    private readonly _review: Pick<IReviewService, "openFile" | "hydrateFile" | "getFileContents">,
-    private readonly _drafts: Pick<IDraftsService, "updateDraft" | "letGo">,
-    private readonly _notifications: INotificationService,
+    private readonly state: IStore<SuggestionSlice>,
+    private readonly review: Pick<IReviewService, "openFile" | "hydrateFile" | "getFileContents">,
+    private readonly drafts: Pick<IDraftsService, "updateDraft" | "letGo">,
+    private readonly notifications: INotificationService,
   ) {}
 
   async startSuggestion(draftId: string) {
-    const s = this._state.get();
+    const s = this.state.get();
     const draft = s.drafts.find((d) => d.id === draftId);
     if (!draft || draft.side !== "additions" || draft.start === 0 || draft.replyTo) return;
     const index = fileIndexOf(s.files, draft.path);
     if (index === -1) return;
-    const opening = this._review.openFile(index);
+    const opening = this.review.openFile(index);
     if (opening) await opening;
-    await this._review.hydrateFile(index, true); // the editor needs the whole new file
-    if (this._state.get().files[index]?.isPartial)
-      return this._notifications.error("Couldn't load the file to edit it.");
-    this._decision = "save";
-    this._state.set({
+    await this.review.hydrateFile(index, true); // the editor needs the whole new file
+    if (this.state.get().files[index]?.isPartial) return this.notifications.error("Couldn't load the file to edit it.");
+    this.decision = "save";
+    this.state.set({
       editing: null,
       focused: null,
       suggesting: { draftId, path: draft.path, start: draft.start, end: draft.end, ending: false },
@@ -71,25 +70,25 @@ export class SuggestionService implements ISuggestionService {
   }
 
   finishSuggestion(isKept: boolean) {
-    this._decision = isKept ? "save" : "cancel";
-    this._state.set((s) => (s.suggesting ? { suggesting: { ...s.suggesting, ending: true } } : {}));
+    this.decision = isKept ? "save" : "cancel";
+    this.state.set((s) => (s.suggesting ? { suggesting: { ...s.suggesting, ending: true } } : {}));
   }
 
   async completeSuggestion(event: FileDiffEditCompleteEvent<unknown, undefined>) {
-    const suggesting = this._state.get().suggesting;
-    this._state.set({ suggesting: null });
+    const suggesting = this.state.get().suggesting;
+    this.state.set({ suggesting: null });
     if (!suggesting) return;
     // Gone to another file meanwhile, the comment stays where it is: opened there, unseen, it
     // would hold the keyboard.
     const reopen = () => {
-      const s = this._state.get();
+      const s = this.state.get();
       if (s.files[s.current]?.name === suggesting.path && !s.browse)
-        this._state.set({ editing: suggesting.draftId, focused: suggesting.draftId });
-      else this._drafts.letGo(suggesting.draftId);
+        this.state.set({ editing: suggesting.draftId, focused: suggesting.draftId });
+      else this.drafts.letGo(suggesting.draftId);
     };
-    if (this._decision === "cancel") return reopen();
-    const file = fileAt(this._state.get().files, suggesting.path);
-    const before = file ? (await this._review.getFileContents(file)).new : null;
+    if (this.decision === "cancel") return reopen();
+    const file = fileAt(this.state.get().files, suggesting.path);
+    const before = file ? (await this.review.getFileContents(file)).new : null;
     const after = event.newFile?.contents ?? null;
     if (before === null || after === null) return reopen();
     const was = before.split("\n");
@@ -105,15 +104,15 @@ export class SuggestionService implements ISuggestionService {
         suggesting.start === suggesting.end
           ? `line ${suggesting.start}`
           : `lines ${suggesting.start}–${suggesting.end}`;
-      this._notifications.info(`Edits outside ${range} can't be a suggestion. Kept the last one.`);
+      this.notifications.info(`Edits outside ${range} can't be a suggestion. Kept the last one.`);
       return reopen();
     }
     const suggestion = now.slice(head, now.length - tail).join("\n");
     const original = was.slice(head, was.length - tail);
-    this._state.set((s) => ({
+    this.state.set((s) => ({
       drafts: s.drafts.map((x) => (x.id === suggesting.draftId ? { ...x, anchor: original } : x)),
     }));
-    this._drafts.updateDraft(suggesting.draftId, {
+    this.drafts.updateDraft(suggesting.draftId, {
       suggestion: suggestion === original.join("\n") ? null : suggestion,
     });
     reopen();
@@ -127,17 +126,17 @@ export class SuggestionService implements ISuggestionService {
         ...options,
         onAttach: (editor, component) => {
           options?.onAttach?.(editor, component);
-          if (editor.type === "file-diff") this._attach(editor as Editor<"file-diff", unknown, undefined>);
+          if (editor.type === "file-diff") this.attach(editor as Editor<"file-diff", unknown, undefined>);
         },
       },
       key,
     );
 
   /** The editor is ready: put the draft's earlier suggestion back, select the lines, focus. */
-  private _attach(editor: Editor<"file-diff", unknown, undefined>) {
-    const suggesting = this._state.get().suggesting;
-    const file = currentFileOf(this._state.get());
-    const d = this._state.get().drafts.find((x) => x.id === suggesting?.draftId);
+  private attach(editor: Editor<"file-diff", unknown, undefined>) {
+    const suggesting = this.state.get().suggesting;
+    const file = currentFileOf(this.state.get());
+    const d = this.state.get().drafts.find((x) => x.id === suggesting?.draftId);
     if (!suggesting || !file || !d) return;
     let last = suggesting.end;
     if (d.suggestion !== null) {

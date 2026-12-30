@@ -127,7 +127,7 @@ function PartRow({ part, longest, ...shared }: Shared & { part: Part; longest: n
                 file={f}
                 longest={longest}
                 inset="inside"
-                place={isOneFolder ? "" : undefined}
+                {...(isOneFolder ? { place: "" } : {})}
                 {...shared}
               />
             )}
@@ -226,26 +226,30 @@ function Bar({
   onMore,
 }: Shared & { files: ChangedFile[]; longest: number; onMore: () => void }) {
   const lines = files.reduce((n, f) => n + linesOf(f), 0);
-  const nameOf = (s: Stretch) =>
-    s.files.length === 1
-      ? s.files[0].path
-      : counted(s.files.length, s.files.length === files.length ? "file" : "smaller file");
+  const onlyOf = (s: Stretch) => (s.files.length === 1 ? s.files[0] : undefined);
+  const nameOf = (s: Stretch) => {
+    const only = onlyOf(s);
+    return only ? only.path : counted(s.files.length, s.files.length === files.length ? "file" : "smaller file");
+  };
   return (
     <Track lines={lines} longest={longest}>
-      {stretchesOf(files, longest, telling.fill).map((s) => (
-        <button
-          key={s.files.length === 1 ? s.files[0].path : s.fill}
-          type="button"
-          tabIndex={-1}
-          data-fill={s.fill}
-          aria-label={nameOf(s)}
-          title={`${nameOf(s)}, ${counted(s.lines, "line")}`}
-          onClick={() => (s.files.length === 1 ? onOpen(s.files[0]) : onMore())}
-          onPointerEnter={() => onPoint?.(s.files.length === 1 ? s.files[0] : null)}
-          className="relative min-w-0.5 before:absolute before:-inset-y-2.5 before:inset-x-0"
-          style={{ flex: `${Math.max(s.lines, 1)} 1 0px` }}
-        />
-      ))}
+      {stretchesOf(files, longest, telling.fill).map((s) => {
+        const only = onlyOf(s);
+        return (
+          <button
+            key={only ? only.path : s.fill}
+            type="button"
+            tabIndex={-1}
+            data-fill={s.fill}
+            aria-label={nameOf(s)}
+            title={`${nameOf(s)}, ${counted(s.lines, "line")}`}
+            onClick={() => (only ? onOpen(only) : onMore())}
+            onPointerEnter={() => onPoint?.(only ?? null)}
+            className="relative min-w-0.5 before:absolute before:-inset-y-2.5 before:inset-x-0"
+            style={{ flex: `${Math.max(s.lines, 1)} 1 0px` }}
+          />
+        );
+      })}
     </Track>
   );
 }

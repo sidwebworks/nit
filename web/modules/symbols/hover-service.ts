@@ -64,45 +64,43 @@ export const HOVER_CARD_CLASS = "hover-card";
 const HOVERED_ATTRIBUTE = "data-nit-hover";
 
 export class HoverService extends Disposable implements IHoverService {
-  private readonly _onDidChangeCard = this._register(new Emitter<void>());
-  readonly onDidChangeCard = this._onDidChangeCard.event;
+  private readonly didChangeCard = this.register(new Emitter<void>());
+  readonly onDidChangeCard = this.didChangeCard.event;
 
-  private readonly _onDidChangeExpandedCard = this._register(new Emitter<void>());
-  readonly onDidChangeExpandedCard = this._onDidChangeExpandedCard.event;
+  private readonly didChangeExpandedCard = this.register(new Emitter<void>());
+  readonly onDidChangeExpandedCard = this.didChangeExpandedCard.event;
 
-  private _card: HoverCard | null = null;
-  private _expandedCard: HoverCard | null = null;
-  private _hoveredElement: Element | null = null;
-  private _isPointerInCard = false;
+  private shownCard: HoverCard | null = null;
+  private expandedCardValue: HoverCard | null = null;
+  private hoveredElement: Element | null = null;
+  private isPointerInCard = false;
   /** Counts what was asked of the card: an answer to an older ask is dropped. */
-  private _askCount = 0;
+  private askCount = 0;
 
   /** Asks about the word once the pointer has rested on it: 300ms for the first card, at once after. */
-  private readonly _showDebouncer = this._register(
+  private readonly showDebouncer = this.register(
     disposablePacer(
       new Debouncer(
         async (element: Element, at: At, col: number) => {
           // Any word: the type checker knows properties and keywords nit's own reading doesn't,
           // and says nothing for comments, strings and punctuation.
-          const askNumber = ++this._askCount;
-          const answer = await this._fetchAnswer(at, col);
+          const askNumber = ++this.askCount;
+          const answer = await this.fetchAnswer(at, col);
           // Left the word, or a click pinned or expanded a card meanwhile: that stands.
-          if (askNumber !== this._askCount || this._hoveredElement !== element) return;
-          this._showCard(
-            answer ? { ...answer, element, rect: element.getBoundingClientRect(), isPinned: false } : null,
-          );
+          if (askNumber !== this.askCount || this.hoveredElement !== element) return;
+          this.showCard(answer ? { ...answer, element, rect: element.getBoundingClientRect(), isPinned: false } : null);
         },
-        { wait: () => (this._card ? 0 : FIRST_CARD_DELAY_MS) },
+        { wait: () => (this.shownCard ? 0 : FIRST_CARD_DELAY_MS) },
       ),
     ),
   );
 
   /** Puts the card away a moment after the pointer leaves the word, unless it went into the card. */
-  private readonly _hideDebouncer = this._register(
+  private readonly hideDebouncer = this.register(
     disposablePacer(
       new Debouncer(
         () => {
-          if (!this._isPointerInCard && this._hoveredElement === null) this._showCard(null);
+          if (!this.isPointerInCard && this.hoveredElement === null) this.showCard(null);
         },
         { wait: HIDE_DELAY_MS },
       ),
@@ -114,7 +112,7 @@ export class HoverService extends Disposable implements IHoverService {
    * nothing; `target` is where scrolling, typing and clicking are heard (the window).
    */
   constructor(
-    private readonly _fetchAnswer: (at: At, col: number) => Promise<HoverAnswer | null>,
+    private readonly fetchAnswer: (at: At, col: number) => Promise<HoverAnswer | null>,
     target: EventTarget = window,
   ) {
     super();
@@ -123,78 +121,78 @@ export class HoverService extends Disposable implements IHoverService {
       if ((event.target as Element | null)?.closest?.(`.${HOVER_CARD_CLASS}`)) return;
       // Esc with a card showing closes the card and nothing else: the review's own Esc (which
       // would clear the selection or the cursor line) doesn't also hear it.
-      if (this._card && (event as KeyboardEvent).key === "Escape") event.stopPropagation();
-      this._cancelPending();
-      this._showCard(null);
+      if (this.shownCard && (event as KeyboardEvent).key === "Escape") event.stopPropagation();
+      this.cancelPending();
+      this.showCard(null);
     };
-    for (const type of ["wheel", "keydown", "pointerdown"]) this._register(onDom(target, type, hideUnlessInCard, true));
+    for (const type of ["wheel", "keydown", "pointerdown"]) this.register(onDom(target, type, hideUnlessInCard, true));
   }
 
   get card() {
-    return this._card;
+    return this.shownCard;
   }
 
   get expandedCard() {
-    return this._expandedCard;
+    return this.expandedCardValue;
   }
 
   expandCard() {
-    const card = this._card;
+    const card = this.shownCard;
     if (!card) return;
-    this._cancelPending();
-    this._showCard(null);
-    this._expandedCard = card;
-    this._onDidChangeExpandedCard.fire();
+    this.cancelPending();
+    this.showCard(null);
+    this.expandedCardValue = card;
+    this.didChangeExpandedCard.fire();
   }
 
   closeExpandedCard() {
-    if (!this._expandedCard) return;
-    this._expandedCard = null;
-    this._hoveredElement = null;
-    this._onDidChangeExpandedCard.fire();
+    if (!this.expandedCardValue) return;
+    this.expandedCardValue = null;
+    this.hoveredElement = null;
+    this.didChangeExpandedCard.fire();
   }
 
   enterWord(element: Element, at: At, col: number) {
     // Resting on the code behind the expanded card opens nothing.
-    if (this._expandedCard) return;
-    this._hoveredElement = element;
-    this._cancelPending();
-    if (this._card?.element === element && this._card.isPinned) return;
-    this._showDebouncer.maybeExecute(element, at, col);
+    if (this.expandedCardValue) return;
+    this.hoveredElement = element;
+    this.cancelPending();
+    if (this.shownCard?.element === element && this.shownCard.isPinned) return;
+    this.showDebouncer.maybeExecute(element, at, col);
   }
 
   leaveWord(element: Element | null) {
-    if (this._hoveredElement === element) this._hoveredElement = null;
-    this._cancelPending();
-    this._hideDebouncer.maybeExecute();
+    if (this.hoveredElement === element) this.hoveredElement = null;
+    this.cancelPending();
+    this.hideDebouncer.maybeExecute();
   }
 
   pinCard(element: Element, markdown: string) {
-    if (this._expandedCard) return;
-    this._cancelPending();
-    this._hoveredElement = element;
-    this._showCard({ element, rect: element.getBoundingClientRect(), markdown, isPinned: true });
+    if (this.expandedCardValue) return;
+    this.cancelPending();
+    this.hoveredElement = element;
+    this.showCard({ element, rect: element.getBoundingClientRect(), markdown, isPinned: true });
   }
 
   updatePinnedCard(element: Element, markdown: string) {
-    if (this._card?.isPinned && this._card.element === element) this.pinCard(element, markdown);
+    if (this.shownCard?.isPinned && this.shownCard.element === element) this.pinCard(element, markdown);
   }
 
   setPointerInCard(isInCard: boolean) {
-    this._isPointerInCard = isInCard;
+    this.isPointerInCard = isInCard;
   }
 
-  private _cancelPending() {
-    this._askCount++;
-    this._showDebouncer.cancel();
-    this._hideDebouncer.cancel();
+  private cancelPending() {
+    this.askCount++;
+    this.showDebouncer.cancel();
+    this.hideDebouncer.cancel();
   }
 
-  private _showCard(next: HoverCard | null) {
-    if (next === this._card) return;
-    this._card?.element.removeAttribute(HOVERED_ATTRIBUTE);
+  private showCard(next: HoverCard | null) {
+    if (next === this.shownCard) return;
+    this.shownCard?.element.removeAttribute(HOVERED_ATTRIBUTE);
     next?.element.setAttribute(HOVERED_ATTRIBUTE, "");
-    this._card = next;
-    this._onDidChangeCard.fire();
+    this.shownCard = next;
+    this.didChangeCard.fire();
   }
 }

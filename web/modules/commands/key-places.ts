@@ -9,11 +9,16 @@ export type Cap = { code: string; us: string; shifted?: string; span: number };
 
 const caps = (first: Cap[], codes: [code: string, us: string, shifted?: string][], last: Cap[]): Cap[] => [
   ...first,
-  ...codes.map(([code, us, shifted]) => ({ code, us, shifted, span: 4 })),
+  ...codes.map(([code, us, shifted]) => ({
+    code,
+    us,
+    ...(shifted !== undefined ? { shifted } : {}),
+    span: 4,
+  })),
   ...last,
 ];
 const letters = (row: string) => [...row].map((l): [string, string] => [`Key${l.toUpperCase()}`, l]);
-const digits = [..."1234567890"].map((d, i): [string, string, string] => [`Digit${d}`, d, "!@#$%^&*()"[i]]);
+const digits = [..."1234567890"].map((d, i): [string, string, string] => [`Digit${d}`, d, "!@#$%^&*()".charAt(i)]);
 
 /** Every row is 60 quarters wide. */
 export const ROWS: Cap[][] = [

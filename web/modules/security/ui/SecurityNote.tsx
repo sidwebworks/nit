@@ -13,6 +13,7 @@ export function SecurityNote({ path, end }: { path: string; end: number }) {
   const here = scan ? notesOf(scan.findings, path).get(end) : undefined;
   if (!here?.length) return null;
   const [worst] = here;
+  if (!worst) return null;
   const scanners = [...new Set(here.map((f) => scannerOf(scan, f)))];
   return (
     <MessageSlot>

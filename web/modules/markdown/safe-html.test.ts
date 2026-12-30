@@ -1,5 +1,5 @@
 import { beforeAll, expect, test } from "bun:test";
-import { loadWords, safeHref, safeHtml, textOf } from "./safe-html";
+import { loadWords, namedCacheSize, safeHref, safeHtml, textOf } from "./safe-html";
 
 beforeAll(loadWords);
 
@@ -44,7 +44,7 @@ test("HTML as people write it: unclosed items and cells, comments, stray bracket
       ],
     },
   ]);
-  expect(textOf(safeHtml("<table><tr><td>1<td>2<tr><td>3</table>")[0])).toBe("123");
+  expect(safeHtml("<table><tr><td>1<td>2<tr><td>3</table>").map(textOf).join("")).toBe("123");
   expect(safeHtml("<table><tr><td>1<td>2<tr><td>3</table>")).toMatchObject([
     { children: [{ children: [{ tag: "td" }, { tag: "td" }] }, { children: [{ tag: "td" }] }] },
   ]);
@@ -52,6 +52,14 @@ test("HTML as people write it: unclosed items and cells, comments, stray bracket
     "a  b < c & <d> © AB &nope; e",
   ]);
   expect(safeHtml("<p>one<div>two</div>")).toMatchObject([{ tag: "p" }, { tag: "div" }]);
+});
+
+test("unknown named references are not kept: a comment's own names don't grow the table", () => {
+  const before = namedCacheSize();
+  const names = Array.from({ length: 2000 }, (_, i) => `nope${i}`);
+  const source = names.map((name) => `&${name};`).join(" ");
+  expect(safeHtml(source).map(textOf).join("")).toBe(source);
+  expect(namedCacheSize()).toBe(before);
 });
 
 test("a comment built to make reading it slow or deep is still read at once", () => {

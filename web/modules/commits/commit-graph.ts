@@ -61,7 +61,8 @@ function insertionPoint(sorted: readonly number[], n: number) {
   let [lo, hi] = [0, sorted.length];
   while (lo < hi) {
     const mid = (lo + hi) >> 1;
-    if (sorted[mid] < n) lo = mid + 1;
+    const at = sorted[mid];
+    if (at !== undefined && at < n) lo = mid + 1;
     else hi = mid;
   }
   return lo;
@@ -69,21 +70,24 @@ function insertionPoint(sorted: readonly number[], n: number) {
 
 /** Numbers taken lowest first (a binary heap). */
 class LowestFirst {
-  private readonly _heap: number[] = [];
+  private readonly heap: number[] = [];
 
   add(n: number) {
-    const heap = this._heap;
+    const heap = this.heap;
     let at = heap.push(n) - 1;
     while (at > 0) {
       const up = (at - 1) >> 1;
-      if (heap[up] <= heap[at]) break;
-      [heap[up], heap[at]] = [heap[at], heap[up]];
+      const parent = heap[up];
+      const node = heap[at];
+      if (parent === undefined || node === undefined || parent <= node) break;
+      heap[up] = node;
+      heap[at] = parent;
       at = up;
     }
   }
 
   take(): number | undefined {
-    const heap = this._heap;
+    const heap = this.heap;
     const top = heap[0];
     const last = heap.pop();
     if (!heap.length || last === undefined) return top;
@@ -91,10 +95,23 @@ class LowestFirst {
     for (let at = 0; ; ) {
       const [l, r] = [2 * at + 1, 2 * at + 2];
       let low = at;
-      if (l < heap.length && heap[l] < heap[low]) low = l;
-      if (r < heap.length && heap[r] < heap[low]) low = r;
+      let lowValue = heap[low];
+      if (lowValue === undefined) break;
+      const left = heap[l];
+      if (l < heap.length && left !== undefined && left < lowValue) {
+        low = l;
+        lowValue = left;
+      }
+      const right = heap[r];
+      if (r < heap.length && right !== undefined && right < lowValue) {
+        low = r;
+        lowValue = right;
+      }
       if (low === at) break;
-      [heap[low], heap[at]] = [heap[at], heap[low]];
+      const top = heap[at];
+      if (top === undefined) break;
+      heap[low] = top;
+      heap[at] = lowValue;
       at = low;
     }
     return top;

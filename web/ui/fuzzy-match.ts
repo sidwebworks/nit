@@ -7,7 +7,10 @@ import { byLengthAsc, Fzf } from "fzf";
  */
 export function isClear(text: string, positions: readonly number[]) {
   const at = positions.toSorted((a, b) => a - b);
-  const starts = at.filter((p, i) => i === 0 || p !== at[i - 1]! + 1);
+  const starts = at.filter((p, i) => {
+    const previous = at[i - 1];
+    return i === 0 || previous === undefined || p !== previous + 1;
+  });
   if (starts.length <= 1) return true;
   return starts.every((p) => {
     const [before, here] = [text[p - 1] ?? " ", text[p] ?? ""];
@@ -43,16 +46,24 @@ export function paintMatches(name: string, root: ParentNode | null, marks: Map<s
   const ranges: Range[] = [];
   for (const el of root?.querySelectorAll<HTMLElement>("[data-hl]") ?? []) {
     const text = el.firstChild;
-    const pos = marks.get(el.dataset.hl ?? "");
+    const pos = marks.get(el.dataset["hl"] ?? "");
     if (!pos?.length || text?.nodeType !== Node.TEXT_NODE) continue;
     const len = (text as Text).length;
     const sorted = pos.filter((p) => p < len).sort((a, b) => a - b);
     for (let i = 0; i < sorted.length; ) {
+      const start = sorted[i];
+      if (start === undefined) break;
       let j = i;
-      while (j + 1 < sorted.length && sorted[j + 1] === sorted[j] + 1) j++;
+      let end = start;
+      while (j + 1 < sorted.length) {
+        const next = sorted[j + 1];
+        if (next !== end + 1) break;
+        j++;
+        end = next;
+      }
       const r = new Range();
-      r.setStart(text, sorted[i]);
-      r.setEnd(text, sorted[j] + 1);
+      r.setStart(text, start);
+      r.setEnd(text, end + 1);
       ranges.push(r);
       i = j + 1;
     }

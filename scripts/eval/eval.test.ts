@@ -66,6 +66,7 @@ test("a case says what is wrong with it, field by field", () => {
 test("a finding is the expected one in its file, near its lines, saying one of its words", () => {
   if (typeof theCase === "string") throw new Error(theCase);
   const e = theCase.expected[0];
+  if (!e) throw new Error("the case has no expected finding");
   const f = (line: number, body: string, path = "pay.ts") => ({ path, line, title: "", body });
   expect(isFinding(f(1, "Divides CENTS by 100"), e)).toBe(true);
   expect(isFinding(f(4, "dollars now"), e)).toBe(true);

@@ -52,9 +52,12 @@ function rowOf(node: Node | null) {
 
 /** The side and line of a diff row or its number; unchanged lines count as the new file's unless drawn in the old column. */
 function pointOf(row: HTMLElement): { side: Side; line: number } {
-  const type = row.dataset.lineType;
+  const type = row.dataset["lineType"];
   const old = type === "change-deletion" || (type !== "change-addition" && row.closest("[data-deletions]"));
-  return { side: old ? "deletions" : "additions", line: Number(row.dataset.line ?? row.dataset.columnNumber) };
+  return {
+    side: old ? "deletions" : "additions",
+    line: Number(row.dataset["line"] ?? row.dataset["columnNumber"]),
+  };
 }
 
 /**
@@ -97,7 +100,7 @@ function actionRow(
     {
       label: row.label ?? action.label,
       icon: action.icon,
-      action: row.keyless ? undefined : action.id,
+      ...(row.keyless ? {} : { action: action.id }),
       run: row.run ?? (() => action.run(services)),
     },
   ];

@@ -37,18 +37,23 @@ function Row({ text, kind, mark }: { text: string; kind: "old" | "new"; mark?: {
  */
 export function SuggestionLines({ before, after }: { before: string[]; after: string[] }) {
   const paired = before.length === after.length;
-  const marks = paired ? before.map((b, i) => measureSharedEnds(b, after[i])) : [];
+  const marks = paired
+    ? before.map((b, i) => {
+        const next = after[i];
+        return next === undefined ? undefined : measureSharedEnds(b, next);
+      })
+    : [];
   return (
     <div className="overflow-x-auto overscroll-x-none font-mono text-body leading-5">
       {/* As wide as the longest line, so each line's wash goes on when you scroll sideways. */}
       <div className="w-max min-w-full">
         {before.map((l, i) => (
           // biome-ignore lint/suspicious/noArrayIndexKey: a fixed list of lines; position is the identity
-          <Row key={`b${i}`} text={l} kind="old" mark={marks[i]} />
+          <Row key={`b${i}`} text={l} kind="old" {...(marks[i] ? { mark: marks[i] } : {})} />
         ))}
         {after.map((l, i) => (
           // biome-ignore lint/suspicious/noArrayIndexKey: a fixed list of lines; position is the identity
-          <Row key={`a${i}`} text={l} kind="new" mark={marks[i]} />
+          <Row key={`a${i}`} text={l} kind="new" {...(marks[i] ? { mark: marks[i] } : {})} />
         ))}
       </div>
     </div>

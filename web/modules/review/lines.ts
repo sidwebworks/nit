@@ -20,20 +20,23 @@ type At = { side: Side; line: number };
  */
 const sidesOf = oncePer((r: readonly Row[]) => {
   const sides: Record<Side, number[]> = { additions: [], deletions: [] };
-  for (let i = 0; i < r.length; i++) sides[r[i].side].push(i);
+  for (const [i, row] of r.entries()) sides[row.side].push(i);
   return sides;
 });
 
 /** The index in `r` of `line` on `side`, or -1. */
-function indexOfLine(r: readonly Row[], side: Side, line: number) {
+function indexOfLine(r: readonly Row[], side: Side, line: number): number {
   const on = sidesOf(r)[side];
   let [lo, hi] = [0, on.length];
   while (lo < hi) {
     const mid = (lo + hi) >>> 1;
-    if (r[on[mid]].line < line) lo = mid + 1;
+    const at = on[mid];
+    const row = at === undefined ? undefined : r[at];
+    if (row && row.line < line) lo = mid + 1;
     else hi = mid;
   }
-  return lo < on.length && r[on[lo]].line === line ? on[lo] : -1;
+  const at = on[lo];
+  return at !== undefined && r[at]?.line === line ? at : -1;
 }
 
 /** Where the point is among the rows, or -1. */
@@ -55,7 +58,8 @@ export function changeAt(r: readonly Row[], p: At | null): { at: number; of: num
   let [lo, hi] = [0, starts.length];
   while (lo < hi) {
     const mid = (lo + hi) >>> 1;
-    if (starts[mid] <= here) lo = mid + 1;
+    const start = starts[mid];
+    if (start !== undefined && start <= here) lo = mid + 1;
     else hi = mid;
   }
   return { at: lo, of: starts.length };
@@ -94,7 +98,10 @@ function wholeRowsOf(file: FileDiffMetadata, hunk: readonly Row[]) {
       count += del + add;
       added += add;
     }
-    for (const end = taken + count; taken < end; taken++) out.push(hunk[taken]);
+    for (const end = taken + count; taken < end; taken++) {
+      const row = hunk[taken];
+      if (row) out.push(row);
+    }
     nextNew = h.additionStart + added;
   }
   context(nextNew, file.additionLines.length);
@@ -178,7 +185,9 @@ export function textOfLines(file: FileDiffMetadata, side: Side, start: number, e
   for (let line = start; line <= end; line++) {
     const at = indexOfLine(held, side, line);
     if (at === -1) return null;
-    text.push(rowText(file, held[at]));
+    const row = held[at];
+    if (!row) return null;
+    text.push(rowText(file, row));
   }
   return text.join("\n");
 }
@@ -207,7 +216,10 @@ export function rowsBetween(
     const moved = i === -1 && p.side === "deletions" ? diffLineAt(file, p) : null;
     return moved ? indexOfLine(r, "additions", moved.new) : i;
   };
-  const [a, b] = [indexOf(from), indexOf(to)].sort((x, y) => x - y);
+  const iFrom = indexOf(from);
+  const iTo = indexOf(to);
+  const a = Math.min(iFrom, iTo);
+  const b = Math.max(iFrom, iTo);
   if (a === -1) return null;
   return r
     .slice(a, b + 1)
@@ -294,10 +306,12 @@ export function firstInRange(lines: readonly number[], start: number, end: numbe
   let hi = lines.length;
   while (lo < hi) {
     const mid = (lo + hi) >>> 1;
-    if (lines[mid] < start) lo = mid + 1;
+    const line = lines[mid];
+    if (line !== undefined && line < start) lo = mid + 1;
     else hi = mid;
   }
-  return lines[lo] <= end ? lines[lo] : undefined;
+  const found = lines[lo];
+  return found !== undefined && found <= end ? found : undefined;
 }
 
 /** Lines added and removed in the file. */

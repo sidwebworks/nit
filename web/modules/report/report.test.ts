@@ -85,6 +85,10 @@ test("pages, browsers and home folders by name", () => {
     browserName("Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.1 Safari/605.1.15"),
   ).toBe("Safari 26.1");
   expect(withoutHome("/home/ann/shop and /Users/ann")).toBe("~/shop and ~");
+  expect(withoutHome("C:\\Users\\ann\\shop and C:/Users/ann/x")).toBe("~\\shop and ~/x");
+  expect(withoutHome("/private/var/folders/ab/cdef123/T/nit/x.log and /var/folders/ab/cdef123/T/y")).toBe(
+    "~/nit/x.log and ~/y",
+  );
 });
 
 test("a reason reads as a sentence", () => {

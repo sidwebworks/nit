@@ -80,7 +80,10 @@ export function KeyMap({
   for (const use of uses) {
     const place = placeOf(use.key, layout, CAPS);
     if (place?.layer === layer) here.set(place.code, [...(here.get(place.code) ?? []), use]);
-    if (use.key.includes(" ")) starts.add(use.key.split(" ")[0]);
+    if (use.key.includes(" ")) {
+      const [first] = use.key.split(" ");
+      if (first !== undefined) starts.add(first);
+    }
   }
   const places = lit.flatMap((key) => placeOf(key, layout, CAPS) ?? []);
   const isLit = (cap: Cap) => places.some((p) => p.code === cap.code || (isModifier(cap.us) && holds(p.layer, cap.us)));
@@ -119,7 +122,8 @@ export function KeyMap({
         </button>
       );
     const does = here.get(cap.code);
-    if (!does)
+    const first = does?.[0];
+    if (!does || !first)
       return (
         <span
           aria-hidden
@@ -133,11 +137,11 @@ export function KeyMap({
       <button
         type="button"
         tabIndex={-1}
-        aria-label={`${keyLabel(does[0].key)}: ${does.map((u) => u.label).join(", ")}`}
+        aria-label={`${keyLabel(first.key)}: ${does.map((u) => u.label).join(", ")}`}
         data-lit={isLit(cap) || undefined}
         onPointerEnter={() => onPoint(does)}
         onPointerLeave={() => onPoint([])}
-        onClick={() => onPick(does[0].key)}
+        onClick={() => onPick(first.key)}
         className={`${CAP} ${BOUND} text-ink`}
       >
         {label}
@@ -146,15 +150,19 @@ export function KeyMap({
   };
   return (
     <fieldset aria-label="Keyboard" className="flex min-w-0 flex-col gap-1 select-none">
-      {BOARD.map((row) => (
-        <div key={row[0].code} className="-mx-0.5 grid grid-cols-[repeat(60,minmax(0,1fr))]">
-          {row.map((cap) => (
-            <span key={cap.code} className="flex px-0.5" style={{ gridColumn: `span ${cap.span}` }}>
-              {keyOf(cap)}
-            </span>
-          ))}
-        </div>
-      ))}
+      {BOARD.map((row) => {
+        const first = row[0];
+        if (!first) return null;
+        return (
+          <div key={first.code} className="-mx-0.5 grid grid-cols-[repeat(60,minmax(0,1fr))]">
+            {row.map((cap) => (
+              <span key={cap.code} className="flex px-0.5" style={{ gridColumn: `span ${cap.span}` }}>
+                {keyOf(cap)}
+              </span>
+            ))}
+          </div>
+        );
+      })}
     </fieldset>
   );
 }

@@ -266,8 +266,10 @@ export function Launchpad() {
     const n = shown.length;
     if (!n) return;
     const next = (to + n) % n;
-    setActiveKey(shown[next].key);
-    if (previewKey) setPreviewKey(shown[next].key);
+    const row = shown[next];
+    if (!row) return;
+    setActiveKey(row.key);
+    if (previewKey) setPreviewKey(row.key);
     list.current?.querySelectorAll<HTMLElement>("[data-row]")[next]?.scrollIntoView({ block: "nearest" });
   };
   useListKeys(input, isOpening, {
@@ -423,8 +425,11 @@ type RowGroup = { title: string; hidden: number; rows: { e: Entry; index: number
 function groupsOf(shown: Entry[], unfolded: ReadonlySet<string>): RowGroup[] {
   const groups: RowGroup[] = [];
   for (const [index, e] of shown.entries()) {
-    if (groups.at(-1)?.title !== e.group) groups.push({ title: e.group, hidden: 0, rows: [] });
-    const group = groups[groups.length - 1];
+    let group = groups.at(-1);
+    if (!group || group.title !== e.group) {
+      group = { title: e.group, hidden: 0, rows: [] };
+      groups.push(group);
+    }
     group.rows.push({ e, index });
     if (e.kind === "review" && e.older && !unfolded.has(branchOf(e.review))) group.hidden += e.older;
   }
@@ -442,7 +447,7 @@ function ListHeader({
 }: {
   title: string;
   /** For a repository that is archived. */
-  onBringBack?: () => void;
+  onBringBack?: (() => void) | undefined;
   refreshing: ReturnType<typeof useRefresh>;
   input: RefObject<HTMLInputElement | null>;
   filter: string;

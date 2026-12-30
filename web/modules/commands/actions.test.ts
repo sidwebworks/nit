@@ -42,9 +42,9 @@ test("every hint that names an action by its id names one of the list's", () => 
   const unknown = [...new Bun.Glob("**/*.{ts,tsx}").scanSync(web)]
     .filter((file) => !file.includes(".test."))
     .flatMap((file) =>
-      [...readFileSync(join(web, file), "utf8").matchAll(/\baction(?:=|: )"([a-z0-9-]+)"/g)]
-        .filter(([, id]) => !ids.has(id))
-        .map(([, id]) => `${file}: ${id}`),
+      [...readFileSync(join(web, file), "utf8").matchAll(/\baction(?:=|: )"([a-z0-9-]+)"/g)].flatMap(([, id]) =>
+        id !== undefined && !ids.has(id) ? [`${file}: ${id}`] : [],
+      ),
     );
   expect(unknown).toEqual([]);
 });

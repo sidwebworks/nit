@@ -34,10 +34,11 @@ import { ITokenLinkService, isLinkModifier } from "~/modules/symbols/token-link-
 import { PeekAnnotation } from "~/modules/symbols/ui/Peek";
 import { onDom } from "~/shared/lib/event";
 import { basename } from "~/shared/lib/words";
+import type { SecurityFinding } from "~/shared/server/answers";
 import type { At } from "~/shared/server/api";
 import { fileQuery } from "~/shared/server/query";
 import type { LineAuthors } from "~/shared/server/repo";
-import type { AskThread, Side } from "~/shared/server/wire";
+import type { AskThread, Draft, Side } from "~/shared/server/wire";
 import { useTheme } from "~/shared/services/theme-service";
 import { useService, useServices } from "~/shared/state/service";
 import { getState, type Point, readyGitHub, type State, setState, useStore } from "~/shared/state/state";
@@ -116,6 +117,7 @@ function usePaneWide(el: HTMLElement | null, min: number, onChange: (wide: boole
   useEffect(() => {
     if (!el) return;
     const watch = new ResizeObserver(([entry]) => {
+      if (!entry) return;
       const fits = entry.contentRect.width >= min;
       setWide(fits);
       onChange(fits);
@@ -313,15 +315,68 @@ function threadNotes(file: FileDiffMetadata, threads: Threads, otherBase: boolea
 const useSuggestingHere = (file: FileDiffMetadata) =>
   useStore((s) => (s.suggesting?.path === file.name ? s.suggesting : null));
 
+type DraftKey = { id: string; side: Side; end: number };
+
+/**
+ * This file's drafts, as the keys its annotations sit at: a new list only when one is added,
+ * moved or removed, not when one is typed into. The last answer is kept so an unchanged list is
+ * the same object, and the store doesn't draw the diff again.
+ */
+function useDraftsHere(path: string): readonly DraftKey[] {
+  const last = useRef<{ path: string; source: readonly Draft[] | null; drafts: readonly DraftKey[] }>({
+    path: "",
+    source: null,
+    drafts: [],
+  });
+  return useStore((s) => {
+    const prev = last.current;
+    if (prev.path === path && prev.source === s.drafts) return prev.drafts;
+    let same = prev.path === path;
+    let count = 0;
+    if (same) {
+      for (const d of s.drafts) {
+        if (d.path !== path || d.replyTo) continue;
+        const kept = prev.drafts[count++];
+        if (!kept || kept.id !== d.id || kept.side !== d.side || kept.end !== d.end) {
+          same = false;
+          break;
+        }
+      }
+      if (same && count !== prev.drafts.length) same = false;
+    }
+    if (same) {
+      last.current = { path, source: s.drafts, drafts: prev.drafts };
+      return prev.drafts;
+    }
+    const drafts: DraftKey[] = [];
+    for (const d of s.drafts) if (d.path === path && !d.replyTo) drafts.push({ id: d.id, side: d.side, end: d.end });
+    last.current = { path, source: s.drafts, drafts };
+    return drafts;
+  });
+}
+
+/** Lines the scanner found something on in `path`, worked out once per findings list and path. */
+const securityEndsCache = new WeakMap<readonly SecurityFinding[], Map<string, string>>();
+
+function securityEndsOf(scan: State["security"], path: string): string {
+  if (!scan) return "";
+  let byPath = securityEndsCache.get(scan.findings);
+  if (!byPath) {
+    byPath = new Map();
+    securityEndsCache.set(scan.findings, byPath);
+  }
+  const kept = byPath.get(path);
+  if (kept !== undefined) return kept;
+  const ends = [...notesOf(scan.findings, path).keys()].join(",");
+  byPath.set(path, ends);
+  return ends;
+}
+
 /** Everything written on this file's lines: your drafts, GitHub's threads, AI's notes, what CI said, the open peek. */
 function useAnnotations(file: FileDiffMetadata) {
-  // A key of this file's notes (where each sits), not the drafts themselves: typing in one
+  // The keys of this file's notes (where each sits), not the drafts themselves: typing in one
   // replaces the list, and the whole diff would redraw per keystroke.
-  const draftsHere = useStore((s) =>
-    JSON.stringify(
-      s.drafts.filter((d) => d.path === file.name && !d.replyTo).map((d) => [d.id, d.side, d.end] as const),
-    ),
-  );
+  const draftsHere = useDraftsHere(file.name);
   const suggesting = useSuggestingHere(file);
   const peekAt = useStore((s) => s.peek?.at);
   const asking = useStore((s) => s.asking);
@@ -330,9 +385,7 @@ function useAnnotations(file: FileDiffMetadata) {
   const otherBase = useStore(otherThanPullRequest);
   const checkNotes = useStore((s) => readyGitHub(s)?.annotations ?? null);
   // The lines a scanner found something on in this file: a key, so a scan of other files redraws nothing.
-  const securityEnds = useStore((s) =>
-    s.security ? [...notesOf(s.security.findings, file.name).keys()].join(",") : "",
-  );
+  const securityEnds = useStore((s) => securityEndsOf(s.security, file.name));
   // What the last co-review said about this file short of a comment, on the lines it was about.
   const report = useStore((s) => s.data?.coreview ?? null);
   const notes = useMemo(() => {
@@ -348,9 +401,9 @@ function useAnnotations(file: FileDiffMetadata) {
       metadata,
     });
     // Replies render inside their thread, not on their own.
-    const drafts = (JSON.parse(draftsHere) as [string, Side, number][]).filter(([id]) => id !== suggesting?.draftId);
+    const drafts = draftsHere.filter((d) => d.id !== suggesting?.draftId);
     return [
-      ...drafts.map(([id, side, end]) => note(side, end, { id })),
+      ...drafts.map(({ id, side, end }) => note(side, end, { id })),
       ...(suggesting ? [note("additions", suggesting.end, { suggesting: true })] : []),
       ...askNotes(file, asking, asks),
       ...threadNotes(file, threads ?? [], !!otherBase),
@@ -377,7 +430,10 @@ function useAnnotations(file: FileDiffMetadata) {
       );
     if ("ci" in m) return <CheckAnnotationRow id={m.ci} />;
     if ("security" in m) return <SecurityNote path={file.name} end={m.security} />;
-    if ("note" in m) return notes[m.note] ? <CoReviewNoteRow note={notes[m.note]} /> : null;
+    if ("note" in m) {
+      const note = notes[m.note];
+      return note ? <CoReviewNoteRow note={note} /> : null;
+    }
     if ("thread" in m) return <ThreadAnnotation id={m.thread} />;
     return <DraftAnnotation id={m.id} />;
   };
@@ -564,7 +620,13 @@ export function DiffCode({
         />
       ) : null}
       {hasMinimap ? (
-        <Minimap view={codeView} scroller={scroller} file={diff} notes={annotations} people={people} />
+        <Minimap
+          view={codeView}
+          scroller={scroller}
+          file={diff}
+          notes={annotations}
+          {...(people !== undefined ? { people } : {})}
+        />
       ) : null}
       <BlameCard scroller={scroller} authors={authors} />
       <CodeView<Meta, undefined>

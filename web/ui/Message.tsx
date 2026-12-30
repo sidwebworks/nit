@@ -319,7 +319,8 @@ function follow(el: HTMLDivElement, holder: HTMLDivElement) {
     if (holder.parentElement !== span.layer) span.layer.append(holder);
     placed.set(span.layer, (placed.get(span.layer) ?? new Set()).add(place));
     const frame = span.layer.getBoundingClientRect();
-    const [a, b] = span.halves.map(shown);
+    const a = shown(span.halves[0]);
+    const b = shown(span.halves[1]);
     const left = Math.min(a.left, b.left);
     // Its own place gives the top: a line can hold several messages, one under the other.
     const top = el.getBoundingClientRect().top;

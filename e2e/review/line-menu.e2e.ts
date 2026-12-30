@@ -49,7 +49,8 @@ test("Shift+F10 opens the cursor line's menu on screen, and a click outside clos
 
   const menu = page.getByRole("menu");
   await expect(menu.getByRole("menuitem", { name: /^Comment/ })).toBeVisible();
-  const box = (await menu.boundingBox())!;
+  const box = await menu.boundingBox();
+  if (!box) throw new Error("the menu has no box");
   const view = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
   expect(box.x).toBeGreaterThanOrEqual(0);
   expect(box.y).toBeGreaterThanOrEqual(0);

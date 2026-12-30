@@ -48,7 +48,7 @@ const SPIN = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "�
 const paint = (code: string, text: string) => (tty ? `\x1b[${code}m${text}\x1b[0m` : text);
 const icon: Record<State, (frame: number) => string> = {
   wait: () => paint("2", "·"),
-  run: (f) => paint("36", SPIN[f % SPIN.length]),
+  run: (f) => paint("36", SPIN[f % SPIN.length] ?? ""),
   done: () => paint("32", "✓"),
   fail: () => paint("31", "✗"),
   skip: () => paint("33", "–"),
@@ -82,8 +82,13 @@ class Board {
     process.stdout.write(`${up}${this.steps.map((s) => `\x1b[2K${this.line(s)}`).join("\n")}\n`);
     this.drawn = this.steps.length;
   }
-  set(i: number, state: State, note?: string) {
+  at(i: number) {
     const s = this.steps[i];
+    if (!s) throw new Error(`no step at ${i}`);
+    return s;
+  }
+  set(i: number, state: State, note?: string) {
+    const s = this.at(i);
     if (state === "run" && !s.started) s.started = Date.now();
     if (state !== "run" && state !== "wait" && s.started) s.ended = Date.now();
     s.state = state;
@@ -92,7 +97,7 @@ class Board {
     this.draw();
   }
   note(i: number, note: string) {
-    this.steps[i].note = note;
+    this.at(i).note = note;
   }
   stop() {
     clearInterval(this.timer);
@@ -105,7 +110,7 @@ async function step(board: Board, i: number, work: () => Promise<string | undefi
   board.set(i, "run");
   try {
     const note = await work();
-    board.set(i, "done", note ?? board.steps[i].note);
+    board.set(i, "done", note ?? board.at(i).note);
   } catch (e) {
     stopAll();
     board.set(i, "fail", "");
@@ -183,18 +188,18 @@ async function settings() {
   const listed = await quiet($`gh variable list --json name,value`.cwd(root));
   if (!listed.ok) throw new Error(`couldn't read the repository's variables: ${listed.err}`);
   const vars = Object.fromEntries((JSON.parse(listed.out) as { name: string; value: string }[]).map((v) => [v.name, v.value]));
-  const fromEnv = Boolean(process.env.NIT_LICENSE_SEAL);
-  const seal = process.env.NIT_LICENSE_SEAL || (await quiet($`security find-generic-password -s ${SEAL_ITEM} -w`)).out;
+  const fromEnv = Boolean(process.env["NIT_LICENSE_SEAL"]);
+  const seal = process.env["NIT_LICENSE_SEAL"] || (await quiet($`security find-generic-password -s ${SEAL_ITEM} -w`)).out;
   if (!seal) {
     throw new Error(`the licence seal isn't in your Keychain. Add it once (it asks for the value):\n  security add-generic-password -a "$USER" -s ${SEAL_ITEM} -w`);
   }
   // Typed by compile.ts's list, so a setting the builds pass on can't be left out here.
   const env: Record<LicenceVar, string | undefined> = {
     NIT_DODO_MODE: "live",
-    NIT_DODO_PRODUCT_YEAR: vars.NIT_DODO_PRODUCT_YEAR,
-    NIT_DODO_PRODUCT_LIFETIME: vars.NIT_DODO_PRODUCT_LIFETIME,
-    NIT_DODO_PRODUCT_SHARED: vars.NIT_DODO_PRODUCT_SHARED,
-    NIT_BUY_URL: vars.NIT_BUY_URL,
+    NIT_DODO_PRODUCT_YEAR: vars["NIT_DODO_PRODUCT_YEAR"],
+    NIT_DODO_PRODUCT_LIFETIME: vars["NIT_DODO_PRODUCT_LIFETIME"],
+    NIT_DODO_PRODUCT_SHARED: vars["NIT_DODO_PRODUCT_SHARED"],
+    NIT_BUY_URL: vars["NIT_BUY_URL"],
     NIT_LICENSE_SEAL: seal,
     // When this version was released, the same on every platform: the tag's commit time.
     NIT_RELEASED_AT: (await quiet($`git log -1 --format=%ct`.cwd(root))).out,

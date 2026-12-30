@@ -68,6 +68,7 @@ test("each plugin command becomes an action in the Plugins group, on its keys; o
   await plugins.load();
   const [action] = registry.actions;
   expect(registry.actions).toHaveLength(1);
+  if (!action) throw new Error("expected an action");
   expect([action.id, action.label, action.group, action.keys]).toEqual([
     "linear.open",
     "Linear: Open the issue",
@@ -92,7 +93,7 @@ test("a run shows while it runs and goes when it's done", async () => {
   const { plugins, runs } = setUp();
   const ran = plugins.run("linear.open");
   await settle();
-  expect(runs().linear.state).toBe("running");
+  expect(runs()["linear"]?.state).toBe("running");
   plugins.handleEvent(run({ state: "done" }));
   await ran;
   expect(runs()).toEqual({});
@@ -109,6 +110,7 @@ test("a run is one span from the key to its end: the server joins its trace, and
   plugins.handleEvent(run({ state: "failed", fault: { kind: "offline", message: "no answer", retryAt: null } }));
   await ran;
   const [span] = spans;
+  if (!span) throw new Error("expected a span");
   expect([span.name, span.traceId, span.spanId]).toEqual([
     "Plugins.run",
     ...(traceparent ?? "").split("-").slice(1, 3),
@@ -136,16 +138,16 @@ test("a run's span ends even when a newer run of the plugin is shown", async () 
 test("a fault stays until the next run of the plugin takes its place", () => {
   const { plugins, runs } = setUp();
   plugins.handleEvent(run({ state: "failed", fault: { kind: "offline", message: "no answer", retryAt: null } }));
-  expect(runs().linear.fault?.kind).toBe("offline");
+  expect(runs()["linear"]?.fault?.kind).toBe("offline");
   plugins.handleEvent(run({ id: "r2", startedAt: 2000 }));
-  expect(runs().linear.id).toBe("r2");
+  expect(runs()["linear"]?.id).toBe("r2");
 });
 
 test("news of an older run, or of a run that already ended, changes nothing", () => {
   const { plugins, runs } = setUp();
   plugins.handleEvent(run({ id: "r2", startedAt: 2000 }));
   plugins.handleEvent(run({ id: "r1", startedAt: 1000, state: "failed" }));
-  expect(runs().linear.id).toBe("r2");
+  expect(runs()["linear"]?.id).toBe("r2");
   plugins.handleEvent(run({ id: "r2", startedAt: 2000, state: "done" }));
   plugins.handleEvent(run({ id: "r2", startedAt: 2000 }));
   expect(runs()).toEqual({});
@@ -158,12 +160,34 @@ test("a cancelled run shows nothing", () => {
   expect(runs()).toEqual({});
 });
 
+test("disposing ends runs waiting for their news as cancelled and takes the commands away", async () => {
+  const { plugins, registry, runs, spans } = setUp();
+  await plugins.load();
+  const ran = plugins.run("linear.open");
+  await settle();
+  expect(runs()["linear"]?.state).toBe("running");
+  plugins.dispose();
+  await ran;
+  expect(registry.actions).toEqual([]);
+  expect(spans.map((s) => s.attributes["plugin.state"])).toEqual(["cancelled"]);
+});
+
+test("a run whose answer arrives after disposal ends cancelled", async () => {
+  const answer = Promise.withResolvers<{ run: PluginRun }>();
+  const { plugins, spans } = setUp(Effect.promise(() => answer.promise));
+  const ran = plugins.run("linear.open");
+  plugins.dispose();
+  answer.resolve({ run: run() });
+  await ran;
+  expect(spans.map((s) => s.attributes["plugin.state"])).toEqual(["cancelled"]);
+});
+
 test("a command the server refuses shows in the plugin's place, with the server's reason", async () => {
   const { plugins, runs } = setUp(Effect.fail(new Refused("there's no plugin command", "POST /api/plugins/run", 404)));
   await plugins.load();
   await plugins.run("linear.open");
-  const shown = runs().linear;
-  expect([shown.state, shown.title, shown.fault?.kind, shown.fault?.message]).toEqual([
+  const shown = runs()["linear"];
+  expect([shown?.state, shown?.title, shown?.fault?.kind, shown?.fault?.message]).toEqual([
     "failed",
     "Open the issue",
     "failed",

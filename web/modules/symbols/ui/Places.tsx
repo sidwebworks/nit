@@ -92,32 +92,39 @@ export function PlaceList({
         g.places.length ? (
           <section key={g.title} aria-label={g.title || undefined} className="pb-1.5">
             {g.title ? <GroupTitle group={g} /> : null}
-            {filesOf(g.places).map(([path, places]) => (
-              <div key={path}>
-                <FileRow path={path} count={places.length} isChanged={places[0]?.inDiff}>
-                  {places[0]?.outside ? <Outside of={places[0].outside} /> : undefined}
-                </FileRow>
-                {places.map((l) => (
-                  // biome-ignore lint/a11y/useKeyWithClickEvents: the card owns the keyboard (arrows and Enter)
-                  <div
-                    key={placeKey(l)}
-                    role="option"
-                    tabIndex={-1}
-                    aria-selected={placeKey(l) === key}
-                    aria-label={`${basename(l.path)}:${l.line} ${l.text}`}
-                    onClick={() => onSelect(l)}
-                    onDoubleClick={() => onOpen(l)}
-                    className="mx-1.5 flex h-6 cursor-default items-center gap-2.5 rounded-chip pr-2 text-ink-2 hover:bg-hover aria-selected:bg-selected aria-selected:text-ink"
+            {filesOf(g.places).map(([path, places]) => {
+              const first = places[0];
+              return (
+                <div key={path}>
+                  <FileRow
+                    path={path}
+                    count={places.length}
+                    {...(first?.inDiff !== undefined ? { isChanged: first.inDiff } : {})}
                   >
-                    <span className="w-10 shrink-0 text-right font-mono text-micro text-ink-3 tabular-nums">
-                      {l.line}
-                    </span>
-                    <MatchedLine text={l.text} ranges={usesOf(l.text, name)} />
-                    {l.removed ? <Chip>removed</Chip> : l.kind ? <Chip>{l.kind}</Chip> : null}
-                  </div>
-                ))}
-              </div>
-            ))}
+                    {first?.outside ? <Outside of={first.outside} /> : undefined}
+                  </FileRow>
+                  {places.map((l) => (
+                    // biome-ignore lint/a11y/useKeyWithClickEvents: the card owns the keyboard (arrows and Enter)
+                    <div
+                      key={placeKey(l)}
+                      role="option"
+                      tabIndex={-1}
+                      aria-selected={placeKey(l) === key}
+                      aria-label={`${basename(l.path)}:${l.line} ${l.text}`}
+                      onClick={() => onSelect(l)}
+                      onDoubleClick={() => onOpen(l)}
+                      className="mx-1.5 flex h-6 cursor-default items-center gap-2.5 rounded-chip pr-2 text-ink-2 hover:bg-hover aria-selected:bg-selected aria-selected:text-ink"
+                    >
+                      <span className="w-10 shrink-0 text-right font-mono text-micro text-ink-3 tabular-nums">
+                        {l.line}
+                      </span>
+                      <MatchedLine text={l.text} ranges={usesOf(l.text, name)} />
+                      {l.removed ? <Chip>removed</Chip> : l.kind ? <Chip>{l.kind}</Chip> : null}
+                    </div>
+                  ))}
+                </div>
+              );
+            })}
           </section>
         ) : null,
       )}

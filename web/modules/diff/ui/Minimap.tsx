@@ -41,7 +41,10 @@ export function merged(marks: readonly Mark[], least: number): Mark[] {
 /** The same marks: a measure that moved nothing draws nothing again. */
 const isSame = (a: readonly Mark[], b: readonly Mark[]) =>
   a.length === b.length &&
-  a.every((m, i) => m.side === b[i].side && m.who === b[i].who && m.top === b[i].top && m.height === b[i].height);
+  a.every((m, i) => {
+    const other = b[i];
+    return !!other && m.side === other.side && m.who === other.who && m.top === other.top && m.height === other.height;
+  });
 
 /**
  * The whole file beside its code, in place of a scrollbar: what was removed on the left of it and

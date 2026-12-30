@@ -25,7 +25,7 @@ Each release, newest first.
 test("a release's notes are its section, sub-headings and all, newest first", () => {
   const all = releasesOf(CHANGES);
   expect(all.map((r) => r.version)).toEqual(["1.10.0", "1.9.2", "1.9.0"]);
-  expect(all[0].notes).toBe("- Ten.\n\n### nit Pro\n\n- Pro ten.");
+  expect(all[0]?.notes).toBe("- Ten.\n\n### nit Pro\n\n- Pro ten.");
 });
 
 test("what an update brings is every release after the one you have, up to it", () => {

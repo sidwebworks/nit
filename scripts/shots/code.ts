@@ -67,10 +67,10 @@ const between = (all: Line[], first: number, last: number) => all.filter((l) => 
 const SCENES: Record<string, (s: Stage) => ReturnType<Stage["open"]>> = {
   async mergeCheck(s) {
     const repo = await s.open(CHANGES.mergeCheck);
-    for (const [name, file] of [["query", "query.ts"], ["changedTree", "ChangedTree.tsx"], ["mergedTest", "merged.e2e.ts"]]) {
+    for (const [name, file] of [["query", "query.ts"], ["changedTree", "ChangedTree.tsx"], ["mergedTest", "merged.e2e.ts"]] as const) {
       await s.file(file);
       files[name] = await lines(pane(s));
-      if (name === "mergedTest") files.mergedTestFolds = await folds(pane(s));
+      if (name === "mergedTest") files["mergedTestFolds"] = await folds(pane(s));
     }
     await s.file("query.ts");
     await s.click(280);
@@ -79,31 +79,31 @@ const SCENES: Record<string, (s: Stage) => ReturnType<Stage["open"]>> = {
     await s.settle(900);
     await s.press("ArrowDown");
     await s.settle(500);
-    files.changedTreeUse = (await lines(card, 329)).slice(0, 14);
+    files["changedTreeUse"] = (await lines(card, 329)).slice(0, 14);
     await s.press("ArrowDown ArrowDown Enter");
     await s.settle(1200);
-    files.mergeChip = between(await lines(pane(s)), 1, 40);
+    files["mergeChip"] = between(await lines(pane(s)), 1, 40);
     return repo;
   },
   async servers(s) {
     const repo = await s.open(CHANGES.servers);
     await s.file("state.rs");
-    files.state = await lines(pane(s));
-    files.stateFolds = await folds(pane(s));
+    files["state"] = await lines(pane(s));
+    files["stateFolds"] = await folds(pane(s));
     await s.press("v");
-    files.daemon = (await lines(pane(s))).slice(0, 30);
-    files.daemonFolds = await folds(pane(s));
+    files["daemon"] = (await lines(pane(s))).slice(0, 30);
+    files["daemonFolds"] = await folds(pane(s));
     repo.git("reset", "-q", "--hard", NEXT_COMMIT);
     await s.page.getByText("Out of date").first().waitFor({ timeout: 20_000 });
     await s.press("r");
     await s.settle(2500);
-    files.daemonNow = (await lines(pane(s))).slice(0, 30);
+    files["daemonNow"] = (await lines(pane(s))).slice(0, 30);
     await s.file("state.rs");
     await s.settle(600);
-    files.stateNow = (await lines(pane(s))).slice(0, 30);
+    files["stateNow"] = (await lines(pane(s))).slice(0, 30);
     await s.page.getByText("Since you viewed").first().click();
     await s.settle(600);
-    files.stateSince = (await lines(pane(s))).slice(0, 30);
+    files["stateSince"] = (await lines(pane(s))).slice(0, 30);
     return repo;
   },
   async openSource(s) {
@@ -112,7 +112,7 @@ const SCENES: Record<string, (s: Stage) => ReturnType<Stage["open"]>> = {
     await s.settle(1200);
     await s.button(/^Start reading/).click();
     await s.settle(1500);
-    files.settingsPages = between(await lines(pane(s)), 1, 26);
+    files["settingsPages"] = between(await lines(pane(s)), 1, 26);
     return repo;
   },
   async conflict(s) {
@@ -131,7 +131,7 @@ const SCENES: Record<string, (s: Stage) => ReturnType<Stage["open"]>> = {
     await s.page.getByText("SettingsPages.tsx").first().click();
     await s.settle(1200);
     await sides("settings", 1);
-    files.settingsAfter = await lines(s.page.locator(".merged [data-code]").nth(1), 35);
+    files["settingsAfter"] = await lines(s.page.locator(".merged [data-code]").nth(1), 35);
     return repo;
   },
 };

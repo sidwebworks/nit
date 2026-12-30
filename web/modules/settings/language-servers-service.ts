@@ -29,34 +29,34 @@ export const NO_ANSWER = "nit didn't answer, so this may have been saved. Look a
 
 export class LanguageServersService implements ILanguageServersService {
   constructor(
-    private readonly _api: LanguageServersApi,
+    private readonly api: LanguageServersApi,
     /** Asks again for what the page shows of the servers. */
-    private readonly _refresh: () => Promise<unknown>,
+    private readonly refresh: () => Promise<unknown>,
   ) {}
 
   choose(language: string, server: string | null, review: string | null) {
-    return this._run(this._api.chooseServer(language, server, review));
+    return this.run(this.api.chooseServer(language, server, review));
   }
 
   save(saving: ServerSaving, review: string | null) {
-    return this._run(this._api.saveServer(saving, review));
+    return this.run(this.api.saveServer(saving, review));
   }
 
   remove(id: string, review: string | null) {
-    return this._run(this._api.removeServer(id, review));
+    return this.run(this.api.removeServer(id, review));
   }
 
   lint(language: string, id: string, on: boolean, review: string | null) {
-    return this._run(this._api.lintWith(language, id, on, review));
+    return this.run(this.api.lintWith(language, id, on, review));
   }
 
   /** Settles once the change is written and the page has asked again; fails with why it wasn't. */
-  private async _run(change: Effect.Effect<LanguageServersSaved, Refused | Unsure>) {
+  private async run(change: Effect.Effect<LanguageServersSaved, Refused | Unsure>) {
     const done = await Effect.runPromiseExit(
       change.pipe(Effect.catchTag("Unsure", () => Effect.fail(new Error(NO_ANSWER)))),
     );
     // Asked again either way: a refusal may follow a change made by hand.
-    await this._refresh();
+    await this.refresh();
     if (Exit.isFailure(done)) throw Cause.squash(done.cause);
   }
 }

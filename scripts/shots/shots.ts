@@ -125,8 +125,14 @@ export async function onStage(browser: Browser, name: string, setup: Setup, run:
 
 function take(browser: Browser, name: string) {
   const scene = SHOTS[name];
+  if (!scene) throw new Error(`No picture named ${name}`);
   const context = { viewport: scene.size ?? SIZE, deviceScaleFactor: 2, reducedMotion: "reduce" as const };
-  return onStage(browser, name, { isSplit: scene.isSplit, theme: scene.theme, context }, async (stage) => {
+  const setup: Setup = {
+    ...(scene.isSplit !== undefined ? { isSplit: scene.isSplit } : {}),
+    ...(scene.theme !== undefined ? { theme: scene.theme } : {}),
+    context,
+  };
+  return onStage(browser, name, setup, async (stage) => {
     const repo = await scene.run(stage);
     await write(stage.page, name, scene.out);
     return repo;

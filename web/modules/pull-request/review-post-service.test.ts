@@ -137,7 +137,7 @@ test("a network failure on comment now keeps the comment, with why", async () =>
     throw refusal("You have a pending review on GitHub with 2 comments");
   });
   await service.commentNow("a");
-  expect(store.get().post.refused.a).toEqual(notPosted("You have a pending review on GitHub with 2 comments"));
+  expect(store.get().post.refused["a"]).toEqual(notPosted("You have a pending review on GitHub with 2 comments"));
 });
 
 test("without a sign-in nothing is sent: the comment is pending, with the reason's first sentence", async () => {
@@ -149,7 +149,7 @@ test("without a sign-in nothing is sent: the comment is pending, with the reason
   });
   await service.commentNow("a");
   expect(sent).toEqual([]);
-  expect(store.get().post.refused.a).toEqual(notPosted("Not signed in to GitHub."));
+  expect(store.get().post.refused["a"]).toEqual(notPosted("Not signed in to GitHub."));
 });
 
 test("submit posts every pending comment with the summary and verdict, then starts a new review", async () => {
@@ -301,12 +301,12 @@ test("a review that left comments behind doesn't send its summary and verdict ag
   await service.submit();
   // The approval and its summary are up with the comment that posted.
   expect(store.get()).toMatchObject({ reviewSummary: "", reviewVerdict: "COMMENT" });
-  expect(store.get().post.refused.b).toEqual(notPosted("This line isn't in the diff"));
+  expect(store.get().post.refused["b"]).toEqual(notPosted("This line isn't in the diff"));
   expect(store.get().post.notPosted?.said).toBe("1 of 2 comments didn't post.");
   store.set({ drafts: [draft("b")] });
   await service.submit();
   // The comment left behind goes as a plain comment, with nothing said twice.
-  expect(sent[1].slice(0, 2)).toEqual(["COMMENT", ""]);
+  expect(sent[1]?.slice(0, 2)).toEqual(["COMMENT", ""]);
 });
 
 test("comments on lines nit couldn't check stay pending, offering a fetch, and the rest post once", async () => {
@@ -348,7 +348,7 @@ test("a retry looks for GitHub again before it says why not", async () => {
   await service.commentNow("a");
   expect(loads).toEqual(["pr"]);
   expect(sent).toEqual([]);
-  expect(store.get().post.refused.a).toEqual(notPosted("GitHub didn't answer."));
+  expect(store.get().post.refused["a"]).toEqual(notPosted("GitHub didn't answer."));
   // GitHub is back by the retry: the reload finds it, and the comment goes.
   store.set({ github: ready });
   await service.commentNow("a");
@@ -398,7 +398,7 @@ test("a connection lost after GitHub took the review: nit finds it there, and it
 test("a comment whose connection was lost says to look first, or is posted when nit finds it", async () => {
   const { service, store, toasts, readBack } = setUp(() => Promise.reject(lost()), withReview("old"));
   await service.commentNow("a");
-  expect(store.get().post.refused.a?.said).toBe("This may have posted.");
+  expect(store.get().post.refused["a"]?.said).toBe("This may have posted.");
   readBack.pullRequest = async () => store.set({ github: withReview("new") });
   await service.commentNow("a");
   expect(store.get().post.refused).toEqual({});
@@ -419,11 +419,20 @@ test("the same click twice sends the review once", async () => {
   expect(sent).toHaveLength(1);
 });
 
+test("disposing stops the post actor so a later submit sends nothing", async () => {
+  const { service, store, sent } = setUp(async () => result({ posted: ["a", "b"] }));
+  service.dispose();
+  await service.submit();
+  expect(sent).toEqual([]);
+  expect(store.get().post).toEqual(NOTHING_POSTED);
+  expect(() => service.dispose()).not.toThrow();
+});
+
 test("a review of yours from before, read only now, isn't taken for the comment whose answer was lost", async () => {
   const unreachable = { status: "unavailable", reason: "GitHub didn't answer." } as GitHubState;
   const { service, store, readBack, toasts } = setUp(() => Promise.reject(lost()), unreachable);
   readBack.pullRequest = async () => store.set({ github: withReview("old") });
   await service.commentNow("a");
-  expect(store.get().post.refused.a?.said).toBe("This may have posted.");
+  expect(store.get().post.refused["a"]?.said).toBe("This may have posted.");
   expect(toasts).toEqual([]);
 });

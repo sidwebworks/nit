@@ -45,7 +45,7 @@ function labelOn(e: MouseEvent, measure: CanvasRenderingContext2D) {
   if (!row || !box) return null;
   const isOn =
     e.clientX >= box.left - 2 && e.clientX <= box.right + 2 && e.clientY >= box.top && e.clientY <= box.bottom;
-  return isOn ? { row, box, side: sideOf(row), line: Number(row.dataset.line) } : null;
+  return isOn ? { row, box, side: sideOf(row), line: Number(row.dataset["line"]) } : null;
 }
 
 type Hovered = NonNullable<ReturnType<typeof labelOn>>;
@@ -131,6 +131,7 @@ export function BlameCard({ scroller, authors }: { scroller: HTMLElement | null;
     );
   if ("uncommitted" in of) return card(<p className="text-ink-2">Not committed yet: it is in your checkout only.</p>);
   const person = authors.people[of.person];
+  if (!person) return null;
   const { sha, subject, at: when } = of.commit;
   return card(
     <>

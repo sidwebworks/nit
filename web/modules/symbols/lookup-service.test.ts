@@ -148,6 +148,24 @@ test("the next lookup, or Esc, drops the last one's question on the server too",
   expect(dropped).toEqual(["run", "stop"]);
 });
 
+test("disposing drops the active lookup's question and its late answer", async () => {
+  const dropped: string[] = [];
+  const answer = Promise.withResolvers<unknown>();
+  const { lookups, store, opened } = setUp({
+    definition: ((_at: unknown, by: { name: string }, signal: AbortSignal) => {
+      signal.addEventListener("abort", () => dropped.push(by.name));
+      return answer.promise;
+    }) as never,
+  });
+  const looking = lookups.lookUp("definition", { name: "run" });
+  lookups.dispose();
+  expect(dropped).toEqual(["run"]);
+  answer.resolve({ results: [place("b.ts", 9)], source: "lsp", name: "run" });
+  await looking;
+  expect(store.get().peek).toBeNull();
+  expect(opened).toEqual([]);
+});
+
 test("a lookup nit can't answer says why, whether or not its card was up", async () => {
   const { lookups, store } = setUp({
     definition: () => Promise.reject(new Error("nit is starting")),

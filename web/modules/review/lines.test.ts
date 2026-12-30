@@ -16,6 +16,12 @@ import {
   textOfLines,
 } from "./lines";
 
+const parsedFile = (patch: string): FileDiffMetadata => {
+  const file = parsePatchFiles(patch)[0]?.files[0];
+  if (!file) throw new Error("expected the patch to parse to a file");
+  return file;
+};
+
 test("rows walk context, deletions then additions with the right line numbers", () => {
   const file = {
     hunks: [
@@ -130,7 +136,7 @@ test("revertAt gives each change's base lines back between its context, from the
     "+added",
     "",
   ].join("\n");
-  const file = parsePatchFiles(patch)[0].files[0];
+  const file = parsedFile(patch);
   expect(revertAt(file, { side: "additions", line: 3 })).toEqual({
     start: 1,
     expect: ["a", "b", "new", "c", "d"],
@@ -193,7 +199,7 @@ test("a selection copies the rows between its ends as the view shows them, with 
     " d",
     "",
   ].join("\n");
-  const file = parsePatchFiles(patch)[0].files[0];
+  const file = parsedFile(patch);
   const text = (
     column: "old" | "new" | "both",
     from: number,
@@ -271,7 +277,7 @@ test("in a file of 100,000 changed lines a line is found by its number, and its 
   const all = rows(file);
   expect(all.length).toBe(n + n / 2);
   for (let line = 1; line <= n; line += 997) {
-    expect(all[rowIndexOf(all, { side: "additions", line })].line).toBe(line);
+    expect(all[rowIndexOf(all, { side: "additions", line })]?.line).toBe(line);
     expect(textOfLines(file, "additions", line, line)).toBe(`new ${line}`);
   }
   expect(rowIndexOf(all, { side: "deletions", line: 1 })).toBe(-1);
@@ -309,7 +315,8 @@ test("a 100,000-line file shown whole holds its hunks' rows once, and finds chan
   expect(changeAt(whole, { side: "additions", line: n })).toEqual({ at: n / 1000, of: n / 1000 });
   expect(changeAt(whole, { side: "additions", line: 1 })).toEqual({ at: 0, of: n / 1000 });
   expect(changeAt(whole, { side: "additions", line: 50_500 })).toEqual({ at: 51, of: n / 1000 });
-  const [from, to] = [99_990, 99_999].map((line) => ({ side: "additions" as const, line }));
+  const from = { side: "additions" as const, line: 99_990 };
+  const to = { side: "additions" as const, line: 99_999 };
   const picked = rowsBetween(file, true, from, to, "new");
   expect(picked?.map((r) => rowText(file, r))).toEqual(Array.from({ length: 10 }, (_, i) => `line ${99_990 + i}`));
   expect(textOfLines(file, "additions", 70_001, 70_002)).toBe("line 70001\nline 70002");

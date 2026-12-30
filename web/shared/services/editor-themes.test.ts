@@ -20,8 +20,8 @@ test("an editor's theme colours each part of code by the rule that says the most
   expect([style.background, style.text]).toEqual(["#101010", "#eeeeee"]);
   expect(style.syntax["string.regex"]).toEqual({ color: "#00aa00" });
   expect(style.syntax["string.escape"]).toEqual({ color: "#aa00aa" });
-  expect(style.syntax.comment).toEqual({ color: "#00aa00" });
-  expect(style.syntax.keyword).toEqual({ color: "#bb0000" });
+  expect(style.syntax["comment"]).toEqual({ color: "#00aa00" });
+  expect(style.syntax["keyword"]).toEqual({ color: "#bb0000" });
   // No rule says anything of a tag: it is the plain text's colour.
-  expect(style.syntax.tag).toBeUndefined();
+  expect(style.syntax["tag"]).toBeUndefined();
 });

@@ -43,8 +43,9 @@ function edition(l: LicenseStatus): { dot: string; word: string; detail: string;
         "clock went back",
         "This computer's clock went back since nit last checked your key. Set the clock right, or check again online.",
       ],
-    }[e.locked];
-    return { dot: "bg-orange", word: "Community", detail: why[0], tip: why[1] };
+    } as const;
+    const [detail, tip] = why[e.locked];
+    return { dot: "bg-orange", word: "Community", detail, tip };
   }
   if (e.reason === "local")
     return {

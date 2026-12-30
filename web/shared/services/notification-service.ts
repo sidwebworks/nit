@@ -77,25 +77,25 @@ export interface INotificationService {
 export const INotificationService = createServiceId<INotificationService>("notificationService");
 
 export class NotificationService implements INotificationService {
-  private _lastUndo: (() => void) | null = null;
-  private _lastUndoToastId: string | null = null;
-  private readonly _errorsShown = new Map<string, { message: string; id: string }>();
+  private lastUndo: (() => void) | null = null;
+  private lastUndoToastId: string | null = null;
+  private readonly errorsShown = new Map<string, { message: string; id: string }>();
 
   constructor(readonly toastManager: ToastManager = createToasts()) {}
 
   get canUndo() {
-    return this._lastUndo !== null;
+    return this.lastUndo !== null;
   }
 
   info(message: string, undo?: () => void) {
-    if (undo) this._lastUndo = undo;
+    if (undo) this.lastUndo = undo;
     const id = this.toastManager.add({
       title: message,
       timeout: INFO_TIMEOUT_MS,
       actionProps: undo ? { children: "Undo", onClick: () => this.undoLast() } : undefined,
       data: { kind: undo ? "undo" : "done" } satisfies ToastLook,
     });
-    if (undo) this._lastUndoToastId = id;
+    if (undo) this.lastUndoToastId = id;
   }
 
   notify(message: string, action?: { label: string; run: () => void }, detail?: string) {
@@ -110,11 +110,11 @@ export class NotificationService implements INotificationService {
   error(message: string, { why, again }: { why?: string; again?: () => void } = {}) {
     // Still on screen: a second copy of it says nothing new.
     const said = `${message} ${why ?? ""}`;
-    if (this._errorsShown.has(said)) return;
+    if (this.errorsShown.has(said)) return;
     // Read out at once, not after what's being said now (Base UI's assertive region).
     const id: string = this.toastManager.add({
       onRemove: () => {
-        if (this._errorsShown.get(said)?.id === id) this._errorsShown.delete(said);
+        if (this.errorsShown.get(said)?.id === id) this.errorsShown.delete(said);
       },
       title: message,
       description: why,
@@ -131,23 +131,23 @@ export class NotificationService implements INotificationService {
       priority: "high",
       data: { kind: "error" } satisfies ToastLook,
     });
-    this._errorsShown.set(said, { message, id });
+    this.errorsShown.set(said, { message, id });
   }
 
   retractError(message: string) {
-    for (const [said, shown] of this._errorsShown) {
+    for (const [said, shown] of this.errorsShown) {
       if (shown.message !== message) continue;
       // Forgotten before it has left the screen: failing the same way again is news.
-      this._errorsShown.delete(said);
+      this.errorsShown.delete(said);
       this.toastManager.close(shown.id);
     }
   }
 
   undoLast() {
-    const undo = this._lastUndo;
-    this._lastUndo = null;
-    if (this._lastUndoToastId) this.toastManager.close(this._lastUndoToastId);
-    this._lastUndoToastId = null;
+    const undo = this.lastUndo;
+    this.lastUndo = null;
+    if (this.lastUndoToastId) this.toastManager.close(this.lastUndoToastId);
+    this.lastUndoToastId = null;
     undo?.();
   }
 }
@@ -186,22 +186,22 @@ export const browserClipboardEnvironment = (): ClipboardEnvironment => ({
 
 export class ClipboardService implements IClipboardService {
   constructor(
-    private readonly _notifications: INotificationService,
-    private readonly _environment: ClipboardEnvironment,
+    private readonly notifications: INotificationService,
+    private readonly environment: ClipboardEnvironment,
   ) {}
 
   copy(text: string, what: string) {
     void this.write(text).then((isCopied) =>
       isCopied
-        ? this._notifications.info(`Copied ${what}`)
-        : this._notifications.error("Couldn't copy to the clipboard."),
+        ? this.notifications.info(`Copied ${what}`)
+        : this.notifications.error("Couldn't copy to the clipboard."),
     );
   }
 
   write(text: string) {
-    return this._environment.writeText(text).then(
+    return this.environment.writeText(text).then(
       () => true,
-      () => this._environment.copyByCommand(text),
+      () => this.environment.copyByCommand(text),
     );
   }
 }

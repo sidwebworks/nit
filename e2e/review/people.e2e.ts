@@ -100,7 +100,8 @@ test("inline blame says who last changed a run of lines, and its commit is a cli
   const end = await line.evaluate((row) => {
     const text = document.createRange();
     text.selectNodeContents(row);
-    const box = [...text.getClientRects()].at(-1)!;
+    const box = [...text.getClientRects()].at(-1);
+    if (!box) throw new Error("the line has no text box");
     return { x: box.right, y: box.top + box.height / 2 };
   });
   await page.mouse.move(end.x + 50, end.y);
@@ -121,7 +122,8 @@ test("inline blame says who last changed a run of lines, and its commit is a cli
   const oldEnd = await newLine(page, 3).evaluate((row) => {
     const text = document.createRange();
     text.selectNodeContents(row);
-    const box = [...text.getClientRects()].at(-1)!;
+    const box = [...text.getClientRects()].at(-1);
+    if (!box) throw new Error("the line has no text box");
     return { x: box.right, y: box.top + box.height / 2 };
   });
   await page.mouse.move(oldEnd.x + 50, oldEnd.y);
@@ -149,5 +151,7 @@ test("inline blame keeps a split view's rows side by side, an empty line's too",
   const heights = await page
     .locator("[data-line]")
     .evaluateAll((rows) => rows.map((r) => r.getBoundingClientRect().height));
-  for (const h of heights) expect(h).toBeCloseTo(heights[0], 1);
+  const firstHeight = heights[0];
+  if (firstHeight === undefined) throw new Error("no lines to measure");
+  for (const h of heights) expect(h).toBeCloseTo(firstHeight, 1);
 });

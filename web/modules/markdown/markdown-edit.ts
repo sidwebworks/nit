@@ -91,7 +91,12 @@ export function continueList({ value, start, end }: TextSelection): Edit | null 
   const line = value.slice(from, start);
   const m = line.match(LIST);
   if (!m) return null;
-  const [, indent, bullet, num, delim, task, content] = m;
+  const indent = m[1] ?? "";
+  const bullet = m[2] ?? "";
+  const num = m[3];
+  const delim = m[4] ?? "";
+  const task = m[5];
+  const content = m[6] ?? "";
   if (!content.trim())
     return { from, to: start, text: indent, selStart: from + indent.length, selEnd: from + indent.length };
   const marker = num ? `${Number(num) + 1}${delim}` : bullet;
@@ -124,11 +129,13 @@ export function toggleTask(source: string, index: number): string {
     .map((line) => {
       const f = FENCE.exec(line);
       if (fence) {
-        if (f?.[1][0] === fence[0] && f[1].length >= fence.length && !f[2].trim()) fence = null;
+        const marker = f?.[1] ?? "";
+        const rest = f?.[2] ?? "";
+        if (marker[0] === fence[0] && marker.length >= fence.length && !rest.trim()) fence = null;
         return line;
       }
       if (f) {
-        fence = f[1];
+        fence = f[1] ?? null;
         return line;
       }
       return line.replace(TASK, (all, a: string, mark: string, b: string) =>

@@ -16,7 +16,9 @@ export const folderOf = (p: string) => (p.includes("/") ? p.slice(0, p.lastIndex
 /** "a.ts", "a.ts:4" or "a.ts:4-9" as a path and the line it starts at. */
 export function placeIn(text: string): { path: string; line: number | null } {
   const at = /^(.*?):(\d+)(?:[-–]\d+)?$/.exec(text);
-  return at ? { path: at[1], line: Number(at[2]) } : { path: text, line: null };
+  if (!at) return { path: text, line: null };
+  const [, path = "", line = "0"] = at;
+  return { path, line: Number(line) };
 }
 
 /** `by` steps round a list of `length` from `at`: from -1 (nothing picked), forward is the first and back the last. */

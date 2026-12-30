@@ -1,4 +1,4 @@
-import { type CSSProperties, createElement, type ReactNode, useId, useState } from "react";
+import { type CSSProperties, createElement, type ReactNode, useId, useMemo, useState } from "react";
 import { CodeBlock } from "~/modules/highlight/ui/CodeBlock";
 import { basename } from "~/shared/lib/words";
 import { Button } from "~/ui/Button";
@@ -25,10 +25,31 @@ export function isGitHubImage(src: string) {
  * anywhere else is a request to its author's server, which can count who read the text: it loads
  * when you ask.
  */
-function Image({ src, alt, width, height }: { src?: string; alt?: string; width?: string; height?: string }) {
+function Image({
+  src,
+  alt,
+  width,
+  height,
+}: {
+  src?: string | undefined;
+  alt?: string | undefined;
+  width?: string | undefined;
+  height?: string | undefined;
+}) {
   const [asked, setAsked] = useState(false);
   if (!src) return null;
-  if (asked || isGitHubImage(src)) return <img src={src} alt={alt ?? ""} width={width} height={height} />;
+  if (asked || isGitHubImage(src))
+    return (
+      <img
+        src={src}
+        alt={alt ?? ""}
+        width={width}
+        height={height}
+        loading="lazy"
+        decoding="async"
+        referrerPolicy="no-referrer"
+      />
+    );
   return (
     <Button
       size="sm"
@@ -66,7 +87,7 @@ const firstOf = (el: SafeElement) => el.children.find((c) => typeof c !== "strin
 function taskBox(li: SafeElement) {
   const p = firstOf(li);
   const first = isElement(p, "p") ? firstOf(p) : p;
-  return isElement(first, "input") && first.attrs.type === "checkbox" ? first : null;
+  return isElement(first, "input") && first.attrs["type"] === "checkbox" ? first : null;
 }
 
 const ALERTS = { NOTE: "Note", TIP: "Tip", IMPORTANT: "Important", WARNING: "Warning", CAUTION: "Caution" };
@@ -101,10 +122,10 @@ type Drawing = {
   /** Task boxes drawn so far: a box's place in that count is the task it ticks. */
   tasks: number;
   boxes: Set<SafeElement>;
-  onToggleTask?: (index: number) => void;
+  onToggleTask?: ((index: number) => void) | undefined;
   suggestionBase: string[] | null;
   /** Given, a place named in code (`src/pay.ts:13`) is a link that goes there. */
-  onPlace?: (path: string, line: number) => void;
+  onPlace?: ((path: string, line: number) => void) | undefined;
   /** Code blocks are the text's own lines, without a header to name or copy them: a hover's signature. */
   isCodeInline: boolean;
 };
@@ -125,13 +146,21 @@ function drawElement(node: SafeElement, key: number, d: Drawing): ReactNode {
     case "img":
       // Keyed by its address: a new image in this place asks again.
       return (
-        <Image key={`${key}:${attrs.src}`} src={attrs.src} alt={attrs.alt} width={attrs.width} height={attrs.height} />
+        <Image
+          key={`${key}:${attrs["src"]}`}
+          src={attrs["src"]}
+          alt={attrs["alt"]}
+          width={attrs["width"]}
+          height={attrs["height"]}
+        />
       );
-    case "source":
+    case "source": {
       // A <picture>'s other sources load only from GitHub; otherwise its <img> stands, asked for.
-      return attrs.srcset?.split(",").every((c) => isGitHubImage(c.trim().split(/\s+/)[0])) ? (
-        <source key={key} srcSet={attrs.srcset} media={attrs.media} type={attrs.type} />
+      const srcset = attrs["srcset"];
+      return srcset?.split(",").every((c) => isGitHubImage(c.trim().split(/\s+/)[0] ?? "")) ? (
+        <source key={key} srcSet={srcset} media={attrs["media"]} type={attrs["type"]} />
       ) : null;
+    }
     case "a": {
       const { href } = attrs;
       const children = draw(node.children, d);
@@ -149,8 +178,8 @@ function drawElement(node: SafeElement, key: number, d: Drawing): ReactNode {
         <a
           key={key}
           href={`#${to}`}
-          id={attrs.id && d.id + attrs.id}
-          className={attrs.class}
+          id={attrs["id"] && d.id + attrs["id"]}
+          className={attrs["class"]}
           aria-label={attrs["aria-label"]}
           onClick={(e) => {
             e.preventDefault();
@@ -166,7 +195,8 @@ function drawElement(node: SafeElement, key: number, d: Drawing): ReactNode {
       const place = d.onPlace ? PLACE.exec(textOf(node)) : null;
       if (!place || !d.onPlace) break;
       const { onPlace } = d;
-      const [, path, line] = place;
+      const path = place[1] ?? "";
+      const line = place[2] ?? "";
       return (
         <button
           key={key}
@@ -186,7 +216,7 @@ function drawElement(node: SafeElement, key: number, d: Drawing): ReactNode {
       // Fenced blocks are the <code> inside a <pre>; any other <code> is inline.
       const code = node.children.find((c) => isElement(c, "code"));
       if (!isElement(code, "code")) break;
-      const lang = /language-([\w+#.-]+)/.exec(code.attrs.class ?? "")?.[1];
+      const lang = /language-([\w+#.-]+)/.exec(code.attrs["class"] ?? "")?.[1];
       const source = textOf(code).replace(/\n$/, "");
       if (lang === "suggestion")
         return d.suggestionBase?.length ? (
@@ -256,19 +286,21 @@ function drawElement(node: SafeElement, key: number, d: Drawing): ReactNode {
 
   const props: Record<string, unknown> = { key };
   for (const [name, value] of Object.entries(attrs)) if (PROPS[name]) props[PROPS[name]] = value;
-  if (attrs.id) props.id = d.id + attrs.id;
-  if (tag === "ol" && Number(attrs.start) >= 0) props.start = Number(attrs.start);
-  if (tag === "details" && "open" in attrs) props.open = true;
-  if (/^(left|center|right)$/i.test(attrs.align ?? ""))
-    props.style = { textAlign: attrs.align.toLowerCase() } as CSSProperties;
+  const id = attrs["id"];
+  if (id) props["id"] = d.id + id;
+  if (tag === "ol" && Number(attrs["start"]) >= 0) props["start"] = Number(attrs["start"]);
+  if (tag === "details" && "open" in attrs) props["open"] = true;
+  const align = attrs["align"];
+  if (align && /^(left|center|right)$/i.test(align))
+    props["style"] = { textAlign: align.toLowerCase() } as CSSProperties;
 
   // GitHub's classes for a task list, which the .md styles expect.
   if (tag === "ul" && node.children.some((c) => isElement(c, "li") && taskBox(c)))
-    props.className = "contains-task-list";
+    props["className"] = "contains-task-list";
   const box = tag === "li" ? taskBox(node) : null;
   if (box) {
     d.boxes.add(box);
-    props.className = "task-list-item";
+    props["className"] = "task-list-item";
   }
   return node.children.length ? createElement(tag, props, draw(node.children, d)) : createElement(tag, props);
 }
@@ -303,14 +335,18 @@ export function Markdown({
   streaming?: boolean;
 }) {
   const id = useId().replace(/[^a-zA-Z0-9_-]/g, "");
-  const nodes = markdownNodes(source, {
-    id: `${id}-`,
-    streaming,
-    onToggleTask,
-    suggestionBase,
-    onPlace,
-    isCodeInline,
-  });
+  const nodes = useMemo(
+    () =>
+      markdownNodes(source, {
+        id: `${id}-`,
+        streaming,
+        onToggleTask,
+        suggestionBase,
+        onPlace,
+        isCodeInline,
+      }),
+    [source, id, streaming, onToggleTask, suggestionBase, onPlace, isCodeInline],
+  );
   return nodes ? <div className="md">{nodes}</div> : <p className="md whitespace-pre-wrap">{source}</p>;
 }
 
@@ -331,9 +367,9 @@ export function markdownNodes(
     id?: string;
     isCodeInline?: boolean;
     streaming?: boolean;
-    onToggleTask?: (index: number) => void;
+    onToggleTask?: ((index: number) => void) | undefined;
     suggestionBase?: string[] | null;
-    onPlace?: (path: string, line: number) => void;
+    onPlace?: ((path: string, line: number) => void) | undefined;
   } = {},
 ) {
   const html = wordsHtml(source, streaming);

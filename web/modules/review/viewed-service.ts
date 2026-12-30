@@ -122,7 +122,11 @@ export function hasAdjacentFile(
   s: Pick<State, "files" | "current" | "categories" | "prefs" | "viewed" | "data">,
   direction: 1 | -1,
 ) {
-  return fileOrderOf(s).some((i) => i !== s.current && stopsAt(s.files[i].name, direction, s));
+  return fileOrderOf(s).some((i) => {
+    if (i === s.current) return false;
+    const file = s.files[i];
+    return !!file && stopsAt(file.name, direction, s);
+  });
 }
 
 type Guide = NonNullable<State["data"]>["guide"] | null | undefined;
@@ -152,7 +156,10 @@ export function fileOrderOf(s: Pick<State, "files" | "prefs" | "data">): readonl
 
 /** The file order without the files the list sets aside: what the rail draws, and j goes through. */
 export function shownOrderOf(s: Pick<State, "files" | "prefs" | "data" | "categories" | "viewed">): number[] {
-  return fileOrderOf(s).filter((i) => !isFileSetAside(s.files[i].name, s));
+  return fileOrderOf(s).filter((i) => {
+    const file = s.files[i];
+    return !!file && !isFileSetAside(file.name, s);
+  });
 }
 
 /**
@@ -177,8 +184,14 @@ export function neighboursOf(
   const isShown = (i: number) => shown.has(i);
   // The files j, k and the next unviewed would open: the same rings the keys go round.
   const ahead = ringFrom(order, index, 1);
-  const unviewed = ahead.find((i) => isShown(i) && !s.viewed.has(s.files[i].name));
-  const back = ringFrom(order, index, -1).find((i) => stopsAt(s.files[i].name, -1, s));
+  const unviewed = ahead.find((i) => {
+    const file = s.files[i];
+    return isShown(i) && !!file && !s.viewed.has(file.name);
+  });
+  const back = ringFrom(order, index, -1).find((i) => {
+    const file = s.files[i];
+    return !!file && stopsAt(file.name, -1, s);
+  });
   const found = [ahead.find(isShown), back, unviewed].filter((i) => i !== undefined);
   return [...new Set(found)];
 }
@@ -217,14 +230,14 @@ const SAVE_FAILED = "Couldn't save viewed state. Is nit still running?";
 
 export class ViewedService implements IViewedService {
   constructor(
-    private readonly _state: IStore<ViewedSlice>,
-    private readonly _saveViewed: (paths: string[], isViewed: boolean, rev: string) => Promise<unknown>,
-    private readonly _notifications: INotificationService,
-    private readonly _review: Pick<IReviewService, "openFile">,
+    private readonly state: IStore<ViewedSlice>,
+    private readonly saveViewed: (paths: string[], isViewed: boolean, rev: string) => Promise<unknown>,
+    private readonly notifications: INotificationService,
+    private readonly review: Pick<IReviewService, "openFile">,
   ) {}
 
   applyMarks(paths: string[], isViewed: boolean) {
-    const s = this._state.get();
+    const s = this.state.get();
     const viewed = new Set(s.viewed);
     const changedSinceViewed = new Set(s.changedSinceViewed);
     for (const path of paths) {
@@ -232,29 +245,29 @@ export class ViewedService implements IViewedService {
       else viewed.delete(path);
       if (isViewed) changedSinceViewed.delete(path);
     }
-    this._state.set({ viewed, changedSinceViewed, sinceViewed: null });
+    this.state.set({ viewed, changedSinceViewed, sinceViewed: null });
   }
 
   sayRefused(reason: string) {
-    this._notifications.notify(`GitHub didn't take your viewed files: ${reason}`, {
+    this.notifications.notify(`GitHub didn't take your viewed files: ${reason}`, {
       label: "Settings",
-      run: () => this._state.set(atSettings("connections")),
+      run: () => this.state.set(atSettings("connections")),
     });
   }
 
   markViewed(paths: string[], isViewed: boolean) {
     if (!paths.length) return;
     this.applyMarks(paths, isViewed);
-    this._saveViewed(paths, isViewed, this._state.get().rev).catch((e: unknown) => {
+    this.saveViewed(paths, isViewed, this.state.get().rev).catch((e: unknown) => {
       // nit is away (fetch's own failure), or it refused: a file changed since the page read it.
       // Nothing was saved, so the marks go back to what they were.
-      this._notifications.error(e instanceof TypeError || !(e instanceof Error) ? SAVE_FAILED : e.message);
+      this.notifications.error(e instanceof TypeError || !(e instanceof Error) ? SAVE_FAILED : e.message);
       this.applyMarks(paths, !isViewed);
     });
   }
 
   toggleCurrentFileViewed(advance = true) {
-    const s = this._state.get();
+    const s = this.state.get();
     const file: FileDiffMetadata | undefined = s.files[s.current];
     if (!file) return;
     const isViewed = !s.viewed.has(file.name);
@@ -263,52 +276,58 @@ export class ViewedService implements IViewedService {
   }
 
   markShownViewed() {
-    const s = this._state.get();
+    const s = this.state.get();
     const paths = listedOf(s).shown.filter((n) => !s.viewed.has(n));
-    if (!paths.length) return this._notifications.notify("Every file the list shows is viewed already.");
+    if (!paths.length) return this.notifications.notify("Every file the list shows is viewed already.");
     this.markViewed(paths, true);
-    this._notifications.info(`Marked ${counted(paths.length, "file")} viewed`, () => this.markViewed(paths, false));
+    this.notifications.info(`Marked ${counted(paths.length, "file")} viewed`, () => this.markViewed(paths, false));
   }
 
   clearViewed() {
-    const s = this._state.get();
+    const s = this.state.get();
     const paths = s.files.map((f) => f.name).filter((n) => s.viewed.has(n));
-    if (!paths.length) return this._notifications.notify("No file is marked viewed.");
+    if (!paths.length) return this.notifications.notify("No file is marked viewed.");
     this.markViewed(paths, false);
-    this._notifications.info(`Took the viewed mark off ${counted(paths.length, "file")}`, () =>
+    this.notifications.info(`Took the viewed mark off ${counted(paths.length, "file")}`, () =>
       this.markViewed(paths, true),
     );
   }
 
   openAdjacentFile(direction: 1 | -1) {
-    const s = this._state.get();
-    const pick = ringFrom(fileOrderOf(s), s.current, direction).find((i) => stopsAt(s.files[i].name, direction, s));
-    if (pick !== undefined) this._review.openFile(pick);
+    const s = this.state.get();
+    const pick = ringFrom(fileOrderOf(s), s.current, direction).find((i) => {
+      const file = s.files[i];
+      return !!file && stopsAt(file.name, direction, s);
+    });
+    if (pick !== undefined) this.review.openFile(pick);
   }
 
   openNextUnviewed() {
-    const s = this._state.get();
-    this._openNext((name) => !s.viewed.has(name) && !isFileSetAside(name, s), "Every file the list shows is viewed.");
+    const s = this.state.get();
+    this.openNext((name) => !s.viewed.has(name) && !isFileSetAside(name, s), "Every file the list shows is viewed.");
   }
 
   openNextChanged() {
-    const s = this._state.get();
+    const s = this.state.get();
     const isChanged = (name: string) => s.changedSinceViewed.has(name);
     const file = s.files[s.current];
-    if (file && isChanged(file.name) && this._nextAfterOpen(isChanged) === undefined)
-      return this._state.set({ sinceViewed: file.name });
-    this._openNext(isChanged, "No file changed since you viewed it.");
+    if (file && isChanged(file.name) && this.nextAfterOpen(isChanged) === undefined)
+      return this.state.set({ sinceViewed: file.name });
+    this.openNext(isChanged, "No file changed since you viewed it.");
   }
 
   /** The first file after the open one, in the list's order and wrapping around, that `is`. */
-  private _openNext(is: (name: string) => boolean, none: string) {
-    const pick = this._nextAfterOpen(is);
-    if (pick === undefined) return this._notifications.notify(none);
-    this._review.openFile(pick);
+  private openNext(is: (name: string) => boolean, none: string) {
+    const pick = this.nextAfterOpen(is);
+    if (pick === undefined) return this.notifications.notify(none);
+    this.review.openFile(pick);
   }
 
-  private _nextAfterOpen(is: (name: string) => boolean) {
-    const s = this._state.get();
-    return ringFrom(fileOrderOf(s), s.current, 1).find((i) => is(s.files[i].name));
+  private nextAfterOpen(is: (name: string) => boolean) {
+    const s = this.state.get();
+    return ringFrom(fileOrderOf(s), s.current, 1).find((i) => {
+      const file = s.files[i];
+      return !!file && is(file.name);
+    });
   }
 }

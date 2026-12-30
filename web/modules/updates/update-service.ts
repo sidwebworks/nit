@@ -131,71 +131,71 @@ const toMegabytes = (bytes: number) => Math.max(1, Math.round(bytes / 1024 / 102
 
 export class UpdateService extends Disposable implements IUpdateService {
   /** The build of the nit that served this page first: another one after a reconnect means reload. */
-  private _firstBuild: string | null = null;
-  private readonly _update: Actor<typeof updateMachine>;
+  private firstBuild: string | null = null;
+  private readonly update: Actor<typeof updateMachine>;
 
   constructor(
-    private readonly _notifications: INotificationService,
-    private readonly _state: UpdateStore,
-    private readonly _queryClient: QueryClient,
-    private readonly _environment: UpdateEnvironment = browserUpdateEnvironment,
+    private readonly notifications: INotificationService,
+    private readonly state: UpdateStore,
+    private readonly queryClient: QueryClient,
+    private readonly environment: UpdateEnvironment = browserUpdateEnvironment,
   ) {
     super();
-    this._update = createActor(
+    this.update = createActor(
       updateMachine.provide({
         actors: {
-          find: createAsyncLogic({ run: () => this._foundByServer() }),
-          ask: createAsyncLogic<Asked>({ run: ({ signal }) => Effect.runPromise(asked(_environment), { signal }) }),
+          find: createAsyncLogic({ run: () => this.foundByServer() }),
+          ask: createAsyncLogic<Asked>({ run: ({ signal }) => Effect.runPromise(asked(environment), { signal }) }),
         },
       }),
       // XState takes a clock that is there but undefined for one of its own, and breaks at the first wait.
-      _environment.clock && { clock: _environment.clock },
+      environment.clock && { clock: environment.clock },
     );
-    let shown = this._update.getSnapshot().context;
-    this._update.subscribe(({ context }) => {
+    let shown = this.update.getSnapshot().context;
+    this.update.subscribe(({ context }) => {
       if (context === shown) return;
       shown = context;
-      _state.set({ updating: context.step, updateFailed: context.failed });
+      state.set({ updating: context.step, updateFailed: context.failed });
     });
-    this._update.start();
-    this._register(toDisposable(() => this._update.stop()));
+    this.update.start();
+    this.register(toDisposable(() => this.update.stop()));
   }
 
   handleHello(build: string) {
-    this._reloadOnto(build);
+    this.reloadOnto(build);
   }
 
   /** Loads the page again when another build answers than the one that served it; true when it does. */
-  private _reloadOnto(build: string) {
-    if (this._firstBuild === null) {
-      this._firstBuild = build;
+  private reloadOnto(build: string) {
+    if (this.firstBuild === null) {
+      this.firstBuild = build;
       return false;
     }
-    if (build === this._firstBuild || !this._environment.mayReload()) return false;
-    this._environment.reload();
+    if (build === this.firstBuild || !this.environment.mayReload()) return false;
+    this.environment.reload();
     return true;
   }
 
   handleUpdateFound({ current, latest, install, auto }: UpdateFound) {
     const found = { version: current, latest, install, auto };
-    const known = this._queryClient.setQueryData(aboutQuery.queryKey, (about) => about && { ...about, ...found });
+    const known = this.queryClient.setQueryData(aboutQuery.queryKey, (about) => about && { ...about, ...found });
     // Heard before the server was asked anything: what it says has this in it.
     if (!known) void this.loadStatus();
   }
 
   applyStatus(status: AboutNit) {
     // The page that loads next reads the status for itself.
-    if (this._reloadOnto(status.build)) return;
+    if (this.reloadOnto(status.build)) return;
     if (status.update?.state === "running") this.handleProgress({ type: "update-progress", ...status.update });
     // A page with no live connection hears why here.
-    else this._update.send({ type: "OVER", reason: status.update?.state === "failed" ? status.update.reason : null });
+    else this.update.send({ type: "OVER", reason: status.update?.state === "failed" ? status.update.reason : null });
     // However it was updated (here, Homebrew, install.sh), nit says what changed once: the server
     // keeps whose notes were shown, this tab that it said so.
     const { notesFrom, version } = status;
-    if (notesFrom && this._environment.readTold() !== version) {
-      this._environment.writeTold(version);
-      void this._environment.postNotesSeen();
-      this._notifications.toastManager.add({
+    if (notesFrom && this.environment.readTold() !== version) {
+      this.environment.writeTold(version);
+      void this.environment.postNotesSeen();
+      this.notifications.toastManager.add({
         title: `Updated to nit ${version}`,
         data: { notes: () => this.showNotes(notesFrom, version) } satisfies ToastLook,
       });
@@ -203,40 +203,40 @@ export class UpdateService extends Disposable implements IUpdateService {
   }
 
   async loadStatus() {
-    const status = await this._readStatus();
+    const status = await this.readStatus();
     if (status) this.applyStatus(status);
   }
 
   handleProgress({ stage, done, total, since }: UpdateProgress) {
-    this._update.send({ type: "PROGRESS", step: { stage, done, total, since } });
+    this.update.send({ type: "PROGRESS", step: { stage, done, total, since } });
   }
 
   handleFailure(reason: string) {
-    this._update.send({ type: "FAILED", reason });
+    this.update.send({ type: "FAILED", reason });
   }
 
   async startUpdate() {
     // Settings → About says how it goes in its own row, and covers the badge.
-    if (!this._state.get().settingsOpen) this._state.set({ updateOpen: true });
-    this._update.send({ type: "START", offer: knownOffer(this._queryClient), at: Date.now() });
-    await waitFor(this._update, (now) => !now.matches("finding") && !now.matches("asking"));
+    if (!this.state.get().settingsOpen) this.state.set({ updateOpen: true });
+    this.update.send({ type: "START", offer: knownOffer(this.queryClient), at: Date.now() });
+    await waitFor(this.update, (now) => !now.matches("finding") && !now.matches("asking"));
   }
 
   /** The newer nit the server knows of, kept as this page's offer; null when it knows of none. */
-  private async _foundByServer(): Promise<AvailableUpdate | null> {
-    const status = await this._readStatus();
+  private async foundByServer(): Promise<AvailableUpdate | null> {
+    const status = await this.readStatus();
     return status && offerIn(status);
   }
 
   /** Asks the server now, without having it ask GitHub, and keeps the answer; null when it gave none. */
-  private _readStatus(): Promise<AboutNit | null> {
-    return this._queryClient
-      .query({ queryKey: aboutQuery.queryKey, queryFn: this._environment.getStatus, staleTime: 0, retry: false })
+  private readStatus(): Promise<AboutNit | null> {
+    return this.queryClient
+      .query({ queryKey: aboutQuery.queryKey, queryFn: this.environment.getStatus, staleTime: 0, retry: false })
       .catch(() => null);
   }
 
   showNotes(from: string | null, to: string | null, upcoming = false) {
-    this._state.set({ whatsNew: { from, to, upcoming } });
+    this.state.set({ whatsNew: { from, to, upcoming } });
   }
 }
 

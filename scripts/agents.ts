@@ -41,7 +41,8 @@ async function npmProgram(spec: string): Promise<string | null> {
 
 /** An agent's program and arguments, or null when the registry doesn't say what to run. */
 async function command(e: Entry): Promise<{ program: string; args: string[] } | null> {
-  if (COMMAND[e.id]) return COMMAND[e.id];
+  const fixed = COMMAND[e.id];
+  if (fixed) return fixed;
   const { binary, npx } = e.distribution;
   const run = binary?.["darwin-aarch64"] ?? Object.values(binary ?? {})[0];
   if (run?.cmd) {

@@ -117,7 +117,7 @@ export function table(now: Summary[], before: Summary[] = []): string {
       String(s.failed),
     ];
   });
-  const widths = head.map((h, i) => Math.max(h.length, ...rows.map((r) => r[i].length)));
-  const line = (cells: string[]) => cells.map((c, i) => c.padEnd(widths[i])).join("  ").trimEnd();
+  const widths = head.map((h, i) => Math.max(h.length, ...rows.map((r) => (r[i] ?? "").length)));
+  const line = (cells: string[]) => cells.map((c, i) => c.padEnd(widths[i] ?? c.length)).join("  ").trimEnd();
   return [line(head), ...rows.map(line)].join("\n");
 }

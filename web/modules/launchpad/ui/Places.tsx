@@ -107,7 +107,7 @@ export function Places({
     );
   };
   const menu = (target: Element): MenuItem[] | null => {
-    const repo = target.closest<HTMLElement>("[data-repo]")?.dataset.repo;
+    const repo = target.closest<HTMLElement>("[data-repo]")?.dataset["repo"];
     if (!repo) return null;
     const reviews = all.flatMap((e) => (e.kind === "review" && e.repo === repo ? [e.review] : []));
     const folder = reviews[0]?.root;
@@ -142,9 +142,11 @@ export function Places({
             ...repos.map((r) => ({ value: `repo:${r.repo}`, label: r.name })),
             ...away.map((r) => ({ value: `repo:${r.repo}`, label: `${r.name} (archived)` })),
           ]}
-          onChange={(v) =>
-            onGo(v.startsWith("repo:") ? { repo: v.slice(5) } : { show: queues.find((q) => q.show === v)?.show })
-          }
+          onChange={(v) => {
+            if (v.startsWith("repo:")) return onGo({ repo: v.slice(5) });
+            const show = queues.find((q) => q.show === v)?.show;
+            onGo(show ? { show } : {});
+          }}
         />
       </div>
       <nav

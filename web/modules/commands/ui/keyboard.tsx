@@ -76,7 +76,7 @@ function ReviewKeys({ enabled, hasCode }: { enabled: boolean; hasCode: boolean }
   // the review's keys are off.
   // `merge` is in it so a change of it reads them again: the compiler keeps a selector whose
   // values are the same, and the store keeps the answer of a selector it has seen.
-  const [live] = useStore(
+  const [live = ""] = useStore(
     () => `${enabled ? keys.map((k) => (actionFor(k) ? "1" : "0")).join("") : ""} ${merge} ${hasCode}`,
   ).split(" ");
   const on = (k: string) => live[keys.indexOf(k)] === "1";

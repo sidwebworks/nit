@@ -49,18 +49,17 @@ export function LanguageDrawer({ id }: { id: string | null }) {
   const [shown, setShown] = useState(id);
   if (id !== null && id !== shown) setShown(id);
   const language = shown ? q.data?.languages.find((l) => l.id === shown) : undefined;
+  const about = language
+    ? `Files: ${Object.keys(language.files)
+        .map((f) => `.${f}`)
+        .join(" ")}`
+    : undefined;
   return (
     <SidePanel
       open={id !== null}
       onOpenChange={(isOpen) => !isOpen && openLanguage(null)}
       title={language ? nameOf(language) : (shown ?? "")}
-      about={
-        language
-          ? `Files: ${Object.keys(language.files)
-              .map((f) => `.${f}`)
-              .join(" ")}`
-          : undefined
-      }
+      {...(about !== undefined ? { about } : {})}
       width="w-[560px]"
     >
       <SidePanelBody className="px-5 pt-1 pb-6">

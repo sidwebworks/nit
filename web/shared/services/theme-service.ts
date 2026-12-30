@@ -179,7 +179,7 @@ export function deriveChromeVars(theme: ThemeLike): Record<string, string> {
   // accent-like colour that is legible on the editor background.
   const picked = colorUtils.pickReadableForeground(bg, [
     c["list.focusOutline"],
-    c.focusBorder,
+    c["focusBorder"],
     c["textLink.foreground"],
     c["button.background"],
     c["terminal.ansiBlue"],
@@ -246,7 +246,7 @@ export class ThemeService extends Disposable implements IThemeService {
           displayName: label,
           colorScheme: scheme,
           collection: "editor",
-          load: () => this._environment.editorTheme(name),
+          load: () => this.environment.editorTheme(name),
         })),
       ...ZINC_THEMES.map((theme) => ({
         name: theme.name,
@@ -262,51 +262,51 @@ export class ThemeService extends Disposable implements IThemeService {
   });
   readonly controller: ThemeController;
 
-  private readonly _chromeVarsByScheme: Partial<Record<ColorScheme, ChromeVars>>;
+  private readonly chromeVarsByScheme: Partial<Record<ColorScheme, ChromeVars>>;
   /** Set while a theme from elsewhere is applied: it's already saved, that's how it got here. */
-  private _isApplyingShared = false;
+  private isApplyingShared = false;
   /** The selection nit last took, put back when a save is refused. */
-  private _lastSavedSelection: ThemeSelection;
+  private lastSavedSelection: ThemeSelection;
   /** Counts saves, so only the newest one's answer decides. */
-  private _saveCount = 0;
+  private saveCount = 0;
   /** The page properties this service set last, cleared before the next set. */
-  private _appliedProperties: string[] = [];
+  private appliedProperties: string[] = [];
 
   constructor(
-    private readonly _notifications: INotificationService,
-    private readonly _saveTheme: (theme: SavedTheme) => Promise<unknown>,
-    private readonly _saved: SavedTheme | null,
-    private readonly _environment: ThemeEnvironment,
+    private readonly notifications: INotificationService,
+    private readonly saveTheme: (theme: SavedTheme) => Promise<unknown>,
+    private readonly saved: SavedTheme | null,
+    private readonly environment: ThemeEnvironment,
   ) {
     super();
-    this._chromeVarsByScheme = { ..._saved?.vars };
+    this.chromeVarsByScheme = { ...saved?.vars };
     this.controller = createThemeController({
       catalog: this.catalog,
       defaultMode: "system",
       preloadInactive: true, // switching light/dark is instant
       persistence: {
-        load: () => (_saved ? this._known(toSelection(_saved)) : null),
-        save: (selection) => this._persist(selection),
+        load: () => (saved ? this.known(toSelection(saved)) : null),
+        save: (selection) => this.persist(selection),
       },
     });
-    this._register(toDisposable(() => this.controller.destroy()));
-    this._lastSavedSelection = toSelection(this.controller.getState());
-    this._applyToPage();
-    this._register(toDisposable(this.controller.subscribe(() => this._applyToPage())));
+    this.register(toDisposable(() => this.controller.destroy()));
+    this.lastSavedSelection = toSelection(this.controller.getState());
+    this.applyToPage();
+    this.register(toDisposable(this.controller.subscribe(() => this.applyToPage())));
   }
 
   selectTheme(scheme: ColorScheme, name: string) {
-    return this._switchTheme(() => this.controller.setThemeNameForScheme(scheme, name), name);
+    return this.switchTheme(() => this.controller.setThemeNameForScheme(scheme, name), name);
   }
 
   selectColorMode(mode: ColorMode) {
-    return this._switchTheme(() => this.controller.setColorMode(mode));
+    return this.switchTheme(() => this.controller.setColorMode(mode));
   }
 
   applySharedTheme(value: unknown) {
     const given = value as Partial<ThemeSelection> | null;
     if (!given?.mode || !given.lightThemeName || !given.darkThemeName) return;
-    const next = this._known(given as ThemeSelection);
+    const next = this.known(given as ThemeSelection);
     const now = this.controller.getState();
     if (
       now.mode === next.mode &&
@@ -316,20 +316,20 @@ export class ThemeService extends Disposable implements IThemeService {
       return;
     const { mode, lightThemeName, darkThemeName } = next;
     const themeToLoad = themeNameFor({ mode, lightThemeName, darkThemeName }, now.resolvedColorScheme);
-    void this._switchTheme(() => {
-      this._isApplyingShared = true;
+    void this.switchTheme(() => {
+      this.isApplyingShared = true;
       try {
         if (now.mode !== mode) this.controller.setColorMode(mode);
         if (now.lightThemeName !== lightThemeName) this.controller.setThemeNameForScheme("light", lightThemeName);
         if (now.darkThemeName !== darkThemeName) this.controller.setThemeNameForScheme("dark", darkThemeName);
       } finally {
-        this._isApplyingShared = false;
+        this.isApplyingShared = false;
       }
     }, themeToLoad);
   }
 
   /** A theme that is gone (its extension was removed) or misspelled in config.toml is nit's own instead. */
-  private _known(selection: ThemeSelection): ThemeSelection {
+  private known(selection: ThemeSelection): ThemeSelection {
     const { defaultLightThemeName, defaultDarkThemeName } = this.catalog;
     return {
       mode: selection.mode,
@@ -344,19 +344,19 @@ export class ThemeService extends Disposable implements IThemeService {
    * Saves the choice. A save nit refuses puts back the selection it last took, without saving that
    * again, and says why in a toast.
    */
-  private _persist(state: ThemeSelection) {
-    if (this._isApplyingShared) return;
+  private persist(state: ThemeSelection) {
+    if (this.isApplyingShared) return;
     const selection = toSelection(state);
-    const saveNumber = ++this._saveCount;
-    this._saveTheme({ ...selection, vars: this._chromeVarsByScheme }).then(
+    const saveNumber = ++this.saveCount;
+    this.saveTheme({ ...selection, vars: this.chromeVarsByScheme }).then(
       () => {
-        this._lastSavedSelection = selection;
+        this.lastSavedSelection = selection;
       },
       (error) => {
-        if (saveNumber !== this._saveCount) return; // a newer choice is on its way; its answer decides
+        if (saveNumber !== this.saveCount) return; // a newer choice is on its way; its answer decides
         const reason = reasonOf(error, "nit didn't take that theme.");
-        this.applySharedTheme(this._lastSavedSelection);
-        this._notifications.error("Couldn't save the theme", { why: reason });
+        this.applySharedTheme(this.lastSavedSelection);
+        this.notifications.error("Couldn't save the theme", { why: reason });
       },
     );
   }
@@ -366,24 +366,24 @@ export class ThemeService extends Disposable implements IThemeService {
    * at once, crossfaded where the browser has view transitions. Colour transitions are off for
    * that frame, so no control fades on its own schedule while the rest snaps.
    */
-  private async _switchTheme(change: () => void, themeToLoad?: string) {
+  private async switchTheme(change: () => void, themeToLoad?: string) {
     if (themeToLoad) await this.controller.resolver.resolveTheme(themeToLoad).catch(noop);
-    const root = this._environment.root;
+    const root = this.environment.root;
     const update = () => {
-      root.dataset.themeSwitch = "";
+      root.dataset["themeSwitch"] = "";
       flushSync(change); // React's part of the page changes inside this frame too
       void root.offsetWidth; // the new colours apply while transitions are still off
-      scheduleAtNextFrame(() => scheduleAtNextFrame(() => delete root.dataset.themeSwitch));
+      scheduleAtNextFrame(() => scheduleAtNextFrame(() => delete root.dataset["themeSwitch"]));
     };
-    const transition = this._environment.startViewTransition(update);
+    const transition = this.environment.startViewTransition(update);
     if (!transition) return update();
     await transition.finished.catch(noop);
   }
 
-  private _applyToPage() {
+  private applyToPage() {
     const state = this.controller.getState();
-    const root = this._environment.root;
-    root.dataset.scheme = state.resolvedColorScheme;
+    const root = this.environment.root;
+    root.dataset["scheme"] = state.resolvedColorScheme;
     root.style.colorScheme = state.resolvedColorScheme;
 
     // Remember the derived colours of both picks so the next load paints them before any JS.
@@ -394,28 +394,28 @@ export class ThemeService extends Disposable implements IThemeService {
       if (!NATIVE_THEMES.has(name) && !resolved) continue; // still loading: keep what's showing
       const next: ChromeVars =
         NATIVE_THEMES.has(name) || !resolved ? null : { name, values: deriveChromeVars(resolved) };
-      if (JSON.stringify(next) !== JSON.stringify(this._chromeVarsByScheme[scheme] ?? null)) {
-        this._chromeVarsByScheme[scheme] = next;
+      if (JSON.stringify(next) !== JSON.stringify(this.chromeVarsByScheme[scheme] ?? null)) {
+        this.chromeVarsByScheme[scheme] = next;
         isChanged = true;
       }
     }
 
-    const active = this._chromeVarsByScheme[state.resolvedColorScheme];
+    const active = this.chromeVarsByScheme[state.resolvedColorScheme];
     const values = active && active.name === themeNameFor(state, state.resolvedColorScheme) ? active.values : null;
     // The boot script may have set properties too; clear every token this service can set.
     for (const key of new Set([
-      ...this._appliedProperties,
+      ...this.appliedProperties,
       ...Object.keys(values ?? {}),
-      ...Object.keys(this._saved?.vars?.dark?.values ?? {}),
-      ...Object.keys(this._saved?.vars?.light?.values ?? {}),
+      ...Object.keys(this.saved?.vars?.dark?.values ?? {}),
+      ...Object.keys(this.saved?.vars?.light?.values ?? {}),
     ]))
       root.style.removeProperty(key);
-    this._appliedProperties = [];
+    this.appliedProperties = [];
     for (const [key, value] of Object.entries(values ?? {})) {
       root.style.setProperty(key, value);
-      this._appliedProperties.push(key);
+      this.appliedProperties.push(key);
     }
-    if (isChanged) this._persist(state);
+    if (isChanged) this.persist(state);
   }
 }
 

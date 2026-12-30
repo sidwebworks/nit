@@ -28,7 +28,7 @@ function crates(): Entry[] {
   const lock = Bun.TOML.parse(readFileSync(join(root, "crates/Cargo.lock"), "utf8")) as {
     package: { name: string; version: string; source?: string }[];
   };
-  const registry = join(process.env.CARGO_HOME ?? join(homedir(), ".cargo"), "registry/src");
+  const registry = join(process.env["CARGO_HOME"] ?? join(homedir(), ".cargo"), "registry/src");
   const indexes = existsSync(registry) ? readdirSync(registry).map((d) => join(registry, d)) : [];
   return lock.package
     .filter((p) => p.source?.startsWith("registry+"))
@@ -39,7 +39,14 @@ function crates(): Entry[] {
         package?: { license?: string; "license-file"?: string; repository?: string };
       };
       const licence = manifest.package?.license ?? manifest.package?.["license-file"] ?? "see its files";
-      return { name: p.name, version: p.version, licence, texts: licenceTexts(dir), source: manifest.package?.repository };
+      const source = manifest.package?.repository;
+      return {
+        name: p.name,
+        version: p.version,
+        licence,
+        texts: licenceTexts(dir),
+        ...(source !== undefined ? { source } : {}),
+      };
     });
 }
 

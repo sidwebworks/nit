@@ -37,6 +37,11 @@ const STATUS: Record<FileDiffMetadata["type"], GitStatus> = {
 
 export const statusOf = (files: FileDiffMetadata[]) => files.map((f) => ({ path: f.name, status: STATUS[f.type] }));
 
+/** Whether two path lists have the same files in the same order. */
+export function samePaths(a: readonly string[], b: readonly string[]) {
+  return a === b || (a.length === b.length && a.every((path, i) => path === b[i]));
+}
+
 /** How many characters the counts of these files take, so the rows' line up in two columns. */
 export const countWidths = oncePer((files: FileDiffMetadata[]) => {
   // Each count once: thousands of files share a few hundred of them.
@@ -64,6 +69,7 @@ function isSameToTree(a: FileDiffMetadata[], b: FileDiffMetadata[]) {
   if (a.length !== b.length) return false;
   const isSame = a.every((x, i) => {
     const y = b[i];
+    if (!y) return false;
     if (x === y) return true;
     if (x.name !== y.name || x.type !== y.type) return false;
     const [was, now] = [stats(x), stats(y)];
@@ -160,7 +166,7 @@ function factsAt(s: State, file: FileDiffMetadata): Fact[] {
       marks: risk.uses ? [] : [{ text: "◌  ", color: "var(--orange)" }],
     },
     {
-      said: packages ? `Packages: ${packageCounts(packages)}` : undefined,
+      ...(packages ? { said: `Packages: ${packageCounts(packages)}` } : {}),
       marks: packages ? packageParts(packages, width) : lineParts(add, del, width),
     },
     !!(add || del) && { said: `+${count(add)} −${count(del)}${packages ? " lines" : ""}` },
@@ -232,10 +238,10 @@ const SPRITE = `<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" ari
 /** Right-click on a row: a file's actions, or marking a whole folder viewed. */
 function treeMenu(target: Element, services: ServiceAccessor): MenuItem[] | null {
   const row = target.closest<HTMLElement>("[data-item-path]");
-  const path = row?.dataset.itemPath?.replace(/\/$/, "");
+  const path = row?.dataset["itemPath"]?.replace(/\/$/, "");
   if (!row || !path) return null;
   const s = getState();
-  if (row.dataset.itemType !== "file") {
+  if (row.dataset["itemType"] !== "file") {
     const inside = s.files.map((f) => f.name).filter((n) => n.startsWith(`${path}/`));
     const all = inside.length > 0 && inside.every((n) => s.viewed.has(n));
     return [
@@ -284,8 +290,9 @@ export function ChangedTree({ paths }: { paths: string[] }) {
   const rating = useRating();
 
   // The store already keeps files in the tree's own order (lines.inTreeOrder): hand the tree
-  // that order prepared, so it skips shaping and sorting the paths again.
-  const preparedInput = preparePresortedFileTreeInput(paths);
+  // that order prepared, so it skips shaping and sorting the paths again. Keep it for this path
+  // list: another object is another list to the tree.
+  const preparedInput = useMemo(() => preparePresortedFileTreeInput(paths), [paths]);
   const status = useMemo(() => {
     const inTree = new Set(paths);
     return statusOf(files.filter((f) => inTree.has(f.name)));
@@ -316,7 +323,7 @@ export function ChangedTree({ paths }: { paths: string[] }) {
 
   const search = useFileTreeSearch(model);
   const q = search.value?.trim() ?? "";
-  const names = new Set(files.map((f) => f.name));
+  const names = useMemo(() => new Set(files.map((f) => f.name)), [files]);
   // Matches include the folders that hold them; a match means a file.
   const firstMatch = q ? search.matchingPaths.find((p) => names.has(p)) : undefined;
   const none = !!q && !firstMatch;
@@ -336,14 +343,14 @@ export function ChangedTree({ paths }: { paths: string[] }) {
 
   // A new patch (a reload that changed files) replaces the tree's paths and statuses. The tree
   // opens every folder of new paths: the ones you closed are closed again.
-  const applied = useRef({ preparedInput, paths }); // the tree was created with it: no reset on mount
+  const applied = useRef(paths); // the tree was created with these paths: no reset on mount
   useEffect(() => {
-    if (applied.current.preparedInput !== preparedInput) {
-      const closed = foldersOf(applied.current.paths).filter((f) => folderItem(model, f)?.isExpanded() === false);
+    if (!samePaths(applied.current, paths)) {
+      const closed = foldersOf(applied.current).filter((f) => folderItem(model, f)?.isExpanded() === false);
       model.resetPaths({ preparedInput });
       for (const folder of closed) folderItem(model, folder)?.collapse();
     }
-    applied.current = { preparedInput, paths };
+    applied.current = paths;
     model.setGitStatus(status);
   }, [model, preparedInput, paths, status]);
 
@@ -369,7 +376,7 @@ export function ChangedTree({ paths }: { paths: string[] }) {
         onPointerOver={(e) => {
           const target = e.nativeEvent.composedPath()[0];
           const row = target instanceof Element ? target.closest<HTMLElement>("[data-item-path]") : null;
-          if (row?.dataset.itemPath) review.prepareFile(row.dataset.itemPath);
+          if (row?.dataset["itemPath"]) review.prepareFile(row.dataset["itemPath"]);
         }}
         className={`nit-changed min-h-0 ${hasStatuses ? "nit-statuses" : ""} ${none ? "nit-no-match h-9 flex-none" : "flex-1"}`}
         style={withTools(3)}

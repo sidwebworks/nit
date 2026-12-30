@@ -34,7 +34,7 @@ function indexSymbols(symbols: Sym[]) {
   const stack: Indexed[] = [];
   const roots: Indexed[] = [];
   const all = symbols.map((symbol) => {
-    while (stack.length && !contains(stack[stack.length - 1].symbol, symbol)) stack.pop();
+    for (let parent = stack.at(-1); parent && !contains(parent.symbol, symbol); parent = stack.at(-1)) stack.pop();
     const indexed: Indexed = { symbol, depth: stack.length, children: [] };
     (stack.at(-1)?.children ?? roots).push(indexed);
     stack.push(indexed);
@@ -48,7 +48,8 @@ function countBefore(lines: readonly number[], line: number) {
   let hi = lines.length;
   while (lo < hi) {
     const mid = (lo + hi) >>> 1;
-    if (lines[mid] < line) lo = mid + 1;
+    const value = lines[mid];
+    if (value !== undefined && value < line) lo = mid + 1;
     else hi = mid;
   }
   return lo;
@@ -144,7 +145,11 @@ export function buildOutline(
       let index = 0;
       for (const item of siblings) {
         if (priorFor.has(item)) continue;
-        while (index < oldSiblings.length && matched.has(oldSiblings[index])) index++;
+        while (index < oldSiblings.length) {
+          const candidate = oldSiblings[index];
+          if (!candidate || !matched.has(candidate)) break;
+          index++;
+        }
         const prior = oldSiblings[index++];
         if (!prior) continue;
         matched.add(prior);
@@ -183,7 +188,13 @@ export function buildOutline(
           ? { side: "deletions" as const, line: removedLine }
           : undefined;
     const renamedFrom = renamed.has(item) ? prior?.name : undefined;
-    return { ...symbol, depth, status, changedTarget, ...(renamedFrom ? { renamedFrom } : {}) };
+    return {
+      ...symbol,
+      depth,
+      status,
+      ...(changedTarget !== undefined ? { changedTarget } : {}),
+      ...(renamedFrom ? { renamedFrom } : {}),
+    };
   });
   return {
     all,

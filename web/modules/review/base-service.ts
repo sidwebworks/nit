@@ -2,6 +2,7 @@ import { createActor, waitFor } from "xstate";
 import type { IDraftsService } from "~/modules/comments/drafts-service";
 import type { IReviewPostService } from "~/modules/pull-request/review-post-service";
 import { Emitter, type Event } from "~/shared/lib/event";
+import { Disposable } from "~/shared/lib/lifecycle";
 import { workMachine } from "~/shared/lib/work";
 import { reasonOf } from "~/shared/server/answers";
 import type { api } from "~/shared/server/api";
@@ -30,54 +31,61 @@ export const IBaseService = createServiceId<IBaseService>("baseService");
 /** What the service asks of nit's server. */
 export type BaseApi = Pick<typeof api, "changeBase">;
 
-export class BaseService implements IBaseService {
+export class BaseService extends Disposable implements IBaseService {
   /** The change under way, one at a time. Done, it stands until the page leaves: what was picked stays said meanwhile. */
-  private readonly _change = createActor(workMachine, { input: undefined }).start();
-  private readonly _didChangeChanging = new Emitter<void>();
-  readonly onDidChangeChanging = this._didChangeChanging.event;
+  private readonly change = createActor(workMachine, { input: undefined }).start();
+  private readonly didChangeChanging = new Emitter<void>();
+  readonly onDidChangeChanging = this.didChangeChanging.event;
 
   constructor(
-    private readonly _state: IStore<Pick<State, "suggesting" | "data">>,
-    private readonly _api: BaseApi,
-    private readonly _drafts: Pick<IDraftsService, "finishEditing" | "readyToPost">,
-    private readonly _reviewPost: Pick<IReviewPostService, "moveSummary">,
-    private readonly _notifications: INotificationService,
+    private readonly state: IStore<Pick<State, "suggesting" | "data">>,
+    private readonly api: BaseApi,
+    private readonly drafts: Pick<IDraftsService, "finishEditing" | "readyToPost">,
+    private readonly reviewPost: Pick<IReviewPostService, "moveSummary">,
+    private readonly notifications: INotificationService,
     /** Goes to the review `id`, leaving this page. */
-    private readonly _open: (id: string) => void,
+    private readonly openReview: (id: string) => void,
   ) {
+    super();
+    this.register(this.didChangeChanging);
     let { changingTo } = this;
-    this._change.subscribe(() => {
+    this.change.subscribe(() => {
       if (changingTo === this.changingTo) return;
       changingTo = this.changingTo;
-      this._didChangeChanging.fire();
+      this.didChangeChanging.fire();
     });
   }
 
+  override dispose() {
+    this.change.stop();
+    super.dispose();
+  }
+
   get changingTo() {
-    const now = this._change.getSnapshot();
+    const now = this.change.getSnapshot();
     return now.matches("working") || now.matches("done") ? now.context.of : null;
   }
 
   async changeBase(base: string) {
-    const s = this._state.get();
+    const s = this.state.get();
     if (this.changingTo !== null || base === s.data?.base) return;
     if (s.suggesting)
-      return this._notifications.info(`Finish the suggestion first: ${keyLabel("Mod+Enter")} keeps it, Esc drops it.`);
-    this._change.send({ type: "START", of: base, work: () => this._changeTo(base) });
-    await waitFor(this._change, (now) => !now.matches("working"));
+      return this.notifications.info(`Finish the suggestion first: ${keyLabel("Mod+Enter")} keeps it, Esc drops it.`);
+    this.change.send({ type: "START", of: base, work: () => this.changeTo(base) });
+    await waitFor(this.change, (now) => !now.matches("working"));
   }
 
-  private async _changeTo(base: string) {
+  private async changeTo(base: string) {
     try {
-      this._drafts.finishEditing();
-      await this._drafts.readyToPost().catch(() => {
+      this.drafts.finishEditing();
+      await this.drafts.readyToPost().catch(() => {
         throw new Error("nit couldn't save your comments, so the base stays. Is nit still running?");
       });
-      const { id } = await this._api.changeBase(base);
-      this._reviewPost.moveSummary(id);
-      this._open(id);
+      const { id } = await this.api.changeBase(base);
+      this.reviewPost.moveSummary(id);
+      this.openReview(id);
     } catch (e) {
-      this._notifications.error("Couldn't change the base", { why: reasonOf(e) });
+      this.notifications.error("Couldn't change the base", { why: reasonOf(e) });
       throw e;
     }
   }

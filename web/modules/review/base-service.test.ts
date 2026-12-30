@@ -91,3 +91,19 @@ test("a base that couldn't be changed to is no longer said, and can be picked ag
   await service.changeBase("x");
   expect(service.changingTo).toBeNull();
 });
+
+test("disposing stops the change actor and lets go of its listeners", () => {
+  const { service, did } = setUp();
+  let changes = 0;
+  service.onDidChangeChanging(() => changes++);
+  service.dispose();
+  const inside = service as unknown as {
+    change: { getSnapshot(): { status: string } };
+    didChangeChanging: { hasListeners: boolean };
+  };
+  expect(inside.change.getSnapshot().status).toBe("stopped");
+  expect(inside.didChangeChanging.hasListeners).toBe(false);
+  expect(service.changingTo).toBeNull();
+  service.dispose();
+  expect(did).toEqual([]);
+});

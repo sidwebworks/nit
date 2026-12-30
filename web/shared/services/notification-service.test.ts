@@ -25,7 +25,7 @@ test("Try again closes its error and runs, and the same failure is news again", 
   fail(); // still on screen
   expect(added).toHaveLength(1);
   expect(added[0]).toMatchObject({ description: "No network", actionProps: { children: "Try again" } });
-  added[0].actionProps?.onClick?.();
+  added[0]?.actionProps?.onClick?.();
   expect(closed).toEqual(["toast-1"]);
   expect(added).toHaveLength(2);
 });
@@ -42,7 +42,7 @@ test("an error stays longer and is marked; a notice carries its button", () => {
     },
   });
   expect(added[0]).toMatchObject({ timeout: 8000, data: { kind: "error" } });
-  added[1].actionProps?.onClick?.();
+  added[1]?.actionProps?.onClick?.();
   expect(added[1]).toMatchObject({ timeout: 6000 });
   expect(opened).toBe(true);
 });

@@ -64,30 +64,30 @@ export const browserLiveEnvironment = (review: string | null): LiveEnvironment =
 const JUST_BACK_MS = 3000;
 
 export class LiveService extends Disposable implements ILiveService {
-  private readonly _onDidMissChange = this._register(new Emitter<void>());
-  readonly onDidMissChange = this._onDidMissChange.event;
-  private _cameBackAt = Number.NEGATIVE_INFINITY;
+  private readonly didMissChange = this.register(new Emitter<void>());
+  readonly onDidMissChange = this.didMissChange.event;
+  private cameBackAt = Number.NEGATIVE_INFINITY;
 
   constructor(
-    private readonly _state: IStore<LiveSlice>,
-    private readonly _handlers: LiveHandlers,
-    private readonly _environment: LiveEnvironment,
-    private readonly _parts: LiveParts,
+    private readonly state: IStore<LiveSlice>,
+    private readonly handlers: LiveHandlers,
+    private readonly environment: LiveEnvironment,
+    private readonly parts: LiveParts,
   ) {
     super();
   }
 
   connect(): IDisposable {
-    const { visibility, events, review } = this._environment;
-    const { drafts, onLost, onMissed } = this._parts;
+    const { visibility, events, review } = this.environment;
+    const { drafts, onLost, onMissed } = this.parts;
     const connection = new DisposableStore();
     connection.add(
       onDom(visibility, "visibilitychange", () => {
-        if (!visibility.hidden) this._cameBackAt = performance.now();
+        if (!visibility.hidden) this.cameBackAt = performance.now();
       }),
     );
     if (onLost) connection.add(events.onDidClose(onLost));
-    const hear = { onEvent: (event: unknown) => this._handleEvent(event as LiveEvent) };
+    const hear = { onEvent: (event: unknown) => this.handleEvent(event as LiveEvent) };
     connection.add(events.subscribe("nit", hear));
     if (review) {
       connection.add(
@@ -100,14 +100,14 @@ export class LiveService extends Disposable implements ILiveService {
       );
       if (drafts) connection.add(drafts.tellWriting((ids) => events.tellWriting(review, ids)));
     }
-    return this._register(connection);
+    return this.register(connection);
   }
 
-  private _handleEvent(event: LiveEvent) {
-    if (event.type !== "stale") return (this._handlers[event.type] as (event: LiveEvent) => void)(event);
+  private handleEvent(event: LiveEvent) {
+    if (event.type !== "stale") return (this.handlers[event.type] as (event: LiveEvent) => void)(event);
     // What changed underneath the review: a marker for the code, the conversation in place.
     const { type: _, ...change } = event;
-    this._state.set((s) => ({ stale: afterChange(s.stale, change, s.data?.seen ?? null) }));
-    if (this._state.get().stale && performance.now() - this._cameBackAt < JUST_BACK_MS) this._onDidMissChange.fire();
+    this.state.set((s) => ({ stale: afterChange(s.stale, change, s.data?.seen ?? null) }));
+    if (this.state.get().stale && performance.now() - this.cameBackAt < JUST_BACK_MS) this.didMissChange.fire();
   }
 }

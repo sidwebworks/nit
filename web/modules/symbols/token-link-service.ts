@@ -28,60 +28,60 @@ const LINK_ATTRIBUTE = "data-nit-link";
 type HoveredToken = { element: Element; at: At; col: number };
 
 export class TokenLinkService extends Disposable implements ITokenLinkService {
-  private _hoveredToken: HoveredToken | null = null;
-  private _isModifierHeld = false;
+  private hoveredToken: HoveredToken | null = null;
+  private isModifierHeld = false;
 
   /**
    * `findIdentifiers` lists the identifiers on a line; `isPackageAt` says whether the word names
    * a package; `target` is where the modifier key is heard (the window).
    */
   constructor(
-    private readonly _hover: IHoverService,
-    private readonly _findIdentifiers: (at: At) => Promise<{ name: string; col: number }[]>,
-    private readonly _isPackageAt: (element: Element, path: string, col: number) => boolean,
+    private readonly hover: IHoverService,
+    private readonly findIdentifiers: (at: At) => Promise<{ name: string; col: number }[]>,
+    private readonly isPackageAt: (element: Element, path: string, col: number) => boolean,
     target: EventTarget = window,
   ) {
     super();
     const followModifier = (event: KeyboardEvent) => {
-      if (isLinkModifier(event) === this._isModifierHeld) return;
-      this._isModifierHeld = isLinkModifier(event);
-      void this._paintLink();
+      if (isLinkModifier(event) === this.isModifierHeld) return;
+      this.isModifierHeld = isLinkModifier(event);
+      void this.paintLink();
     };
-    this._register(onDom(target, "keydown", followModifier as (event: globalThis.Event) => void));
-    this._register(onDom(target, "keyup", followModifier as (event: globalThis.Event) => void));
-    this._register(
+    this.register(onDom(target, "keydown", followModifier as (event: globalThis.Event) => void));
+    this.register(onDom(target, "keyup", followModifier as (event: globalThis.Event) => void));
+    this.register(
       onDom(target, "blur", () => {
-        this._isModifierHeld = false;
-        void this._paintLink();
+        this.isModifierHeld = false;
+        void this.paintLink();
       }),
     );
   }
 
   enterToken(element: Element, event: PointerEvent, at: At, col: number) {
-    this._hoveredToken?.element.removeAttribute(LINK_ATTRIBUTE);
-    this._hoveredToken = { element, at, col };
-    this._isModifierHeld = isLinkModifier(event);
-    void this._paintLink();
-    this._hover.enterWord(element, at, col);
+    this.hoveredToken?.element.removeAttribute(LINK_ATTRIBUTE);
+    this.hoveredToken = { element, at, col };
+    this.isModifierHeld = isLinkModifier(event);
+    void this.paintLink();
+    this.hover.enterWord(element, at, col);
   }
 
   leaveToken(element: Element) {
     element.removeAttribute(LINK_ATTRIBUTE);
-    if (this._hoveredToken?.element === element) this._hoveredToken = null;
-    this._hover.leaveWord(element);
+    if (this.hoveredToken?.element === element) this.hoveredToken = null;
+    this.hover.leaveWord(element);
   }
 
   async isIdentifierAt(at: At, col: number) {
-    return (await this._findIdentifiers(at)).some((i) => col >= i.col && col < i.col + i.name.length);
+    return (await this.findIdentifiers(at)).some((i) => col >= i.col && col < i.col + i.name.length);
   }
 
-  private async _paintLink() {
-    const token = this._hoveredToken;
+  private async paintLink() {
+    const token = this.hoveredToken;
     if (!token) return;
-    if (!this._isModifierHeld) return token.element.removeAttribute(LINK_ATTRIBUTE);
+    if (!this.isModifierHeld) return token.element.removeAttribute(LINK_ATTRIBUTE);
     // An identifier goes to its definition; a package's name opens its card.
     const isLink =
-      this._isPackageAt(token.element, token.at.path, token.col) || (await this.isIdentifierAt(token.at, token.col));
-    if (this._hoveredToken === token && this._isModifierHeld) token.element.toggleAttribute(LINK_ATTRIBUTE, isLink);
+      this.isPackageAt(token.element, token.at.path, token.col) || (await this.isIdentifierAt(token.at, token.col));
+    if (this.hoveredToken === token && this.isModifierHeld) token.element.toggleAttribute(LINK_ATTRIBUTE, isLink);
   }
 }

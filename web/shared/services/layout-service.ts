@@ -109,23 +109,23 @@ const toSavedLayout = (s: LayoutSlice): SavedLayout => ({
 });
 
 export class LayoutService extends Disposable implements ILayoutService {
-  private _shownLayout: SavedLayout;
+  private shownLayout: SavedLayout;
   /**
    * What changed here since the last save: only that is sent, so a width another tab saved
    * meanwhile stays (the server keeps the fields a save leaves out).
    */
-  private _unsaved: Partial<SavedLayout> = {};
-  private readonly _saveDebouncer = this._register(
+  private unsaved: Partial<SavedLayout> = {};
+  private readonly saveDebouncer = this.register(
     disposablePacer(
       new Debouncer(
         () => {
-          const patch = this._unsaved;
-          this._unsaved = {};
-          this._saveLayout(patch).then(
-            () => void this._queryClient.invalidateQueries({ queryKey: configQuery.queryKey }),
+          const patch = this.unsaved;
+          this.unsaved = {};
+          this.saveLayout(patch).then(
+            () => void this.queryClient.invalidateQueries({ queryKey: configQuery.queryKey }),
             // Kept: the next change saves it again.
             () => {
-              this._unsaved = { ...patch, ...this._unsaved };
+              this.unsaved = { ...patch, ...this.unsaved };
             },
           );
         },
@@ -135,76 +135,76 @@ export class LayoutService extends Disposable implements ILayoutService {
   );
 
   constructor(
-    private readonly _state: IStore<LayoutSlice>,
-    private readonly _saveLayout: (layout: Partial<SavedLayout>) => Promise<unknown>,
-    private readonly _queryClient: Pick<QueryClient, "invalidateQueries">,
-    private readonly _environment: LayoutEnvironment,
+    private readonly state: IStore<LayoutSlice>,
+    private readonly saveLayout: (layout: Partial<SavedLayout>) => Promise<unknown>,
+    private readonly queryClient: Pick<QueryClient, "invalidateQueries">,
+    private readonly environment: LayoutEnvironment,
   ) {
     super();
-    this._shownLayout = toSavedLayout(_state.get());
+    this.shownLayout = toSavedLayout(state.get());
     // Crossing the width closes an open overlay; the saved layout is untouched, so widening brings it back.
-    this._register(
-      onDom(_environment.narrowQuery, "change", (event) =>
-        _state.set({ narrow: (event as MediaQueryListEvent).matches, overlay: null }),
+    this.register(
+      onDom(environment.narrowQuery, "change", (event) =>
+        state.set({ narrow: (event as MediaQueryListEvent).matches, overlay: null }),
       ),
     );
     // Any change to the layout saves it, whichever action made it.
-    this._register(_state.onDidChange(() => this._saveIfChanged()));
+    this.register(state.onDidChange(() => this.saveIfChanged()));
   }
 
-  showPanel(panel: Panel, show = !(panel === "files" ? isFilesPanelShown : isOutlinePanelShown)(this._state.get())) {
+  showPanel(panel: Panel, show = !(panel === "files" ? isFilesPanelShown : isOutlinePanelShown)(this.state.get())) {
     // Asking for a panel leaves focus mode: it has none.
-    if (show && this._state.get().focusMode) this._state.set({ focusMode: false });
-    if (this._state.get().narrow) return this._state.set({ overlay: show ? panel : null });
-    this._state.set(panel === "files" ? { sidebar: show } : { outlineOpen: show });
+    if (show && this.state.get().focusMode) this.state.set({ focusMode: false });
+    if (this.state.get().narrow) return this.state.set({ overlay: show ? panel : null });
+    this.state.set(panel === "files" ? { sidebar: show } : { outlineOpen: show });
   }
 
   keepPanel(panel: Panel, keep: boolean) {
-    this._state.set(panel === "files" ? { sidebar: keep } : { outlineOpen: keep });
+    this.state.set(panel === "files" ? { sidebar: keep } : { outlineOpen: keep });
   }
 
-  setFocusMode(on = !this._state.get().focusMode) {
-    this._state.set({ focusMode: on, overlay: null });
+  setFocusMode(on = !this.state.get().focusMode) {
+    this.state.set({ focusMode: on, overlay: null });
   }
 
   getMaxPanelWidth(panel: Panel) {
-    const s = this._state.get();
-    const windowWidth = this._environment.getWindowWidth();
+    const s = this.state.get();
+    const windowWidth = this.environment.getWindowWidth();
     if (s.narrow) return Math.max(MIN_PANEL_WIDTH_PX, Math.min(MAX_PANEL_WIDTH_PX, windowWidth - OVERLAY_MARGIN_PX));
     const other = panel === "files" ? (s.outlineOpen ? s.widths.outline : 0) : s.sidebar ? s.widths.files : 0;
     return Math.max(MIN_PANEL_WIDTH_PX, Math.min(MAX_PANEL_WIDTH_PX, windowWidth - other - MIN_CODE_WIDTH_PX));
   }
 
   setPanelWidth(panel: Panel, widthPx: number) {
-    this._state.set((s) => ({ widths: { ...s.widths, [panel]: Math.round(widthPx) } }));
+    this.state.set((s) => ({ widths: { ...s.widths, [panel]: Math.round(widthPx) } }));
   }
 
   setPeekHeight(heightPx: number) {
-    this._state.set({ peekHeight: Math.round(heightPx) });
+    this.state.set({ peekHeight: Math.round(heightPx) });
   }
 
   setDiffStyle(style: Style) {
-    this._state.set({ style, imageDiff: false });
+    this.state.set({ style, imageDiff: false });
   }
 
   toggleDiffStyle() {
-    this.setDiffStyle(this._state.get().style === "split" ? "unified" : "split");
+    this.setDiffStyle(this.state.get().style === "split" ? "unified" : "split");
   }
 
-  showImageDiff(on = !this._state.get().imageDiff) {
-    this._state.set({ imageDiff: on });
+  showImageDiff(on = !this.state.get().imageDiff) {
+    this.state.set({ imageDiff: on });
   }
 
-  private _saveIfChanged() {
-    const layout = toSavedLayout(this._state.get());
+  private saveIfChanged() {
+    const layout = toSavedLayout(this.state.get());
     const changed = Object.entries(layout).filter(
-      ([key, value]) => this._shownLayout[key as keyof SavedLayout] !== value,
+      ([key, value]) => this.shownLayout[key as keyof SavedLayout] !== value,
     );
     if (!changed.length) return;
-    this._shownLayout = layout;
-    this._unsaved = { ...this._unsaved, ...Object.fromEntries(changed) };
-    this._saveDebouncer.maybeExecute();
+    this.shownLayout = layout;
+    this.unsaved = { ...this.unsaved, ...Object.fromEntries(changed) };
+    this.saveDebouncer.maybeExecute();
     // A drag is under way only for a size. A choice is saved at once: a reload right after keeps it.
-    if (changed.some(([key]) => !DRAGGED.has(key))) this._saveDebouncer.flush();
+    if (changed.some(([key]) => !DRAGGED.has(key))) this.saveDebouncer.flush();
   }
 }

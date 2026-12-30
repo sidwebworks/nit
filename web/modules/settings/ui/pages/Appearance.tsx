@@ -41,7 +41,8 @@ function ThemeRow({ scheme }: { scheme: ColorScheme }) {
   const set = (v: string) => void themes.selectTheme(scheme, v);
   const step = (d: number) => {
     const at = options.findIndex((o) => o.value === value);
-    set(options[roundFrom(options.length, at, d)].value);
+    const next = options[roundFrom(options.length, at, d)];
+    if (next) set(next.value);
   };
   return (
     <Row
