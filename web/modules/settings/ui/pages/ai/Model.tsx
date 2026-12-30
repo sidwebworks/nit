@@ -26,10 +26,12 @@ const SOURCE_NAME: Record<ModelSource, string> = {
 
 /**
  * The model, picked from what its source offers now: a provider's own list on the key saved for
- * it, or the agent's. nit keeps no list of its own, so a model that came out yesterday is there
- * and one that was retired is not. The saved choice stays in the list when the source no longer
- * names it. While the source can't be asked (nothing saved to ask with, the agent not installed,
- * no answer) the model is a name to type, and the row above it says why.
+ * it, the agent's, or the models.dev catalog when the source can't list its own. nit keeps no list
+ * of its own, so a model that came out yesterday is there and one that was retired is not. The
+ * saved choice stays in the list when the source no longer names it. While the source can't be
+ * asked (nothing saved to ask with, the agent not installed, no answer) the model is a name to
+ * type, and the row above it says why. Anthropic and OpenAI still ask without a key, for the
+ * catalog's list.
  */
 export function ModelRow({
   source,
@@ -46,9 +48,10 @@ export function ModelRow({
 }) {
   const services = useServices();
   const value = String(useStore(def.get));
-  const q = useQuery({ ...modelsQuery(source, asked), enabled: ready });
+  const canAsk = ready || source === "anthropic" || source === "openai";
+  const q = useQuery({ ...modelsQuery(source, asked), enabled: canAsk });
   const from = SOURCE_NAME[source];
-  if (!ready) return <Setting def={def} />;
+  if (!canAsk) return <Setting def={def} />;
   if (q.isPending)
     return (
       <Row label={def.label} find={def.find}>
@@ -58,7 +61,9 @@ export function ModelRow({
   if (q.error instanceof Locked) return <LockedRow label={def.label} find={def.find} said={q.error.message} />;
   const failed = q.data && "error" in q.data ? q.data.error : undefined;
   const error = failed ?? (q.isError ? `nit couldn't ask ${from} for its models.` : undefined);
-  const listed = q.data && "models" in q.data ? q.data.models : [];
+  const answer = q.data && "models" in q.data ? q.data : undefined;
+  const listed = answer?.models ?? [];
+  const fromCatalog = answer?.origin === "models.dev";
   if (error || !listed.length)
     return (
       <>
@@ -83,7 +88,7 @@ export function ModelRow({
   return (
     <Row
       label={def.label}
-      doc={`From ${from}'s own list.`}
+      doc={fromCatalog ? "From the models.dev catalog." : `From ${from}'s own list.`}
       find={def.find}
       configKey={def.configKey}
       changed={value !== own}

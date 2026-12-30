@@ -75,6 +75,11 @@ export type AgentChoiceValue = {
  */
 export type AgentChoices = { choices: Array<AgentChoice> };
 
+/**
+ * The compatible providers Settings can prefill (`/api/ai/providers`).
+ */
+export type AiProviders = { providers: Array<ProviderPreset> };
+
 export type AnsweredFile = {
   path: string;
   provider: string | null;
@@ -909,7 +914,13 @@ export type Model = {
 /**
  * The models a source offers (`/api/ai/models`).
  */
-export type Models = { models: Array<Model> };
+export type Models = {
+  models: Array<Model>;
+  /**
+   * Set to `"models.dev"` when the catalog answered instead of the source's own list.
+   */
+  origin?: string;
+};
 
 /**
  * A request that takes nothing.
@@ -1214,6 +1225,28 @@ export type Problem = {
    * GitHub refused because nit isn't signed in there.
    */
   signedOut?: boolean;
+};
+
+/**
+ * A compatible provider preset from models.dev.
+ */
+export type ProviderPreset = {
+  /**
+   * Its id in models.dev.
+   */
+  id: string;
+  /**
+   * Its display name.
+   */
+  name: string;
+  /**
+   * Its OpenAI-compatible API base URL.
+   */
+  api: string;
+  /**
+   * The environment variables its SDK reads the key from.
+   */
+  env: Array<string>;
 };
 
 /**

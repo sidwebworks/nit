@@ -460,6 +460,13 @@ export const modelsQuery = (source: string, asked: string) =>
     staleTime: 5 * 60_000,
     retry: false,
   });
+/** The server presets from the models.dev catalog, cached by nit's server. */
+export const aiProvidersQuery = queryOptions({
+  queryKey: ["ai", "providers"],
+  queryFn: api.providers,
+  staleTime: 60 * 60_000,
+  retry: false,
+});
 /** The GitHub account at the host of `repo`'s repository (a review's id; your latest review's when null). */
 export const githubAccountQuery = (repo: string | null) =>
   queryOptions({ queryKey: ["github-account", repo ?? ""], queryFn: () => api.githubAccount(repo), ...LOADED });

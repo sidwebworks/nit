@@ -18,6 +18,8 @@ pub(crate) fn declare(types: &mut Declarations) {
         .add::<super::agent::KnownAgent>()
         .add::<super::settings::Asked<super::settings::AgentChoices>>()
         .add::<super::settings::Models>()
+        .add::<super::settings::AiProviders>()
+        .add::<super::settings::ProviderPreset>()
         .add::<super::shape::ReviewMap>()
         .add::<super::intel::IntelStatus>()
         .add::<super::languages::LanguageServers>()

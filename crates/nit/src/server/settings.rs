@@ -90,6 +90,7 @@ pub fn routes<S: Scope>() -> Router<S> {
         )
         .route("/agents/choices", get(agent_choices::<S>))
         .route("/ai/models", get(models::<S>))
+        .route("/ai/providers", get(providers))
         // How AI runs now, or what is missing: the page says it before you ask, not after.
         .route("/ai/runs", get(ai_runs))
         .merge(sign_in_routes())
@@ -288,7 +289,10 @@ pub(super) struct AgentChoices {
 async fn models<S: Scope>(State(s): State<S>, Query(q): Params) -> ApiResult {
     let source = q.get("source").map_or("", String::as_str);
     let asked = nit_ai::jobs::models(s.license(), source).await;
-    agent_answer(asked.map(|models| Models { models }))
+    agent_answer(asked.map(|listing| Models {
+        models: listing.models,
+        origin: listing.origin,
+    }))
 }
 
 /// The models a source offers (`/api/ai/models`).
@@ -296,6 +300,55 @@ async fn models<S: Scope>(State(s): State<S>, Query(q): Params) -> ApiResult {
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub(super) struct Models {
     models: Vec<nit_agents::Model>,
+    /// Set to `"models.dev"` when the catalog answered instead of the source's own list.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    origin: Option<String>,
+}
+
+/// The compatible providers models.dev lists, for Settings to offer as presets.
+async fn providers() -> ApiResult {
+    let asked = nit_ai::jobs::providers()
+        .await
+        .map(|providers| AiProviders {
+            providers: providers.into_iter().map(ProviderPreset::from).collect(),
+        });
+    match asked {
+        Ok(answer) => ok(Asked::Answer(answer)),
+        Err(error) => ok(Asked::<AiProviders>::Failed { error }),
+    }
+}
+
+/// The compatible providers Settings can prefill (`/api/ai/providers`).
+#[derive(Debug, serde::Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub(super) struct AiProviders {
+    providers: Vec<ProviderPreset>,
+}
+
+/// A compatible provider preset from models.dev.
+#[derive(Debug, serde::Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub(super) struct ProviderPreset {
+    /// Its id in models.dev.
+    id: String,
+    /// Its display name.
+    name: String,
+    /// Its OpenAI-compatible API base URL.
+    api: String,
+    /// The environment variables its SDK reads the key from.
+    env: Vec<String>,
+}
+
+impl From<nit_ai::jobs::ProviderPreset> for ProviderPreset {
+    fn from(preset: nit_ai::jobs::ProviderPreset) -> Self {
+        Self {
+            id: preset.id,
+            name: preset.name,
+            api: preset.api,
+            env: preset.env,
+        }
+    }
 }
 
 /// An agent's answer, or why it couldn't give one: the agent's state, not a failed request.
@@ -519,8 +572,31 @@ mod tests {
         };
         let listed = Asked::Answer(Models {
             models: vec![model],
+            origin: None,
         });
         assert_eq!(json!(listed), json!({"models": [{"id": "m", "name": "M"}]}));
+        let listed = Asked::Answer(Models {
+            models: Vec::new(),
+            origin: Some("models.dev".into()),
+        });
+        assert_eq!(json!(listed), json!({"models": [], "origin": "models.dev"}));
+        let presets = Asked::Answer(AiProviders {
+            providers: vec![ProviderPreset {
+                id: "openrouter".into(),
+                name: "OpenRouter".into(),
+                api: "https://openrouter.ai/api/v1".into(),
+                env: vec!["OPENROUTER_API_KEY".into()],
+            }],
+        });
+        assert_eq!(
+            json!(presets),
+            json!({"providers": [{
+                "id": "openrouter",
+                "name": "OpenRouter",
+                "api": "https://openrouter.ai/api/v1",
+                "env": ["OPENROUTER_API_KEY"]
+            }]})
+        );
         let failed = Asked::<Models>::Failed {
             error: "no agent chosen".into(),
         };

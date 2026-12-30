@@ -25,6 +25,7 @@ import type { GitHubAccount, GitHubState, ReviewEvent } from "./github";
 import type {
   AboutNit,
   AgentChoices,
+  AiProviders,
   Asked,
   Bases,
   ConfigListing,
@@ -426,10 +427,17 @@ export const api = {
   agents: () => request<KnownAgent[]>("GET", `${at()}/agents`),
   /**
    * The models Settings can pick from, asked of their source: a provider's own list on the key
-   * saved for it (`anthropic`, `openai`, `compatible`) or the agent itself (`claude`, `codex`).
-   * `error` is why it couldn't be asked, in words for the row.
+   * saved for it (`anthropic`, `openai`, `compatible`) or the agent itself (`claude`, `codex`),
+   * falling back to the models.dev catalog when the source can't answer or no key is saved.
+   * `origin` is `models.dev` when the list came from that catalog. `error` is why it couldn't be
+   * asked, in words for the row.
    */
   models: (source: string) => request<Asked<Models>>("GET", `${at()}/ai/models?${q({ source })}`),
+  /**
+   * The server presets Settings can pick from, from the models.dev catalog. `error` is why the
+   * catalog couldn't be read, in words for the row.
+   */
+  providers: () => request<Asked<AiProviders>>("GET", `${at()}/ai/providers`),
   /**
    * What an ACP agent lets you pick: asked of the agent, which is started for it. Named here, not
    * read from the saved prefs: Settings shows a pick before its save lands.

@@ -41,3 +41,5 @@ Pick it in Settings → AI:
 - Any agent that speaks the Agent Client Protocol, by the command that starts it.
 
 The AI runs on your own plan or key, so nit adds no AI bill.
+
+Provider presets and model lists fall back to the [models.dev](https://models.dev) catalog when no key is saved or the provider can't list its models. A provider's own list and an agent's own list take priority.

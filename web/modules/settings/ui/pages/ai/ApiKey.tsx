@@ -1,12 +1,19 @@
 import { useQuery } from "@tanstack/react-query";
 import { api } from "~/shared/server/api";
-import { aiRunsQuery, claudeAuthQuery, codexAuthQuery, compatibleKeyQuery, queryClient } from "~/shared/server/query";
+import {
+  aiProvidersQuery,
+  aiRunsQuery,
+  claudeAuthQuery,
+  codexAuthQuery,
+  compatibleKeyQuery,
+  queryClient,
+} from "~/shared/server/query";
 import type { AiWay, KeyProvider } from "~/shared/server/wire";
 import { IPreferencesService } from "~/shared/services/preferences-service";
 import { useService } from "~/shared/state/service";
 import { useStore } from "~/shared/state/state";
 import { Select } from "~/ui/Select";
-import { type Auth, keyOwner, PROVIDERS } from "../../../engine";
+import { type Auth, keyOwner } from "../../../engine";
 import { SETTINGS } from "../../../settings-defs";
 import { Row } from "../../controls/layout";
 import { SecretField } from "../../controls/SecretField";
@@ -17,6 +24,15 @@ type OwnKey = Exclude<KeyProvider, "compatible">;
 
 /** A saved or removed key can change what runs AI: the server decides again. */
 const rethink = () => void queryClient.invalidateQueries({ queryKey: aiRunsQuery.queryKey });
+
+/** The two providers named by the catalog, and the way to a server it doesn't list. */
+const OWN_PROVIDERS: { value: KeyProvider; label: string }[] = [
+  { value: "anthropic", label: "Anthropic" },
+  { value: "openai", label: "OpenAI" },
+];
+const CUSTOM = "\u0000custom";
+const RESERVED_PRESETS = new Set(["anthropic", "openai", "compatible"]);
+const normalizedUrl = (url: string) => url.trim().toLowerCase().replace(/\/+$/, "");
 
 /** A provider's own key: how the row names it, and saving it, which also tells the page it's there. */
 const KEYS: Record<
@@ -94,19 +110,38 @@ export function ApiKey({
   const p = useStore((s) => s.prefs);
   const preferences = useService(IPreferencesService);
   const serverKey = useQuery(compatibleKeyQuery).data?.hasKey;
+  const presetsAnswer = useQuery(aiProvidersQuery).data;
+  const presets = (presetsAnswer && "providers" in presetsAnswer ? presetsAnswer.providers : []).filter(
+    (preset) => !RESERVED_PRESETS.has(preset.id),
+  );
+  const options = [
+    ...OWN_PROVIDERS,
+    ...presets.map((preset) => ({ value: preset.id, label: preset.name })),
+    { value: CUSTOM, label: "Another server" },
+  ];
+  const currentUrl = normalizedUrl(p.nitUrl);
+  const matched =
+    provider === "compatible" && currentUrl
+      ? presets.find((preset) => normalizedUrl(preset.api) === currentUrl)
+      : undefined;
+  const value = provider === "compatible" ? (matched?.id ?? CUSTOM) : provider;
+  const choose = (v: string) => {
+    if (v === "anthropic" || v === "openai") {
+      preferences.updatePreferences({ reviewer: "nit", nitProvider: v });
+      return;
+    }
+    const preset = presets.find((candidate) => candidate.id === v);
+    if (preset) preferences.updatePreferences({ reviewer: "nit", nitProvider: "compatible", nitUrl: preset.api });
+    else preferences.updatePreferences({ reviewer: "nit", nitProvider: "compatible", nitUrl: "" });
+  };
   return (
     <>
       <Row
         label="Provider"
-        find="anthropic openai openrouter ollama lm studio compatible api"
+        find={`anthropic openai openrouter ollama lm studio compatible api ${presets.map((preset) => preset.name).join(" ")}`}
         configKey="ai.nit.provider"
       >
-        <Select
-          label="Provider"
-          value={provider}
-          options={PROVIDERS}
-          onChange={(v: string) => preferences.updatePreferences({ reviewer: "nit", nitProvider: v as KeyProvider })}
-        />
+        <Select label="Provider" value={value} options={options} onChange={choose} />
       </Row>
       {provider === "anthropic" || provider === "openai" ? (
         <KeyRow provider={provider} saved={!!(provider === "anthropic" ? claude : codex)?.hasKey} />

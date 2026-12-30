@@ -108,22 +108,38 @@ impl std::fmt::Display for NotStarted {
     }
 }
 
+/// The models Settings → AI can pick from, and where they came from: `None` when the source
+/// listed them itself, or `"models.dev"` when the live list wasn't available and the catalog's
+/// were used.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Listing {
+    pub models: Vec<nit_agents::Model>,
+    pub origin: Option<String>,
+}
+
+/// A compatible provider models.dev lists, for Settings to offer as a preset.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProviderPreset {
+    pub id: String,
+    pub name: String,
+    pub api: String,
+    pub env: Vec<String>,
+}
+
 /// The models Settings → AI can pick from, asked of their source so the list is never nit's own
 /// guess: a provider's API on the key saved for it (`anthropic`, `openai`, `compatible`), or the
 /// agent itself (`claude`, `codex`). Asking an agent starts it, which is AI: the licence is asked
-/// first. A provider's list is a plain request.
+/// first. A provider's list is a plain request; when it can't be had or is empty, models.dev's
+/// catalog is the fallback.
 ///
 /// # Errors
 /// AI is locked, or in words for the page: nothing saved to ask with, the agent isn't installed,
 /// or the source didn't answer.
-pub async fn models(license: &License, source: &str) -> Result<Vec<nit_agents::Model>, NotStarted> {
+pub async fn models(license: &License, source: &str) -> Result<Listing, NotStarted> {
     let driver: Box<dyn AgentDriver> = match source {
         "claude" => Box::new(ClaudeDriver::new()),
         "codex" => Box::new(CodexDriver::new()),
-        provider => {
-            let provider = setup::provider_named(provider)?;
-            return Ok(nit_agents::api::models(&provider, &reqwest::Client::new()).await?);
-        }
+        _ => return provider_models(source).await,
     };
     license.use_ai().map_err(NotStarted::Locked)?;
     let probe = tokio::time::timeout(MODELS_WAIT, driver.probe())
@@ -132,7 +148,82 @@ pub async fn models(license: &License, source: &str) -> Result<Vec<nit_agents::M
     if !probe.installed {
         return Err(format!("{} isn't installed.", driver.name()).into());
     }
-    Ok(probe.models)
+    Ok(Listing {
+        models: probe.models,
+        origin: None,
+    })
+}
+
+async fn provider_models(source: &str) -> Result<Listing, NotStarted> {
+    // Unknown sources keep the error they always had, and never fall back to the catalog.
+    if !matches!(source, "anthropic" | "openai" | "compatible") {
+        setup::provider_named(source)?;
+        return Err(format!("nit knows no provider called {source}.").into());
+    }
+    let live: Result<Vec<nit_agents::Model>, NotStarted> = match setup::provider_named(source) {
+        Ok(provider) => nit_agents::api::models(&provider, &reqwest::Client::new())
+            .await
+            .map_err(NotStarted::from),
+        Err(error) => Err(error.into()),
+    };
+    match live {
+        Ok(models) if !models.is_empty() => Ok(Listing {
+            models,
+            origin: None,
+        }),
+        Ok(empty) => match catalog_models(source).await {
+            Some(models) => Ok(Listing {
+                models,
+                origin: Some("models.dev".into()),
+            }),
+            None => Ok(Listing {
+                models: empty,
+                origin: None,
+            }),
+        },
+        Err(error) => match catalog_models(source).await {
+            Some(models) => Ok(Listing {
+                models,
+                origin: Some("models.dev".into()),
+            }),
+            None => Err(error),
+        },
+    }
+}
+
+/// models.dev's models for a provider source when it lists any.
+async fn catalog_models(source: &str) -> Option<Vec<nit_agents::Model>> {
+    let catalog = nit_agents::models_dev::catalog().await.ok()?;
+    let provider = if source == "compatible" {
+        catalog.provider_by_base(&nit_app::conf::page::prefs_now().nit_url)?
+    } else {
+        catalog.provider(source)?
+    };
+    if provider.models.is_empty() {
+        None
+    } else {
+        Some(provider.models.clone())
+    }
+}
+
+/// The compatible providers models.dev lists, sorted by name, for Settings to offer as presets.
+///
+/// # Errors
+/// In words for the page when models.dev can't be reached and nothing is cached yet.
+pub async fn providers() -> Result<Vec<ProviderPreset>, String> {
+    let catalog = nit_agents::models_dev::catalog().await?;
+    Ok(catalog
+        .presets()
+        .into_iter()
+        .filter_map(|provider| {
+            Some(ProviderPreset {
+                id: provider.id.clone(),
+                name: provider.name.clone(),
+                api: provider.api.clone()?,
+                env: provider.env.clone(),
+            })
+        })
+        .collect())
 }
 
 /// What Settings' other agent lets a session choose, asked of the agent itself, started in

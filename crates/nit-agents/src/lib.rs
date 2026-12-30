@@ -11,6 +11,7 @@ pub mod api;
 pub mod catalog;
 pub mod claude;
 pub mod codex;
+pub mod models_dev;
 mod rpc;
 pub mod transport;
 
