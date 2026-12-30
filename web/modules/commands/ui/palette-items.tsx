@@ -258,7 +258,23 @@ export function findItems(text: string, of: Sources, fresh: boolean): Found {
   };
 }
 
-/** Before anything is typed: the whole of a mode's list, or what you ran last and every command. */
+/** The actions on what is selected, in focus or open, listed first in this order where they can run. */
+const HERE = [
+  "reply",
+  "edit-comment",
+  "apply-suggestion",
+  "accept-proposal",
+  "resolve",
+  "comment",
+  "suggest",
+  "ask",
+  "viewed",
+];
+
+/**
+ * Before anything is typed: the whole of a mode's list, or what acts on what is here, what you
+ * ran last and every command.
+ */
 function itemsBeforeTyping(mode: Mode, line: number | undefined, of: Sources): Item[] {
   if (mode === "symbols") return symbolItems(of);
   if (mode === "commands") return actionItems(of);
@@ -271,11 +287,15 @@ function itemsBeforeTyping(mode: Mode, line: number | undefined, of: Sources): I
   }
   const actions = actionItems(of);
   const known = new Map([...files, ...actions].map((it) => [it.id, it]));
+  const here = HERE.flatMap((id) => {
+    const it = known.get(id);
+    return it ? [{ ...it, id: `here:${id}`, group: "Here", remember: id }] : [];
+  });
   const recents = recent(of.kept).flatMap((id) => {
     const it = known.get(id) ?? (id.startsWith("open:") ? repositoryItem(id.slice(5), line, of) : null);
     return it ? [{ ...it, id: `recent:${it.id}`, group: "Recent", remember: it.id }] : [];
   });
-  return [...recents, ...actions];
+  return [...here, ...recents, ...actions];
 }
 
 /** What matches by name of what is here already: changed files, commands, this file's symbols. */
