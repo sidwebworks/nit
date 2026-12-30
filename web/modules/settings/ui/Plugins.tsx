@@ -182,7 +182,7 @@ export function Plugins() {
         </Section>
       ) : (
         <>
-          <div data-row className="mb-4 pb-1">
+          <div data-row className="mt-6 mb-5 pb-1">
             <BaseTabs.Root value={tab} onValueChange={(value) => setTab(value as "all" | PluginKind)}>
               <BaseTabs.List
                 aria-label="Plugin types"
