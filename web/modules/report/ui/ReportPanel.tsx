@@ -59,7 +59,7 @@ function ReportForm({ about }: { about: Problem | null }) {
             facts={facts}
             more={[
               ...(problem?.stack ? [{ name: "Where it broke", text: withoutHome(problem.stack) }] : []),
-              ...(lines ? [{ name: "nit's log", text: withoutHome(lines) }] : []),
+              ...(lines ? [{ name: "nit's log", text: withoutHome(lines), log: true }] : []),
             ]}
           />
         </section>

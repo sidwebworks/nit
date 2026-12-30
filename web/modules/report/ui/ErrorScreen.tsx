@@ -6,6 +6,7 @@ import { setState } from "~/shared/state/state";
 import { Button, IconButton } from "~/ui/Button";
 import { EmptyState } from "~/ui/EmptyState";
 import { Check, Copy, Plugs, WarningCircle } from "~/ui/icons";
+import { LogViewer } from "~/ui/LogViewer";
 import { Disclosure, Waiting } from "~/ui/marks";
 import { asSentence, detailsText, factsOf, problemOf, systemHere, withoutHome } from "../report";
 
@@ -116,9 +117,10 @@ export function Facts({
   more,
 }: {
   facts: [name: string, value: string][];
-  /** Where the page broke, or nit's log: as written, scrolled in place. */
-  more: { name: string; text: string }[];
+  /** Where the page broke, or nit's log: as written, scrolled in place; a log gets the terminal. */
+  more: { name: string; text: string; log?: boolean }[];
 }) {
+  const clipboard = useService(IClipboardService);
   return (
     <div className="font-mono text-caption">
       <dl className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-y-1 px-3 py-2.5">
@@ -129,11 +131,24 @@ export function Facts({
           </div>
         ))}
       </dl>
-      {more.map(({ name, text }) => (
-        <section key={name} aria-label={name} className="shadow-hairline-t">
-          <pre className="max-h-44 scrolls px-3 py-2.5 whitespace-pre text-ink-3 select-text">{text}</pre>
-        </section>
-      ))}
+      {more.map(({ name, text, log }) =>
+        log ? (
+          <section key={name} aria-label={name} className="px-3 py-2 shadow-hairline-t">
+            <LogViewer
+              lines={text.split("\n")}
+              status="done"
+              title={name}
+              emptyLabel="The log is empty."
+              className="h-44"
+              copy={(text) => clipboard.write(text)}
+            />
+          </section>
+        ) : (
+          <section key={name} aria-label={name} className="shadow-hairline-t">
+            <pre className="max-h-44 scrolls px-3 py-2.5 whitespace-pre text-ink-3 select-text">{text}</pre>
+          </section>
+        ),
+      )}
     </div>
   );
 }

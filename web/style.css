@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @import "@fontsource-variable/inter";
+@import "@wterm/react/css";
 @import "./styles/tokens.css";
 @import "./styles/base.css";
 @import "./styles/code.css";
@@ -8,6 +9,7 @@
 @import "./styles/overlays.css";
 @import "./styles/motion.css";
 @import "./styles/settings.css";
+@import "./styles/log.css";
 
 /* As base.css has it: a focus only shows on what the keyboard brought it to. */
 @custom-variant focus-visible (&:is([data-keys] *):focus-visible);

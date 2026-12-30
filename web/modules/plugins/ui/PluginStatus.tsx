@@ -2,14 +2,14 @@ import { Popover } from "@base-ui/react/popover";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { clockOf, timeOfDay } from "~/shared/lib/date";
-import { counted } from "~/shared/lib/words";
 import type { PluginRun } from "~/shared/server/answers";
 import type { PluginLogLine } from "~/shared/server/nit";
 import { IClipboardService } from "~/shared/services/notification-service";
 import { useService } from "~/shared/state/service";
 import { useStore } from "~/shared/state/state";
 import { Button, IconButton } from "~/ui/Button";
-import { Check, Copy, Terminal, WarningCircle, Xmark } from "~/ui/icons";
+import { WarningCircle, Xmark } from "~/ui/icons";
+import { LogViewer } from "~/ui/LogViewer";
 import { Spinner, statusItem, useAfter } from "~/ui/marks";
 import { PopupActions, PopupDetail, PopupTitle, StatusPopup } from "~/ui/StatusPopover";
 import { faultCopy, IPluginsService } from "../plugins-service";
@@ -68,7 +68,7 @@ function Fault({ run }: { run: PluginRun }) {
             <Xmark width={14} height={14} />
           </IconButton>
         </div>
-        {showLog ? <PluginLog plugin={run.plugin} /> : null}
+        {showLog ? <PluginLog plugin={run.plugin} compact /> : null}
         <PopupActions>
           {fixes.includes("log") && !showLog ? (
             <Button tone="ghost" onClick={() => setShowLog(true)}>
@@ -98,11 +98,19 @@ function Fault({ run }: { run: PluginRun }) {
   );
 }
 
-/** The plugin's last lines, newest last: here and in its drawer in Settings. Copy takes them all. */
-export function PluginLog({ plugin, review }: { plugin: string; review?: string | null }) {
+/** A plugin's log, in the shared terminal: here and in its drawer in Settings. */
+export function PluginLog({
+  plugin,
+  review,
+  compact = false,
+}: {
+  plugin: string;
+  review?: string | null;
+  /** In a popover: shorter, and without the larger view. */
+  compact?: boolean;
+}) {
   const plugins = useService(IPluginsService);
   const clipboard = useService(IClipboardService);
-  const [copied, setCopied] = useState(false);
   const { data: lines, error } = useQuery({
     queryKey: ["plugin-log", plugin],
     queryFn: () => plugins.log(plugin, review),
@@ -110,53 +118,30 @@ export function PluginLog({ plugin, review }: { plugin: string; review?: string 
   });
   if (error) return <p className="mt-2 text-caption text-ink-3">The log couldn't be read: {error.message}</p>;
   if (!lines) return <Spinner className="mt-2 size-3" />;
-  const shown = lines.slice(-LOG_LINES);
   return (
-    <div className="mt-2 overflow-hidden rounded-card bg-inset inset-ring inset-ring-line-soft">
-      <div className="flex h-8 items-center gap-2 pr-1 pl-3 shadow-hairline-b">
-        <Terminal aria-hidden width={14} height={14} className="shrink-0 text-ink-3" />
-        <span className="flex-1 text-caption text-ink-2">
-          {lines.length ? `Last ${counted(shown.length, "line")}` : "Nothing yet"}
-        </span>
-        {lines.length ? (
-          <IconButton
-            label={copied ? "Copied" : "Copy the log"}
-            size="sm"
-            side="top"
-            onClick={async () => setCopied(await clipboard.write(lines.map(line).join("\n")))}
-          >
-            {copied ? <Check width={14} height={14} /> : <Copy width={14} height={14} />}
-          </IconButton>
-        ) : null}
-      </div>
-      {lines.length ? (
-        <ol className="max-h-56 overflow-auto overscroll-none py-1 font-mono text-micro leading-5">
-          {shown.map((l, i) => (
-            // The parts are spaced in the text too, so a line reads and copies as one.
-            <li
-              key={`${i}:${l.at}`}
-              className={`flex gap-2.5 border-l-2 py-px pr-3 pl-2.5 hover:bg-hover ${LEVELS[l.level].edge}`}
-            >
-              <time className="shrink-0 text-ink-3 tabular-nums">{clockOf(l.at)}</time>{" "}
-              <span className={`w-10 shrink-0 ${LEVELS[l.level].ink}`}>{l.level}</span>{" "}
-              {l.command ? <span className="shrink-0 text-ink-3">{l.command}</span> : null}{" "}
-              <span className="min-w-0 flex-1 wrap-anywhere text-ink-2">{l.text}</span>
-            </li>
-          ))}
-        </ol>
-      ) : (
-        <p className="px-3 py-3 text-caption text-pretty text-ink-3">What its commands write shows here as they run.</p>
-      )}
-    </div>
+    <LogViewer
+      lines={lines.map(pluginLogLine)}
+      status="done"
+      title={`${plugin} log`}
+      emptyLabel="What its commands write shows here as they run."
+      expandable={!compact}
+      className={compact ? "mt-2 h-40" : "mt-2 h-56"}
+      copy={(text) => clipboard.write(text)}
+    />
   );
 }
 
-const LOG_LINES = 20;
-/** Each level's colour, on its word and the line's edge: what is wrong stands out, chatter doesn't. */
-const LEVELS: Record<PluginLogLine["level"], { ink: string; edge: string }> = {
-  debug: { ink: "text-ink-3", edge: "border-transparent" },
-  info: { ink: "text-blue-ink", edge: "border-transparent" },
-  warn: { ink: "text-orange-ink", edge: "border-orange" },
-  error: { ink: "text-red-ink", edge: "border-red" },
+/** Each level's colour in the terminal: what is wrong stands out, chatter stays quiet. */
+const LEVEL_COLOR: Record<PluginLogLine["level"], string> = {
+  debug: "90",
+  info: "34",
+  warn: "33",
+  error: "31",
 };
-const line = (l: PluginLogLine) => `${clockOf(l.at)} ${l.level} ${l.command ?? ""} ${l.text}`.replace(/ {2,}/g, " ");
+const RESET = "\x1b[0m";
+const pluginLogLine = (l: PluginLogLine) => {
+  const time = `\x1b[90m${clockOf(l.at)}${RESET}`;
+  const level = `\x1b[${LEVEL_COLOR[l.level]}m${l.level.padEnd(5)}${RESET}`;
+  const command = l.command ? ` \x1b[36m${l.command}${RESET}` : "";
+  return `${time} ${level}${command} ${l.text}`;
+};

@@ -1,0 +1,34 @@
+/* Logs in a terminal (ui/LogViewer.tsx): wterm with nit's surfaces, type and semantic colours.
+   Doubled class so it outranks wterm's defaults whatever order the sheets load in. */
+.nit-log.nit-log {
+  --term-bg: transparent;
+  --term-fg: var(--ink-2);
+  --term-cursor: var(--ink-3);
+  --term-color-0: var(--page);
+  --term-color-1: var(--red);
+  --term-color-2: var(--green);
+  --term-color-3: var(--orange);
+  --term-color-4: var(--blue);
+  --term-color-5: var(--accent);
+  --term-color-6: var(--accent-ink);
+  --term-color-7: var(--ink);
+  --term-color-8: var(--ink-3);
+  --term-color-9: var(--red);
+  --term-color-10: var(--green);
+  --term-color-11: var(--orange);
+  --term-color-12: var(--blue);
+  --term-color-13: var(--accent);
+  --term-color-14: var(--accent-ink);
+  --term-color-15: var(--ink);
+  --term-search-match: var(--accent-tint);
+  --term-search-active: color-mix(in oklch, var(--accent) 40%, transparent);
+  --term-search-border: var(--accent);
+  --term-selection-bg: var(--blue-tint);
+  --term-font-family: var(--font-mono);
+  --term-font-size: 12px;
+  --term-line-height: 18px;
+  --term-row-height: 18px;
+  padding: 8px 10px 10px;
+  border-radius: 0;
+  box-shadow: none;
+}

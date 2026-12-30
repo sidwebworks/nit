@@ -30,6 +30,7 @@ test("an error keeps its details shut until asked, and a report of it opens GitH
   expect(await field("log")).not.toContain("\nLog\n");
   await report.getByRole("switch", { name: "Add nit's recent log" }).click();
   await expect.poll(() => field("log")).toContain("\nLog\n");
+  await expect(report.getByRole("group", { name: "nit's log" })).toBeVisible();
 });
 
 test("a problem with no error is reported from the list's own menu", async ({ shop, nit, page }) => {
