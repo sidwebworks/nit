@@ -848,6 +848,32 @@ async fn core_scanner_args_resolve_from_options_and_the_checkout() {
 }
 
 #[test]
+fn bundled_plugins_are_listed_apart_named_by_what_they_add() {
+    let dir = tempfile::tempdir().unwrap();
+    let plugins = Plugins::new(dir.path().to_path_buf(), Limits::default(), |_| {}, |_| {});
+    assert_eq!(plugins.list(), []);
+    let core = plugins.core_plugins();
+    let named: Vec<(&str, &str)> = core
+        .iter()
+        .map(|p| (p.name.as_str(), p.label.as_str()))
+        .collect();
+    assert_eq!(
+        named,
+        [
+            ("trivy", "Trivy"),
+            ("semgrep", "Semgrep"),
+            ("osv-scanner", "OSV-Scanner"),
+            ("gitleaks", "Gitleaks"),
+            ("grype", "Grype"),
+            ("snyk", "Snyk"),
+            ("github", "GitHub"),
+        ]
+    );
+    assert!(core.iter().all(|p| p.core && p.state == PluginState::On));
+    assert_eq!(plugins.log_of("github"), Some(vec![]));
+}
+
+#[test]
 fn bundled_github_forge_declares_its_contract() {
     let dir = tempfile::tempdir().unwrap();
     let plugins = Plugins::new(dir.path().to_path_buf(), Limits::default(), |_| {}, |_| {});

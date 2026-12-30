@@ -1,26 +1,44 @@
+import { Tabs as BaseTabs } from "@base-ui/react/tabs";
 import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, use, useState } from "react";
+import githubLogo from "~/assets/plugins/github.svg";
+import gitleaksLogo from "~/assets/plugins/gitleaks.png";
+import grypeLogo from "~/assets/plugins/grype.svg";
+import osvScannerLogo from "~/assets/plugins/osv-scanner.svg";
+import semgrepLogo from "~/assets/plugins/semgrep.svg";
+import snykLogo from "~/assets/plugins/snyk.svg";
+import trivyLogo from "~/assets/plugins/trivy.svg";
 import { CodeBlock } from "~/modules/highlight/ui/CodeBlock";
 import { CodeFrame } from "~/modules/markdown/ui/CodeFrame";
 import { IPluginsService } from "~/modules/plugins/plugins-service";
 import { PluginLog } from "~/modules/plugins/ui/PluginStatus";
+import { ISecurityService } from "~/modules/security/security-service";
 import { timeOfDay } from "~/shared/lib/date";
 import { reasonOf } from "~/shared/server/answers";
 import { api, pageReview } from "~/shared/server/api";
-import type { PluginCommand, PluginInfo } from "~/shared/server/nit";
-import { pluginsQuery, queryClient } from "~/shared/server/query";
+import type { PluginCommand, PluginInfo, PluginKind, ScannerSetting } from "~/shared/server/nit";
+import { pluginsQuery, queryClient, securityScannersQuery } from "~/shared/server/query";
 import { useService } from "~/shared/state/service";
-import { setState } from "~/shared/state/state";
-import { Button } from "~/ui/Button";
+import { getState, setState } from "~/shared/state/state";
+import { Button, buttonLook } from "~/ui/Button";
 import { EmptyLine } from "~/ui/EmptyState";
-import { AppWindow, Page as FileIcon, FolderOpen, GitPullRequest, PuzzlePiece, WarningCircle } from "~/ui/icons";
+import {
+  AppWindow,
+  Page as FileIcon,
+  FolderOpen,
+  GitPullRequest,
+  OpenNewWindow,
+  PuzzlePiece,
+  WarningCircle,
+} from "~/ui/icons";
 import { SidePanel, SidePanelActions, SidePanelBody } from "~/ui/SidePanel";
 import { Kbd, Tooltip } from "~/ui/Tooltip";
 import { useWork } from "~/ui/use-work";
-import { Unread } from "./controls/CheckAgain";
+import { CheckAgain, Unread } from "./controls/CheckAgain";
 import { Find, Page, Pending, Section, useSettingsRepo } from "./controls/layout";
 import { SavedSwitch } from "./controls/Setting";
 import { ABOVE, AddTile, type Health, HealthLine, TILE, TILE_OPEN, TileGrid } from "./controls/tiles";
+import { CopyCommand } from "./pages/Mcp";
 
 /** Opens a plugin in its drawer over Plugins; null closes it. */
 export const openPlugin = (name: string | null) => setState({ settingsPage: "plugins", settingsDrawer: name });
@@ -29,6 +47,32 @@ export const openPlugin = (name: string | null) => setState({ settingsPage: "plu
 const NO_REVIEW = "Run nit in a repository to see your plugins.";
 
 const commandsOf = (n: number) => `${n} command${n === 1 ? "" : "s"}`;
+
+/** The real marks of the bundled plugins, on a light tile so each reads in either theme. */
+const CORE_LOGOS: Record<string, string> = {
+  trivy: trivyLogo,
+  semgrep: semgrepLogo,
+  "osv-scanner": osvScannerLogo,
+  gitleaks: gitleaksLogo,
+  grype: grypeLogo,
+  snyk: snykLogo,
+  github: githubLogo,
+};
+
+const KIND_LABEL: Record<PluginKind, string> = {
+  command: "Commands",
+  check: "Checks",
+  forge: "Forge",
+  scanner: "Scanner",
+};
+
+const KIND_TABS: { value: "all" | PluginKind; label: string }[] = [
+  { value: "all", label: "All" },
+  { value: "scanner", label: "Scanners" },
+  { value: "forge", label: "Forges" },
+  { value: "command", label: "Commands" },
+  { value: "check", label: "Checks" },
+];
 
 /** The smallest plugin.lua there is, for the empty page. */
 const EXAMPLE = `local nit = require("nit")
@@ -66,6 +110,28 @@ function useSwitch(plugin: PluginInfo) {
   };
 }
 
+/**
+ * A bundled plugin's scanner, as Security lists it: whether it is installed and on, its switch and
+ * how to install it. None for one of yours, or a bundled plugin that adds no scanner.
+ */
+function useScanner(plugin: PluginInfo): ScannerSetting | undefined {
+  const { review } = useSettingsRepo();
+  const listed = useQuery(securityScannersQuery(review)).data?.scanners;
+  return plugin.core ? listed?.find((s) => s.source === "nit" && s.id === plugin.name) : undefined;
+}
+
+/** Turns a bundled scanner on or off (`security.<id>.on`); a review's scan starts again with it. */
+function useScannerSwitch(scanner: ScannerSetting | undefined) {
+  const { review } = useSettingsRepo();
+  const security = useService(ISecurityService);
+  return async (on: boolean) => {
+    if (!scanner?.key) return;
+    await api.setConfig(scanner.key, on);
+    await queryClient.invalidateQueries({ queryKey: securityScannersQuery(review).queryKey });
+    if (getState().security) void security.load();
+  };
+}
+
 /** The plugins folder in your file manager, made first when there's none. */
 function OpenFolder({ tone = "secondary" }: { tone?: "primary" | "secondary" }) {
   const { review } = useSettingsRepo();
@@ -85,10 +151,21 @@ function OpenFolder({ tone = "secondary" }: { tone?: "primary" | "secondary" }) 
 export function Plugins() {
   const { review } = useSettingsRepo();
   const q = useQuery(pluginsQuery(review));
+  const scanners = useQuery(securityScannersQuery(review));
   const query = use(Find);
-  const plugins = [...(q.data?.plugins ?? [])].sort((a, b) => a.label.localeCompare(b.label));
+  const [tab, setTab] = useState<"all" | PluginKind>("all");
+  const listed = q.data?.plugins ?? [];
+  const matches = (plugin: PluginInfo) => tab === "all" || plugin.kinds.includes(tab);
+  const shown = listed.filter(matches);
+  // Yours by name, then those bundled with nit in their own order.
+  const yours = shown.filter((p) => !p.core).sort((a, b) => a.label.localeCompare(b.label));
+  const core = shown.filter((p) => p.core);
+  const countOf = (kind: "all" | PluginKind) =>
+    kind === "all" ? listed.length : listed.filter((p) => p.kinds.includes(kind)).length;
+  const tabLabel = KIND_TABS.find((t) => t.value === tab)?.label ?? "All";
+  const check = <CheckAgain onCheck={() => Promise.all([q.refetch(), scanners.refetch()])} />;
   return (
-    <Page title="Plugins" about="Commands of your own, in the palette and on your keys.">
+    <Page title="Plugins" about="Commands, scanners and integrations: yours, and those bundled with nit, marked core.">
       {review === null ? (
         <Section>
           <div data-row={query ? undefined : ""}>
@@ -103,26 +180,66 @@ export function Plugins() {
         <Section>
           <Pending labels={["Plugins"]} />
         </Section>
-      ) : plugins.length ? (
-        <Section>
-          <TileGrid most={2}>
-            {plugins.map((p) => (
-              <PluginCard key={p.name} plugin={p} />
-            ))}
-            <AddTile
-              label="Add a plugin"
-              hint="A folder with a plugin.lua, in the plugins folder"
-              onClick={() => void api.openPluginsFolder(review)}
-            />
-          </TileGrid>
-        </Section>
       ) : (
-        <Section>
-          {/* A search finds the plugins you have, not the lack of them. */}
-          <div data-row={query ? undefined : ""}>
-            <NoPlugins />
+        <>
+          <div data-row className="mb-4 pb-1">
+            <BaseTabs.Root value={tab} onValueChange={(value) => setTab(value as "all" | PluginKind)}>
+              <BaseTabs.List
+                aria-label="Plugin types"
+                className="flex flex-wrap items-center gap-1 rounded-control bg-inset/60 p-0.5"
+              >
+                {KIND_TABS.map((t) => (
+                  <BaseTabs.Tab
+                    key={t.value}
+                    value={t.value}
+                    className="flex h-7 items-center gap-1.5 rounded-control px-2.5 text-caption font-medium text-ink-3 outline-none hover:text-ink data-active:bg-surface data-active:text-ink data-active:shadow-raised"
+                  >
+                    {t.label}
+                    <span className="text-micro tabular-nums opacity-70">{countOf(t.value)}</span>
+                  </BaseTabs.Tab>
+                ))}
+              </BaseTabs.List>
+            </BaseTabs.Root>
           </div>
-        </Section>
+          {tab === "all" && !yours.length ? (
+            <Section>
+              {/* A search finds the plugins you have, not the lack of them. */}
+              <div data-row={query ? undefined : ""}>
+                <NoPlugins />
+              </div>
+            </Section>
+          ) : null}
+          {yours.length ? (
+            <Section action={check}>
+              <TileGrid most={2}>
+                {[...yours, ...core].map((p) => (
+                  <PluginCard key={p.name} plugin={p} />
+                ))}
+                {tab === "all" ? (
+                  <AddTile
+                    label="Add a plugin"
+                    hint="A folder with a plugin.lua, in the plugins folder"
+                    onClick={() => void api.openPluginsFolder(review)}
+                  />
+                ) : null}
+              </TileGrid>
+            </Section>
+          ) : core.length ? (
+            <Section title="Core" about="Bundled with nit" action={check}>
+              <TileGrid most={2}>
+                {core.map((p) => (
+                  <PluginCard key={p.name} plugin={p} />
+                ))}
+              </TileGrid>
+            </Section>
+          ) : tab !== "all" ? (
+            <Section>
+              <div data-row>
+                <EmptyLine>No {tabLabel.toLowerCase()} yet.</EmptyLine>
+              </div>
+            </Section>
+          ) : null}
+        </>
       )}
     </Page>
   );
@@ -154,8 +271,21 @@ function NoPlugins() {
   );
 }
 
-/** A plugin's initial on its own tint, so rows tell apart at a glance; red when it can't be read. */
+/** A plugin's logo, or its initial on its own tint when it has none; red when it can't be read. */
 function PluginMark({ plugin, size }: { plugin: PluginInfo; size: "row" | "drawer" }) {
+  const logo = plugin.core ? CORE_LOGOS[plugin.name] : undefined;
+  const tile = size === "row" ? "size-8" : "size-10";
+  if (logo)
+    return (
+      <span
+        aria-hidden
+        className={`flex shrink-0 items-center justify-center rounded-control bg-white ring-1 ring-black/5 ${tile} ${
+          size === "row" ? "p-1.5" : "p-2"
+        } ${plugin.state === "disabled" ? "opacity-55" : ""}`}
+      >
+        <img src={logo} alt="" className="size-full object-contain" />
+      </span>
+    );
   // Its name picks one of eight hues round the theme's accent, the same every time.
   const hue = [...plugin.name].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % 8;
   const tinted = plugin.state === "on" || plugin.state === "off";
@@ -169,8 +299,8 @@ function PluginMark({ plugin, size }: { plugin: PluginInfo; size: "row" | "drawe
     <span
       aria-hidden
       style={style}
-      className={`flex shrink-0 items-center justify-center rounded-control font-semibold ${
-        size === "row" ? "size-8 text-body" : "size-10 text-title"
+      className={`flex shrink-0 items-center justify-center rounded-control font-semibold ${tile} ${
+        size === "row" ? "text-body" : "text-title"
       } ${tinted ? "" : plugin.state === "broken" ? "bg-red-tint text-red-ink" : "bg-inset text-ink-3"}`}
     >
       {(plugin.label[0] ?? "?").toUpperCase()}
@@ -181,15 +311,16 @@ function PluginMark({ plugin, size }: { plugin: PluginInfo; size: "row" | "drawe
 /** The line plugin.lua's error is on: `notes/plugin.lua:2: …` is on 2. */
 const errorLine = (error: string | null) => error?.match(/plugin\.lua:(\d+):/)?.[1] ?? null;
 
-/** How a plugin is doing, in a dot and a few words. */
-function healthOf(plugin: PluginInfo): { health: Health; says: string } {
+/** How a plugin is doing, in a dot and a few words; a bundled scanner, by its program too. */
+function healthOf(plugin: PluginInfo, scanner?: ScannerSetting): { health: Health; says: string } {
   if (plugin.state === "broken") {
     const line = errorLine(plugin.error);
     return { health: "bad", says: line ? `Can't be read, line ${line}` : "Can't be read" };
   }
   if (plugin.state === "off")
     return { health: "warn", says: `Stopped by nit${plugin.offAt ? ` at ${timeOfDay(plugin.offAt)}` : ""}` };
-  if (plugin.state === "disabled") return { health: "idle", says: "Off" };
+  if (scanner && !scanner.installed) return { health: "idle", says: "Not installed" };
+  if (plugin.state === "disabled" || scanner?.on === false) return { health: "idle", says: "Off" };
   return { health: "ok", says: "On" };
 }
 
@@ -201,9 +332,11 @@ function healthOf(plugin: PluginInfo): { health: Health; says: string } {
 function PluginCard({ plugin }: { plugin: PluginInfo }) {
   const query = use(Find);
   const flip = useSwitch(plugin);
-  const words = `plugins ${plugin.label} ${plugin.name} ${plugin.description} ${plugin.commands.map((c) => c.title).join(" ")}`;
+  const scanner = useScanner(plugin);
+  const flipScanner = useScannerSwitch(scanner);
+  const words = `plugins ${plugin.core ? "core" : ""} ${plugin.kinds.join(" ")} ${plugin.label} ${plugin.name} ${plugin.description} ${plugin.commands.map((c) => c.title).join(" ")}`;
   if (query && !words.toLowerCase().includes(query)) return null;
-  const { health, says } = healthOf(plugin);
+  const { health, says } = healthOf(plugin, scanner);
   const keyed = plugin.commands.filter((c) => c.keys.length).slice(0, 2);
   return (
     <div data-row className={`${TILE} px-3.5 pt-3 pb-2.5`}>
@@ -215,10 +348,17 @@ function PluginCard({ plugin }: { plugin: PluginInfo }) {
             data-tile-open
             onClick={() => openPlugin(plugin.name)}
             aria-label={`${plugin.label} details`}
-            className={`${TILE_OPEN} flex items-baseline gap-2`}
+            className={`${TILE_OPEN} flex flex-wrap items-baseline gap-x-2 gap-y-1`}
           >
             <span className="truncate text-body font-medium text-ink">{plugin.label}</span>
-            {plugin.version ? <span className="shrink-0 font-mono text-micro text-ink-3">{plugin.version}</span> : null}
+            {plugin.kinds.map((kind) => (
+              <span key={kind} className="shrink-0 rounded-chip bg-inset px-1.5 text-micro leading-5 text-ink-2">
+                {KIND_LABEL[kind]}
+              </span>
+            ))}
+            {!plugin.core && plugin.version ? (
+              <span className="shrink-0 font-mono text-micro text-ink-3">{plugin.version}</span>
+            ) : null}
           </button>
           {plugin.state === "broken" ? (
             <p className="mt-0.5 line-clamp-2 min-h-[2lh] font-mono text-micro leading-[18px] text-red-ink wrap-anywhere">
@@ -230,14 +370,23 @@ function PluginCard({ plugin }: { plugin: PluginInfo }) {
             </p>
           )}
         </div>
-        <span className={`${ABOVE} -mt-0.5 shrink-0`}>
-          <SavedSwitch label={`${plugin.label} plugin`} on={plugin.state !== "disabled"} save={flip} />
-        </span>
+        {/* A bundled plugin's switch is its scanner's, once installed; GitHub's has none. */}
+        {plugin.core ? (
+          scanner?.installed && scanner.key ? (
+            <span className={`${ABOVE} -mt-0.5 shrink-0`}>
+              <SavedSwitch label={`${plugin.label} plugin`} on={scanner.on} save={flipScanner} />
+            </span>
+          ) : null
+        ) : (
+          <span className={`${ABOVE} -mt-0.5 shrink-0`}>
+            <SavedSwitch label={`${plugin.label} plugin`} on={plugin.state !== "disabled"} save={flip} />
+          </span>
+        )}
       </div>
       <div className="mt-2.5 flex h-6 items-center gap-2 border-t border-line-soft pt-2.5">
         <HealthLine health={health}>{says}</HealthLine>
         <span className="ml-auto flex min-w-0 items-center gap-2 text-caption text-ink-3">
-          {plugin.state === "broken" ? null : (
+          {plugin.state === "broken" || (plugin.core && !plugin.commands.length) ? null : (
             <>
               {keyed.map((c) => (
                 <Tooltip key={c.id} label={c.title} side="top">
@@ -249,6 +398,9 @@ function PluginCard({ plugin }: { plugin: PluginInfo }) {
               <span className="shrink-0 tabular-nums">{commandsOf(plugin.commands.length)}</span>
             </>
           )}
+          {plugin.core ? (
+            <span className="shrink-0 rounded-chip bg-inset px-1.5 text-micro leading-5 text-ink-2">core</span>
+          ) : null}
         </span>
       </div>
     </div>
@@ -295,7 +447,8 @@ export function PluginDrawer({ name }: { name: string | null }) {
 
 function PluginBody({ plugin }: { plugin: PluginInfo }) {
   const { review } = useSettingsRepo();
-  const { health, says } = healthOf(plugin);
+  const scanner = useScanner(plugin);
+  const { health, says } = healthOf(plugin, scanner);
   return (
     <>
       <div className="flex items-start gap-3.5">
@@ -306,16 +459,24 @@ function PluginBody({ plugin }: { plugin: PluginInfo }) {
               ? "Its commands are unknown until its plugin.lua reads cleanly."
               : plugin.description || "It has no description."}
           </p>
-          <div className="mt-1.5 flex items-center gap-3">
+          <div className="mt-1.5 flex flex-wrap items-center gap-2">
             <HealthLine health={health}>{says}</HealthLine>
-            {plugin.state === "broken" ? null : (
+            {plugin.kinds.map((kind) => (
+              <span key={kind} className="rounded-chip bg-inset px-1.5 text-micro leading-5 text-ink-2">
+                {KIND_LABEL[kind]}
+              </span>
+            ))}
+            {plugin.core ? (
+              <span className="rounded-chip bg-inset px-1.5 text-micro leading-5 text-ink-2">core</span>
+            ) : plugin.state === "broken" ? null : (
               <span className="text-caption text-ink-3 tabular-nums">{commandsOf(plugin.commands.length)}</span>
             )}
           </div>
         </div>
       </div>
       <Notice plugin={plugin} />
-      {plugin.state === "broken" ? null : (
+      {scanner && !scanner.installed ? <Install scanner={scanner} /> : null}
+      {plugin.state === "broken" || (plugin.core && !plugin.commands.length) ? null : (
         <Section title="Commands" about="As the palette lists them. Change their keys in Keyboard shortcuts.">
           {plugin.commands.length ? (
             <ul data-row className="overflow-hidden rounded-card bg-surface py-1 inset-ring inset-ring-line-soft">
@@ -350,6 +511,38 @@ function PluginBody({ plugin }: { plugin: PluginInfo }) {
         </Section>
       )}
     </>
+  );
+}
+
+/** A bundled scanner that isn't installed: the command that installs it, and its guide. */
+function Install({ scanner: s }: { scanner: ScannerSetting }) {
+  return (
+    <Section
+      title="Install"
+      about={
+        s.install
+          ? "Not installed. Run this, then check again."
+          : s.link
+            ? "Not installed. Its guide says how."
+            : "Its command isn't on your PATH."
+      }
+    >
+      <div data-row className="flex items-center gap-1">
+        {s.install ? <CopyCommand command={s.install} /> : null}
+        {s.link ? (
+          <a
+            href={s.link}
+            target="_blank"
+            rel="noreferrer"
+            aria-label={`${s.name}'s install guide`}
+            className={buttonLook("ghost", "sm")}
+          >
+            {s.install ? null : "Install guide"}
+            <OpenNewWindow width={12} height={12} />
+          </a>
+        ) : null}
+      </div>
+    </Section>
   );
 }
 
@@ -440,14 +633,19 @@ function DrawerActions({ plugin }: { plugin: PluginInfo }) {
   const { review } = useSettingsRepo();
   const reread = useReread();
   const flip = useSwitch(plugin);
+  const scanner = useScanner(plugin);
+  const flipScanner = useScannerSwitch(scanner);
   const work = useWork();
   const back: Record<Exclude<PluginInfo["state"], "on">, { label: string; run: () => Promise<unknown> }> = {
     disabled: { label: "Turn on", run: () => flip(true) },
     off: { label: "Turn back on", run: () => plugins.turnOn(plugin.name, review).then(reread) },
     broken: { label: "Check again", run: reread },
   };
-  const way = plugin.state === "on" ? null : back[plugin.state];
+  const scannerOff = scanner?.installed && !scanner.on ? { label: "Turn on", run: () => flipScanner(true) } : null;
+  const way = plugin.state === "on" ? scannerOff : back[plugin.state];
   const open = (run: () => Promise<unknown>) => work.start(run);
+  // A bundled plugin has no folder or file of yours to open.
+  if (plugin.core && !way) return null;
   return (
     <SidePanelActions>
       {work.error ? (
@@ -455,18 +653,22 @@ function DrawerActions({ plugin }: { plugin: PluginInfo }) {
           {reasonOf(work.error)}
         </span>
       ) : null}
-      <Button size="sm" tone="ghost" onClick={() => open(() => api.openPluginFolder(plugin.name, review))}>
-        <FolderOpen width={14} height={14} />
-        Reveal folder
-      </Button>
-      <Button
-        size="sm"
-        tone={way ? "secondary" : "primary"}
-        onClick={() => open(() => api.openPluginSource(plugin.name, review))}
-      >
-        <FileIcon width={14} height={14} />
-        Open plugin.lua
-      </Button>
+      {plugin.core ? null : (
+        <>
+          <Button size="sm" tone="ghost" onClick={() => open(() => api.openPluginFolder(plugin.name, review))}>
+            <FolderOpen width={14} height={14} />
+            Reveal folder
+          </Button>
+          <Button
+            size="sm"
+            tone={way ? "secondary" : "primary"}
+            onClick={() => open(() => api.openPluginSource(plugin.name, review))}
+          >
+            <FileIcon width={14} height={14} />
+            Open plugin.lua
+          </Button>
+        </>
+      )}
       {way ? (
         <Button size="sm" tone="primary" loading={work.isSlow} onClick={() => open(way.run)}>
           {way.label}

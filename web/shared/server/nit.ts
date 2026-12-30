@@ -1133,10 +1133,23 @@ export type PluginInfo = {
    */
   problems: Array<string>;
   commands: Array<PluginCommand>;
+  /**
+   * What the plugin adds: commands, checks, forges or scanners.
+   */
+  kinds: Array<PluginKind>;
+  /**
+   * Bundled with nit: it has no folder, and its scanner is turned on and off under Security.
+   */
+  core: boolean;
 };
 
 /**
- * `/api/plugins`: your plugins and their commands.
+ * A kind of thing a plugin adds, as Settings labels and filters its card with.
+ */
+export type PluginKind = "command" | "check" | "forge" | "scanner";
+
+/**
+ * `/plugins`: your plugins and their commands, then those bundled with nit.
  */
 export type PluginList = { plugins: Array<PluginInfo> };
 

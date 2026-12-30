@@ -26,7 +26,7 @@ The answers of `impact`, `diff` and `symbol` are kept in nit's store on this mac
 
 ## Your comments, worked through
 
-On a review of your own branch, your agent can work through your comments. Tell it to: the Agent button at the foot of the file list has the line to paste, "Work through my comments in nit". Its `comments` tool hands over the open ones, it changes the code, and its `reply` tool answers under each comment with the files it changed. The review takes those changes in as the answer arrives, or once you're done writing; the bar over the code counts them, a dot marks each file, and Show (`r`) opens just those changes. Resolve (`x`) and the comment goes; reply (`r`) and it goes back to the agent. While it waits for more, new comments reach it once you're done writing them.
+On a review of your own branch, your agent can work through your comments. The Agent button in the review's footer has the setup command for your agent and the prompt to paste. Its `comments` tool hands over the open comments, it changes the code, and its `reply` tool answers under each comment with the files it changed. The review takes those changes in as the answer arrives, or once you're done writing; the bar over the code counts them, a dot marks each file, and Show (`r`) opens just those changes. Resolve (`x`) and the comment goes; reply (`r`) and it goes back to the agent. While it waits for more, new comments reach it once you're done writing them.
 
 `comment` and `reply` are the only tools that write, and only to nit. Nothing posts to GitHub.
 

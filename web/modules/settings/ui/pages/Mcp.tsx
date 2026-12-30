@@ -1,35 +1,17 @@
 import { openDocs } from "@docs/toc";
-import { useState } from "react";
+import { use, useState } from "react";
+import { MCP_AGENTS, suggestedMcpAgent } from "~/shared/lib/mcp-agents";
 import { IClipboardService } from "~/shared/services/notification-service";
 import { useService } from "~/shared/state/service";
-import { Button } from "~/ui/Button";
+import { useStore } from "~/shared/state/state";
+import { Button, IconButton } from "~/ui/Button";
 import { Copy } from "~/ui/icons";
 import { Select } from "~/ui/Select";
 import { Tooltip } from "~/ui/Tooltip";
-import { Card, Page, Row, Section } from "../controls/layout";
+import { Card, Find, Page, Row, Section } from "../controls/layout";
 import { ConfigSwitch } from "../controls/Setting";
 import { TrialLink } from "../LicenseSettings";
 import { ContextStore } from "./ContextStore";
-
-/**
- * How each agent is told about nit's server (the command to run once), and how it gets the skills
- * that teach it when to reach for the tools: installed where `nit mcp skill` knows the agent's
- * folder, printed for its own instructions where it doesn't.
- */
-const MCP_AGENTS: { value: string; label: string; add: string; skill: string; byHand?: boolean }[] = [
-  { value: "claude", label: "Claude Code", add: "claude mcp add nit -- nit mcp", skill: "nit mcp skill" },
-  { value: "codex", label: "Codex", add: "codex mcp add nit -- nit mcp", skill: "nit mcp skill" },
-  {
-    value: "claude-desktop",
-    label: "Claude Desktop",
-    add: "nit mcp add claude-desktop",
-    skill: "nit mcp skill --print",
-  },
-  { value: "opencode", label: "opencode", add: "nit mcp add opencode", skill: "nit mcp skill" },
-  { value: "cursor", label: "Cursor", add: "nit mcp", skill: "nit mcp skill", byHand: true },
-  { value: "gemini", label: "Gemini CLI", add: "nit mcp", skill: "nit mcp skill", byHand: true },
-  { value: "other", label: "Another agent", add: "nit mcp", skill: "nit mcp skill --print", byHand: true },
-];
 
 /** A command in a field: a click copies it. */
 export function CopyCommand({ command }: { command: string }) {
@@ -51,45 +33,22 @@ export function CopyCommand({ command }: { command: string }) {
 /** On unless set off: what the agent's tools may do on their own. */
 const isNotOff = (value: unknown) => value !== false;
 
-/** `nit mcp`: nit's code tools for an agent of your own. Pick the agent; it shows the two commands to run. */
+/**
+ * `nit mcp`: nit's code tools for an agent of your own. The setup is its own panel of steps, not
+ * settings rows; the switches below are what those tools may do.
+ */
 export function Mcp() {
-  const [agent, setAgent] = useState(MCP_AGENTS[0]?.value ?? "");
+  const prefs = useStore((s) => s.prefs);
+  const [agent, setAgent] = useState(() => suggestedMcpAgent(prefs));
   const picked = MCP_AGENTS.find((a) => a.value === agent) ?? MCP_AGENTS[0];
   if (!picked) return null;
-  const find = MCP_AGENTS.map((a) => `${a.label} ${a.add}`).join(" ");
   return (
     <Page
       title="MCP"
       about="nit's code tools for your own coding agent. They only read. Part of nit Pro."
       action={<TrialLink />}
     >
-      <Section>
-        <Card>
-          <Row label="Your agent" find={`mcp server tools add install ${find}`}>
-            <Select label="Your agent" value={agent} options={MCP_AGENTS} onChange={setAgent} />
-          </Row>
-          <Row
-            label="Add nit"
-            doc={picked.byHand ? "Give your agent this command as an MCP server." : "Run it once."}
-            find="mcp server tools add install"
-            wide
-          >
-            <CopyCommand command={picked.add} />
-          </Row>
-          <Row
-            label="Add the skills"
-            doc={
-              picked.skill.endsWith("--print")
-                ? "Prints them, to add to the agent's instructions."
-                : "They teach the agent when to use the tools."
-            }
-            find="mcp skill install instructions"
-            wide
-          >
-            <CopyCommand command={picked.skill} />
-          </Row>
-        </Card>
-      </Section>
+      <Setup agent={agent} setAgent={setAgent} picked={picked} />
       <Section title="The agent may">
         <Card>
           <ConfigSwitch
@@ -128,5 +87,82 @@ export function Mcp() {
       </Section>
       <ContextStore />
     </Page>
+  );
+}
+
+/** The two commands to run, as numbered steps on their own surface rather than settings rows. */
+function Setup({
+  agent,
+  setAgent,
+  picked,
+}: {
+  agent: string;
+  setAgent: (agent: string) => void;
+  picked: (typeof MCP_AGENTS)[number];
+}) {
+  const query = use(Find);
+  const words =
+    `mcp setup connect your agent add nit skills ${picked.label} ${picked.value} ${picked.add} ${picked.skill}`.toLowerCase();
+  if (query && !words.includes(query)) return null;
+  return (
+    <section
+      data-row
+      aria-label="Connect your agent"
+      className="mt-6 overflow-hidden rounded-card bg-surface shadow-hairline-b inset-ring inset-ring-line-soft"
+    >
+      <header className="flex flex-wrap items-center gap-3 border-b border-line-soft bg-inset/45 px-4 py-3">
+        <div className="min-w-0 flex-1">
+          <h3 className="text-body font-medium text-ink">Connect your agent</h3>
+          <p className="mt-0.5 text-caption text-pretty text-ink-3">
+            Two steps, once. Then ask your agent to work through a review's comments.
+          </p>
+        </div>
+        <Select label="Your agent" value={agent} options={MCP_AGENTS} onChange={setAgent} />
+      </header>
+      <ol className="divide-y divide-line-soft">
+        <SetupStep
+          number={1}
+          title={`Add nit to ${picked.label}`}
+          doc={picked.byHand ? `Add this as an MCP server in ${picked.label}.` : "Run this once in a terminal."}
+          command={picked.add}
+        />
+        <SetupStep
+          number={2}
+          title="Add the skills"
+          doc={
+            picked.skill.endsWith("--print")
+              ? `Print the skills and add them to ${picked.label}'s instructions.`
+              : `Install the skills where ${picked.label} reads them.`
+          }
+          command={picked.skill}
+        />
+      </ol>
+    </section>
+  );
+}
+
+function SetupStep({ number, title, doc, command }: { number: number; title: string; doc: string; command: string }) {
+  const clipboard = useService(IClipboardService);
+  return (
+    <li className="flex gap-3 px-4 py-4">
+      <span
+        aria-hidden
+        className="flex size-6 shrink-0 items-center justify-center rounded-full bg-accent-tint font-mono text-caption font-medium text-accent-ink"
+      >
+        {number}
+      </span>
+      <div className="min-w-0 flex-1">
+        <p className="text-body font-medium text-ink">{title}</p>
+        <p className="mt-0.5 text-caption text-pretty text-ink-2">{doc}</p>
+        <div className="mt-2.5 flex items-center gap-2 rounded-control bg-inset px-3 py-1.5 font-mono text-caption text-ink ring-1 ring-line-soft">
+          <code className="min-w-0 flex-1 overflow-x-auto overscroll-x-none whitespace-nowrap">{command}</code>
+          <Tooltip side="top" label="Copy the command">
+            <IconButton label="Copy the command" onClick={() => clipboard.copy(command, "the command")}>
+              <Copy width={14} height={14} />
+            </IconButton>
+          </Tooltip>
+        </div>
+      </div>
+    </li>
   );
 }

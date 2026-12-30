@@ -30,6 +30,10 @@ test("Plugins lists yours with a switch each, a card opens its drawer that a cli
     const main = page.getByRole("main").last();
     await expect(main.getByText("Notes beside the code")).toBeVisible();
     await expect(main.getByText("Can't be read, line 2")).toBeVisible();
+    // Those bundled with nit are listed after yours, marked core.
+    const githubCard = main.locator("[data-row]").filter({ has: main.getByRole("button", { name: "GitHub details" }) });
+    await expect(githubCard).toContainText("core");
+    await expect(githubCard).toContainText("Forge");
 
     // Off with its switch: config.toml says so, and the row does.
     await main.getByRole("switch", { name: "Notes plugin" }).click();

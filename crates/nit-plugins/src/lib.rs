@@ -81,6 +81,36 @@ pub struct PluginInfo {
     /// Commands left out of its spec, and why.
     pub problems: Vec<String>,
     pub commands: Vec<Command>,
+    /// What the plugin adds: commands, checks, forges or scanners.
+    pub kinds: Vec<PluginKind>,
+    /// Bundled with nit: it has no folder, and its scanner is turned on and off under Security.
+    pub core: bool,
+}
+
+/// A kind of thing a plugin adds, as Settings labels and filters its card with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+#[cfg_attr(feature = "testing", derive(ts_rs::TS))]
+pub enum PluginKind {
+    Command,
+    Check,
+    Forge,
+    Scanner,
+}
+
+fn kinds_of(spec: Option<&Spec>) -> Vec<PluginKind> {
+    let Some(spec) = spec else {
+        return Vec::new();
+    };
+    [
+        (!spec.commands.is_empty(), PluginKind::Command),
+        (!spec.checks.is_empty(), PluginKind::Check),
+        (!spec.forges.is_empty(), PluginKind::Forge),
+        (!spec.scanners.is_empty(), PluginKind::Scanner),
+    ]
+    .into_iter()
+    .filter_map(|(has, kind)| has.then_some(kind))
+    .collect()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -348,6 +378,42 @@ impl Plugins {
                     off_at,
                     problems: spec.map_or_default(|s| s.problems.clone()),
                     commands: spec.map_or_default(|s| s.commands.clone()),
+                    kinds: kinds_of(spec),
+                    core: false,
+                })
+            })
+            .collect()
+    }
+
+    /// The plugins bundled with nit, in their order, named by the scanner or forge each adds.
+    pub fn core_plugins(&self) -> Vec<PluginInfo> {
+        let specs = self.core_specs();
+        let inner = self.inner();
+        core::CORE
+            .iter()
+            .filter_map(|plugin| {
+                let spec = specs.get(plugin.name)?;
+                let off_at = inner.off.get(plugin.name).copied();
+                let named = spec.scanners.first().map(|s| s.name.clone());
+                let label = named
+                    .or_else(|| spec.forges.first().map(|f| f.title.clone()))
+                    .unwrap_or_else(|| label(plugin.name));
+                Some(PluginInfo {
+                    name: plugin.name.to_string(),
+                    state: if off_at.is_some() {
+                        PluginState::Off
+                    } else {
+                        PluginState::On
+                    },
+                    error: off_at.map(|_| stopped_fault(&label, self.limits.crashes).message),
+                    label,
+                    version: spec.version.clone(),
+                    description: spec.description.clone(),
+                    off_at,
+                    problems: spec.problems.clone(),
+                    commands: spec.commands.clone(),
+                    kinds: kinds_of(Some(spec)),
+                    core: true,
                 })
             })
             .collect()
@@ -1010,7 +1076,7 @@ impl Plugins {
     /// The plugin's log, oldest first; None when there's no such plugin.
     pub fn log_of(&self, name: &str) -> Option<Vec<LogLine>> {
         let inner = self.inner();
-        if !inner.specs.contains_key(name) {
+        if !inner.specs.contains_key(name) && core::find(name).is_none() {
             return None;
         }
         Some(

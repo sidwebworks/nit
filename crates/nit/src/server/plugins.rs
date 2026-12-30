@@ -38,13 +38,17 @@ pub(super) fn keyed_routes() -> Router<Shared> {
 /// request's thread.
 async fn list(State(s): State<Shared>) -> ApiResult {
     let plugins = Arc::clone(&s.plugins);
-    let list = tokio::task::spawn_blocking(move || plugins.list())
-        .await
-        .map_err(|e| fail(500, e.to_string()))?;
+    let list = tokio::task::spawn_blocking(move || {
+        let mut all = plugins.list();
+        all.extend(plugins.core_plugins());
+        all
+    })
+    .await
+    .map_err(|e| fail(500, e.to_string()))?;
     ok(PluginList { plugins: list })
 }
 
-/// `/api/plugins`: your plugins and their commands.
+/// `/plugins`: your plugins and their commands, then those bundled with nit.
 #[derive(Debug, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub(super) struct PluginList {
@@ -329,7 +333,7 @@ pub(crate) fn use_own(e: &nit_plugins::ForgeError) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nit_plugins::{Command, PluginInfo, PluginState, When};
+    use nit_plugins::{Command, PluginInfo, PluginKind, PluginState, When};
 
     #[test]
     fn a_forge_failure_is_the_problem_its_kind_says() {
@@ -423,6 +427,8 @@ mod tests {
                 keys: vec!["g l".into()],
                 when: When::Review,
             }],
+            kinds: vec![nit_plugins::PluginKind::Command],
+            core: false,
         };
         assert_eq!(
             json!(PluginList {
@@ -433,6 +439,8 @@ mod tests {
                 "state": "off", "error": "Linear failed 3 times in a minute, so nit turned it off.",
                 "offAt": 1_700_000_000_000_i64, "problems": [],
                 "commands": [{"id": "linear.open", "title": "Open the issue", "keys": ["g l"], "when": "review"}],
+                "kinds": ["command"],
+                "core": false,
             }]})
         );
     }

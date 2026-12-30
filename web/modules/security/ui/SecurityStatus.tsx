@@ -91,7 +91,7 @@ function Body({ scan }: { scan: SecurityScan }) {
         title={off.length ? "Your scanners are off" : "No scanner installed"}
         detail={
           off.length
-            ? "Turn one on in Settings, or install another, and nit scans each review with it."
+            ? "Turn one on in Plugins, or install another, and nit scans each review with it."
             : "Install one, like Trivy or Semgrep, and nit scans each review with it."
         }
       >
@@ -102,7 +102,7 @@ function Body({ scan }: { scan: SecurityScan }) {
           tone="primary"
           onClick={() => {
             security.show(false);
-            openSettings("security");
+            openSettings("plugins");
           }}
         >
           Open Settings
@@ -134,10 +134,15 @@ function Body({ scan }: { scan: SecurityScan }) {
           className="truncate text-caption text-ink-3 hover:text-ink"
           onClick={() => {
             security.show(false);
-            openSettings("security");
+            openSettings("plugins");
           }}
         >
-          {missing.length ? `${counted(missing.length, "scanner")} not installed` : "Scanners"}
+          {[
+            missing.length ? `${counted(missing.length, "scanner")} not installed` : null,
+            off.length ? `${counted(off.length, "scanner")} off` : null,
+          ]
+            .filter(Boolean)
+            .join(" · ") || "Scanners"}
         </button>
         <Button
           tone={scan.scanners.some((s) => s.state === "failed") ? "primary" : "secondary"}

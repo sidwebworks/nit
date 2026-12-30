@@ -1,5 +1,5 @@
-//! Plugins bundled with nit: their sources are part of the binary, they are read-only, and they
-//! are not listed with your own plugins.
+//! Plugins bundled with nit: their sources are part of the binary and they are read-only. They
+//! are listed apart from your own (`Plugins::core_plugins`).
 
 /// One bundled plugin and its files, keyed by their path in the plugin folder.
 pub(crate) struct CorePlugin {

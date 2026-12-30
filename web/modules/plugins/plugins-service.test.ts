@@ -17,6 +17,8 @@ const LINEAR: PluginInfo = {
   offAt: null,
   problems: [],
   commands: [{ id: "linear.open", title: "Open the issue", keys: ["g l"], when: "review" }],
+  kinds: ["command"],
+  core: false,
 };
 
 const run = (over: Partial<PluginRun> = {}): PluginRun => ({

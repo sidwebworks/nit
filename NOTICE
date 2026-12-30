@@ -7,6 +7,13 @@ The page's design tokens and some components (web/)
   Beautiful UI, https://beautifului.dev
   Copyright (c) 2026 Shane Levine
 
+Plugin logos (web/assets/plugins/)
+  Trivy, Snyk and GitHub icons: Simple Icons, https://simpleicons.org (CC0 1.0)
+  Semgrep logo: Semgrep, https://github.com/semgrep/semgrep
+  OSV-Scanner logo: Google OSV-Scanner, https://github.com/google/osv-scanner
+  Gitleaks logo: Gitleaks, https://github.com/gitleaks
+  Grype logo by Anchore, https://anchore.com, CC BY 4.0, https://creativecommons.org/licenses/by/4.0/
+
 How nit talks to Claude Code (crates/nit-agents/src/claude.rs)
   claude-agent-sdk-python, https://github.com/anthropics/claude-agent-sdk-python
   Copyright (c) 2025 Anthropic, PBC
