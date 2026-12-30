@@ -580,7 +580,7 @@ export type PluginFault = {
   retryAt: number | null;
 };
 
-export type PluginFaultKind = "forbidden" | "not_found" | "rate_limited" | "offline" | "unavailable" | "invalid" | "failed" | "too_long" | "stopped";
+export type PluginFaultKind = "signed_out" | "forbidden" | "not_found" | "rate_limited" | "offline" | "unavailable" | "invalid" | "failed" | "too_long" | "stopped";
 
 /**
  * One run of a plugin's command, as the status bar shows it.

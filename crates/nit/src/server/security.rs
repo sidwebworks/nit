@@ -13,6 +13,8 @@ mod scanners;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Weak};
+
+use nit_plugins::forge;
 use std::time::Instant;
 
 use axum::extract::State;
@@ -208,7 +210,7 @@ struct Plan {
     run: ScannerRun,
     /// The program found, then its arguments: empty when it doesn't run.
     command: Vec<String>,
-    nothing_to_scan: &'static [i32],
+    nothing_to_scan: Vec<i32>,
     /// Trivy, asked about its database first.
     database: bool,
 }
@@ -232,39 +234,38 @@ fn run_of(id: &str, name: &str, source: ScannerSource, state: ScannerState) -> S
 fn plans(
     security: &Security,
     plugins: &[nit_plugins::Scanner],
-    root: &Path,
+    _root: &Path,
     find: impl Fn(&str) -> Option<PathBuf>,
 ) -> Vec<Plan> {
     let mut out = Vec::new();
-    for k in scanners::KNOWN {
-        let off = !security.on(k.id) || scanners::has_nothing_to_do(k.id, security);
-        let found = if off { None } else { find(k.program) };
-        let state = match (off, &found) {
-            (true, _) => ScannerState::Off,
-            (false, None) => ScannerState::Missing,
-            (false, Some(_)) => ScannerState::Running,
-        };
-        let mut run = run_of(k.id, k.name, ScannerSource::Nit, state);
-        // How to install it goes to one that isn't installed only: its runs that scan, wait for a
-        // database, end or fail all start from this one, and each of those is installed.
-        if state == ScannerState::Missing {
-            run.fix = k.install.map(str::to_owned);
-            run.link = Some(k.link.to_owned());
-        }
-        let command = found.map_or_else(Vec::new, |program| {
-            let mut c = vec![program.to_string_lossy().into_owned()];
-            c.extend((k.args)(security, root));
-            c
-        });
-        out.push(Plan {
-            run,
-            command,
-            nothing_to_scan: k.nothing_to_scan,
-            database: scanners::needs_database(k.id, security),
-        });
-    }
     for p in plugins {
         let program = p.command.first().map_or("", String::as_str);
+        if p.core {
+            let off = !security.on(&p.id) || scanners::has_nothing_to_do(&p.id, security);
+            let found = if off { None } else { find(program) };
+            let state = match (off, &found) {
+                (true, _) => ScannerState::Off,
+                (false, None) => ScannerState::Missing,
+                (false, Some(_)) => ScannerState::Running,
+            };
+            let mut run = run_of(&p.id, &p.name, ScannerSource::Nit, state);
+            if state == ScannerState::Missing {
+                run.fix.clone_from(&p.install);
+                run.link.clone_from(&p.link);
+            }
+            let command = found.map_or_else(Vec::new, |program| {
+                let mut c = vec![program.to_string_lossy().into_owned()];
+                c.extend(p.command.iter().skip(1).cloned());
+                c
+            });
+            out.push(Plan {
+                run,
+                command,
+                nothing_to_scan: p.nothing_to_scan.clone(),
+                database: scanners::needs_database(&p.id, security),
+            });
+            continue;
+        }
         let found = find(program);
         let state = if found.is_some() {
             ScannerState::Running
@@ -285,7 +286,7 @@ fn plans(
         out.push(Plan {
             run,
             command,
-            nothing_to_scan: &[],
+            nothing_to_scan: p.nothing_to_scan.clone(),
             database: false,
         });
     }
@@ -294,7 +295,7 @@ fn plans(
             out.push(Plan {
                 run: run_of(id, name, ScannerSource::Github, ScannerState::Running),
                 command: vec![],
-                nothing_to_scan: &[],
+                nothing_to_scan: vec![],
                 database: false,
             });
         }
@@ -306,10 +307,18 @@ fn plans(
 /// `download`: you're asked before that first download.
 async fn start(s: &Shared, patch: &str, again: bool, download: bool) -> String {
     let security = ConfigFile::shared().get().config.security.clone();
+    let specs_plugins = Arc::clone(&s.plugins);
     let plugins = Arc::clone(&s.plugins);
-    let theirs = tokio::task::spawn_blocking(move || plugins.scanners())
-        .await
-        .unwrap_or_default();
+    let theirs = tokio::task::spawn_blocking(move || {
+        let mut all = specs_plugins.core_scanners();
+        all.extend(specs_plugins.scanners());
+        all
+    })
+    .await
+    .unwrap_or_default();
+    let theirs = plugins
+        .resolve_scanners(theirs, &s.root.display().to_string())
+        .await;
     let mut plans = plans(&security, &theirs, &s.root, scanners::find);
     let key = key_of(patch, &security, &plans);
     // Saying yes to the download scans again, Trivy with it.
@@ -419,11 +428,18 @@ async fn finish(
     if github {
         let (page, changed) = (page.clone(), Arc::clone(&changed));
         set.spawn(async move {
-            let Some(github) = page.upgrade().map(|s| s.github.clone()) else {
+            let Some(s) = page.upgrade() else {
+                return Outcome::NoPullRequest;
+            };
+            let Some(remote) = nit_repo::git::origin(&s.root).await else {
                 return Outcome::NoPullRequest;
             };
             let started = Instant::now();
-            match github.alerts().await {
+            let alerts = match alerts_through_plugin(&s, &remote).await {
+                Some(alerts) => Some(alerts),
+                None => s.github.alerts().await,
+            };
+            match alerts {
                 Some(alerts) => Outcome::Ran(github_runs(
                     alerts,
                     &changed,
@@ -504,7 +520,7 @@ async fn run_scanner(
         everything,
         lowest,
     };
-    let read = sarif::run(root, &p.run.name, &p.command, p.nothing_to_scan)
+    let read = sarif::run(root, &p.run.name, &p.command, &p.nothing_to_scan)
         .await
         .and_then(|out| sarif::read(&out, &scope));
     let mut run = p.run.clone();
@@ -552,6 +568,56 @@ fn gather(scan: &mut SecurityScan, found: &BTreeMap<String, (Vec<SecurityFinding
 
 /// The command that gives the GitHub CLI's sign-in the scope security alerts need.
 const SCOPE_FIX: &str = "gh auth refresh -s security_events";
+
+/// GitHub's alerts through the forge plugin. None when nit's own code reads them: the forge doesn't
+/// provide them, or the plugin isn't signed in yet. A forge that failed says so on both runs.
+async fn alerts_through_plugin(
+    s: &AppState,
+    remote: &nit_repo::git::Remote,
+) -> Option<SecurityAlerts> {
+    let state = s.github.current(false).await;
+    let ready = state.ready()?;
+    let context = Arc::new(super::plugins::review_context(s).await);
+    let input = forge::SecurityAlertsInput {
+        owner: remote.owner.clone(),
+        name: remote.name.clone(),
+        number: ready.pr.number,
+    };
+    match s
+        .plugins
+        .forge::<forge::SecurityAlerts>(&remote.host, &input, context)
+        .await
+    {
+        Ok(alerts) => Some(alerts_of(alerts)),
+        Err(e) if super::plugins::use_own(&e) => None,
+        Err(e) => {
+            let failed = || Alerts::Failed(e.to_string());
+            Some(SecurityAlerts {
+                dependabot: failed(),
+                code_scanning: failed(),
+                settings: format!(
+                    "https://{}/{}/{}/settings/security_analysis",
+                    remote.host, remote.owner, remote.name
+                ),
+            })
+        }
+    }
+}
+
+/// A forge plugin's alerts as the server's.
+fn alerts_of(alerts: forge::Alerts) -> SecurityAlerts {
+    let run = |run: forge::AlertRun| match run {
+        forge::AlertRun::Found { alerts } => Alerts::Found(alerts),
+        forge::AlertRun::NoAccess { message } => Alerts::NoAccess(message),
+        forge::AlertRun::Disabled { message } => Alerts::Disabled(message),
+        forge::AlertRun::Failed { message } => Alerts::Failed(message),
+    };
+    SecurityAlerts {
+        dependabot: run(alerts.dependabot),
+        code_scanning: run(alerts.code_scanning),
+        settings: alerts.settings,
+    }
+}
 
 /// GitHub's alerts as two runs: Dependabot's and code scanning's, each with its findings in the
 /// changed files at `lowest` or worse, or why there are none.
@@ -666,21 +732,21 @@ pub(crate) fn listing(
     plugins: &[nit_plugins::Scanner],
     find: impl Fn(&str) -> Option<PathBuf>,
 ) -> Scanners {
-    let mut scanners: Vec<ScannerSetting> = scanners::KNOWN
-        .iter()
-        .map(|k| ScannerSetting {
-            id: k.id.to_owned(),
-            name: k.name.to_owned(),
-            source: ScannerSource::Nit,
-            about: k.about.to_owned(),
-            key: Some(format!("security.{}.on", k.id)),
-            on: security.on(k.id),
-            installed: find(k.program).is_some(),
-            install: k.install.map(str::to_owned),
-            link: Some(k.link.to_owned()),
-        })
-        .collect();
+    let mut scanners: Vec<ScannerSetting> = Vec::new();
     scanners.extend(plugins.iter().map(|p| {
+        if p.core {
+            return ScannerSetting {
+                id: p.id.clone(),
+                name: p.name.clone(),
+                source: ScannerSource::Nit,
+                about: p.about.clone(),
+                key: Some(format!("security.{}.on", p.id)),
+                on: security.on(&p.id),
+                installed: p.command.first().and_then(|c| find(c)).is_some(),
+                install: p.install.clone(),
+                link: p.link.clone(),
+            };
+        }
         let plugin =
             p.id.split_once('.')
                 .map_or(p.id.as_str(), |(plugin, _)| plugin);
@@ -688,12 +754,16 @@ pub(crate) fn listing(
             id: p.id.clone(),
             name: p.name.clone(),
             source: ScannerSource::Plugin,
-            about: format!("From your plugin {plugin}."),
+            about: if p.about.is_empty() {
+                format!("From your plugin {plugin}.")
+            } else {
+                p.about.clone()
+            },
             key: None,
             on: true,
             installed: p.command.first().and_then(|c| find(c)).is_some(),
-            install: None,
-            link: None,
+            install: p.install.clone(),
+            link: p.link.clone(),
         }
     }));
     scanners.push(ScannerSetting {
@@ -714,7 +784,9 @@ pub(crate) fn listing(
 pub(crate) async fn listed(plugins: Arc<nit_plugins::Plugins>) -> ApiResult {
     let security = ConfigFile::shared().get().config.security.clone();
     let listed = tokio::task::spawn_blocking(move || {
-        listing(&security, &plugins.scanners(), scanners::find)
+        let mut all = plugins.core_scanners();
+        all.extend(plugins.scanners());
+        listing(&security, &all, scanners::find)
     })
     .await
     .map_err(|e| fail(500, e.to_string()))?;

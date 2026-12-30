@@ -34,6 +34,21 @@ pub(crate) fn read(text: &str, at: &Scope<'_>) -> Result<(Vec<SecurityFinding>, 
     }
     let doc: Value =
         serde_json::from_str(text).map_err(|e| format!("{}'s answer isn't SARIF: {e}", at.name))?;
+    match doc.get("version").and_then(Value::as_str) {
+        Some("2.1.0") => {}
+        Some(other) => {
+            return Err(format!(
+                "{}'s answer is SARIF {other}; nit reads SARIF 2.1.0",
+                at.name
+            ))
+        }
+        None => {
+            return Err(format!(
+                "{}'s answer is missing SARIF's version; nit reads SARIF 2.1.0",
+                at.name
+            ))
+        }
+    }
     let none = vec![];
     let mut found = vec![];
     let mut outside = 0;

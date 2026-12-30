@@ -174,6 +174,7 @@ out. Inputs and outputs are generated into `web/shared/server/nit.ts` (`Ops`).
 | `code.references` | `{ name, path, side, line, col? }` | `GET /api/references` |
 | `code.outside` | `{ id }` | `GET /api/outside` |
 | `package.info` | `{ eco, name, spec? }` | `GET /api/package` |
+| `checks.run` | `{ paths?: string[] }` | `POST /api/checks/run` |
 | `languageServer.check` | `{ entry, was }`; `review` optional | `POST /api/language-servers/check` |
 
 ## HTTP routes

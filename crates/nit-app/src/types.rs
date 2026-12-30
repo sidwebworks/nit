@@ -1185,6 +1185,7 @@ pub struct SecurityFinding {
     pub rule: String,
     pub title: String,
     /// Where it's explained, when the scanner says.
+    #[serde(default)]
     pub url: Option<String>,
 }
 
@@ -1278,6 +1279,8 @@ pub struct PluginFault {
 #[cfg_attr(any(test, feature = "testing"), derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum PluginFaultKind {
+    /// No sign-in, or the service refused the one it has.
+    SignedOut,
     Forbidden,
     NotFound,
     RateLimited,

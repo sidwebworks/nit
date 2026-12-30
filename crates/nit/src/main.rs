@@ -99,6 +99,7 @@ async fn run(asked: cli::Cli) -> anyhow::Result<()> {
         cli::Cli::Hosts { remove } => return app::hosts::run(remove),
         // nit looking after itself works from anywhere, not just a repository.
         cli::Cli::Status => return commands::status::run().await,
+        cli::Cli::Plugin(action) => return commands::plugins::run(action),
         cli::Cli::Update => return commands::update::run().await,
         cli::Cli::Uninstall { purge, yes } => return commands::uninstall::run(purge, yes).await,
         cli::Cli::Stop => return commands::open::stop().await,

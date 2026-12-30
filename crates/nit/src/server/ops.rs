@@ -201,6 +201,7 @@ use super::code::{
 use super::conflicts::{CheckInput, ConflictFile};
 use super::languages::{Checked, ServerCheck};
 use super::people::{FileOwners, FilePeople};
+use super::plugins::{CheckAnswer, ChecksInput};
 use super::review::{LoadInput, PartsInput};
 use super::search::{Removed, RemovedInput};
 use super::sides::FileSizes;
@@ -250,6 +251,7 @@ ops! {
     "code.references" => super::code::references, ReferencesInput => References;
     "code.outside" => super::code::outside, OutsideInput => OutsideSource;
     "package.info" => super::code::package, PackageInput => Value;
+    "checks.run" => super::plugins::run_checks, ChecksInput => CheckAnswer;
     "languageServer.check" => check_server, Checked => ServerCheck;
 }
 
@@ -310,6 +312,7 @@ mod tests {
             "code.references",
             "code.outside",
             "package.info",
+            "checks.run",
             "languageServer.check",
         ];
         let mut registered: Vec<&str> = REVIEW.names().collect();
@@ -363,6 +366,10 @@ mod tests {
             (search.regex, search.case, search.after),
             (None, None, None)
         );
+        assert!(decode::<super::super::plugins::ChecksInput>(Value::Null)
+            .unwrap()
+            .paths
+            .is_none());
         let refused = decode::<super::super::code::ColumnInput>(
             json!({"path": "a.ts", "side": "left", "line": 3, "col": 4}),
         )

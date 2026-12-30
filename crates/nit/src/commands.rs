@@ -6,6 +6,7 @@ pub mod license;
 pub mod mcp;
 pub mod mcp_setup;
 pub mod open;
+pub mod plugins;
 pub mod status;
 pub mod uninstall;
 pub mod update;

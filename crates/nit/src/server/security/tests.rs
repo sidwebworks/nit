@@ -174,18 +174,51 @@ fn an_answer_that_isnt_sarif_says_so_and_nothing_printed_is_nothing_found() {
         read("  \n", &changed(&[]), false, SecurityLevel::Low).unwrap(),
         (vec![], 0)
     );
-}
-
-fn trivy_line(security: &Security) -> String {
-    let k = scanners::KNOWN.iter().find(|k| k.id == "trivy").unwrap();
-    (k.args)(security, Path::new(".")).join(" ")
-}
-
-#[test]
-fn the_settings_make_trivys_command_line() {
+    let e = read(
+        r#"{"version":"2.0.0","runs":[]}"#,
+        &changed(&[]),
+        false,
+        SecurityLevel::Low,
+    )
+    .unwrap_err();
+    assert_eq!(e, "Trivy's answer is SARIF 2.0.0; nit reads SARIF 2.1.0");
+    let e = read(r#"{"runs":[]}"#, &changed(&[]), false, SecurityLevel::Low).unwrap_err();
     assert_eq!(
-        trivy_line(&Security::default()),
-        "fs --format sarif --quiet --scanners vuln,secret,misconfig --severity CRITICAL,HIGH,MEDIUM,LOW ."
+        e,
+        "Trivy's answer is missing SARIF's version; nit reads SARIF 2.1.0"
+    );
+}
+
+async fn trivy_line(security: &Security) -> String {
+    let plugins = nit_plugins::Plugins::new(
+        PathBuf::from("."),
+        nit_plugins::Limits::default(),
+        |_| {},
+        |_| {},
+    );
+    let options = security.core_options("trivy").unwrap();
+    plugins.follow_options(move |name| {
+        if name == "trivy" {
+            options.clone()
+        } else {
+            serde_json::Map::default()
+        }
+    });
+    let specs = plugins.core_scanners();
+    let resolved = plugins.resolve_scanners(specs, ".").await;
+    resolved
+        .into_iter()
+        .find(|s| s.id == "trivy")
+        .unwrap()
+        .command
+        .join(" ")
+}
+
+#[tokio::test]
+async fn the_settings_make_trivys_command_line() {
+    assert_eq!(
+        trivy_line(&Security::default()).await,
+        "trivy fs --format sarif --quiet --scanners vuln,secret,misconfig --severity CRITICAL,HIGH,MEDIUM,LOW ."
     );
     let high = Security {
         severity: SecuritySeverity::High,
@@ -195,7 +228,9 @@ fn the_settings_make_trivys_command_line() {
         },
         ..Security::default()
     };
-    assert!(trivy_line(&high).contains("--scanners secret --severity CRITICAL,HIGH ."));
+    assert!(trivy_line(&high)
+        .await
+        .contains("--scanners secret --severity CRITICAL,HIGH ."));
 }
 
 /// Finds only the programs named, as if each were in `/bin`.
@@ -205,6 +240,17 @@ fn only(installed: &'static [&'static str]) -> impl Fn(&str) -> Option<PathBuf> 
             .contains(&program)
             .then(|| PathBuf::from(format!("/bin/{program}")))
     }
+}
+
+/// The scanners bundled as core plugins, as a scan gets them.
+fn shipped() -> Vec<nit_plugins::Scanner> {
+    let plugins = nit_plugins::Plugins::new(
+        PathBuf::from("."),
+        nit_plugins::Limits::default(),
+        |_| {},
+        |_| {},
+    );
+    plugins.core_scanners()
 }
 
 fn states(plans: &[Plan]) -> Vec<(&str, ScannerState)> {
@@ -221,7 +267,7 @@ fn a_scanner_on_the_path_runs_one_that_isnt_is_missing_with_its_install_and_one_
     security.grype.on = false;
     let planned = plans(
         &security,
-        &[],
+        &shipped(),
         Path::new("/r"),
         only(&["trivy", "gitleaks"]),
     );
@@ -264,7 +310,7 @@ fn a_scanner_on_the_path_runs_one_that_isnt_is_missing_with_its_install_and_one_
         },
         ..Security::default()
     };
-    let none = plans(&nothing, &[], Path::new("/r"), only(&["trivy"]));
+    let none = plans(&nothing, &shipped(), Path::new("/r"), only(&["trivy"]));
     assert_eq!(
         none[0].run.state,
         ScannerState::Off,
@@ -277,7 +323,7 @@ fn a_scanner_on_the_path_runs_one_that_isnt_is_missing_with_its_install_and_one_
 async fn only_a_scanner_that_isnt_installed_is_told_how_to_install_it_scanning_done_or_failed() {
     let mut security = Security::default();
     security.grype.on = false;
-    let planned = plans(&security, &[], Path::new("/r"), only(&["trivy"]));
+    let planned = plans(&security, &shipped(), Path::new("/r"), only(&["trivy"]));
     let said = |id: &str| {
         let run = &planned.iter().find(|p| p.run.id == id).unwrap().run;
         (run.state, run.link.is_some())
@@ -297,7 +343,7 @@ async fn only_a_scanner_that_isnt_installed_is_told_how_to_install_it_scanning_d
         let p = Plan {
             run: trivy.run.clone(),
             command: sh(script),
-            nothing_to_scan,
+            nothing_to_scan: nothing_to_scan.to_vec(),
             database: trivy.database,
         };
         let Outcome::Ran(runs) =
@@ -317,11 +363,23 @@ fn a_plugins_scanner_runs_its_own_command_or_is_missing_saying_which_program() {
             id: "acme.rules".into(),
             name: "Acme rules".into(),
             command: vec!["acme-scan".into(), "--sarif".into()],
+            about: String::new(),
+            install: None,
+            link: None,
+            nothing_to_scan: vec![],
+            core: false,
+            dynamic_args: false,
         },
         nit_plugins::Scanner {
             id: "acme.gone".into(),
             name: "Gone".into(),
             command: vec!["gone-scan".into()],
+            about: String::new(),
+            install: None,
+            link: None,
+            nothing_to_scan: vec![],
+            core: false,
+            dynamic_args: false,
         },
     ];
     let planned = plans(
@@ -347,11 +405,18 @@ fn a_plugins_scanner_runs_its_own_command_or_is_missing_saying_which_program() {
 fn settings_lists_each_scanner_with_its_switch_and_how_to_install_a_missing_one() {
     let mut security = Security::default();
     security.snyk.on = false;
-    let theirs = [nit_plugins::Scanner {
+    let mut theirs = shipped();
+    theirs.push(nit_plugins::Scanner {
         id: "acme.rules".into(),
         name: "Acme rules".into(),
         command: vec!["acme-scan".into()],
-    }];
+        about: String::new(),
+        install: None,
+        link: None,
+        nothing_to_scan: vec![],
+        core: false,
+        dynamic_args: false,
+    });
     let listed = listing(&security, &theirs, only(&["trivy"])).scanners;
     let said: Vec<_> = listed
         .iter()
@@ -379,16 +444,53 @@ fn settings_lists_each_scanner_with_its_switch_and_how_to_install_a_missing_one(
 
 #[test]
 fn only_a_mac_is_told_to_install_a_scanner_with_homebrew() {
-    let brewed: Vec<&str> = scanners::KNOWN
+    let brewed: Vec<String> = shipped()
         .iter()
-        .filter(|k| k.install.is_some_and(|c| c.starts_with("brew ")))
-        .map(|k| k.id)
+        .filter(|s| s.install.as_deref().is_some_and(|c| c.starts_with("brew ")))
+        .map(|s| s.id.clone())
         .collect();
     if cfg!(target_os = "macos") {
-        assert_eq!(brewed.len(), 5);
+        assert_eq!(brewed.len(), 5, "{brewed:?}");
     } else {
-        assert_eq!(brewed, Vec::<&str>::new());
+        assert!(brewed.is_empty(), "{brewed:?}");
     }
+}
+
+#[test]
+fn forge_plugin_alert_answers_map_to_findings_and_states() {
+    let value = serde_json::json!({
+        "settings": "https://github.com/o/r/settings/security_analysis",
+        "dependabot": {
+            "state": "found",
+            "alerts": [{
+                "scanner": "dependabot",
+                "path": "package-lock.json",
+                "line": 1,
+                "end": 1,
+                "severity": "high",
+                "rule": "CVE-1",
+                "title": "Command Injection in lodash",
+            }],
+        },
+        "code_scanning": { "state": "no_access", "message": "Resource not accessible" },
+    });
+    let alerts =
+        alerts_of(nit_plugins::forge::answer::<nit_plugins::forge::SecurityAlerts>(value).unwrap());
+    assert_eq!(
+        alerts.settings,
+        "https://github.com/o/r/settings/security_analysis"
+    );
+    let Alerts::Found(found) = alerts.dependabot else {
+        panic!("dependabot alerts");
+    };
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].path, "package-lock.json");
+    assert_eq!(found[0].severity, SecurityLevel::High);
+    assert_eq!(found[0].url, None);
+    assert_eq!(
+        alerts.code_scanning,
+        Alerts::NoAccess("Resource not accessible".into())
+    );
 }
 
 fn alert(path: &str, severity: SecurityLevel) -> SecurityFinding {

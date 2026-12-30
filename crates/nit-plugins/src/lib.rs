@@ -4,8 +4,23 @@
 //! one of its commands runs, in its own VM on its own thread (`worker.rs`). A command's outcome
 //! becomes a [`PluginRun`] the page shows in the status bar: how it's going, then why it couldn't.
 
+mod check;
+mod core;
+pub mod forge;
+mod http;
+mod process;
+mod repo;
+mod source;
 mod spec;
 mod worker;
+
+pub use source::{AddPlugin, Installed, PluginManager, PluginSummary, SourceInfo, Update};
+
+/// Whether `name` can name a plugin folder: no slashes and not hidden.
+#[must_use]
+pub fn valid_name(name: &str) -> bool {
+    spec::plain_name(name)
+}
 
 use nit_app::types::{now_ms, PluginFault, PluginFaultKind, PluginRun, PluginRunState};
 use serde::Serialize;
@@ -17,8 +32,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
-pub use spec::{Command, Scanner, Spec, When};
-use worker::{Host, Job, Outcome, Reason, Stop, Worker};
+pub use check::{CheckFinding, CheckInput};
+pub use forge::ForgeError;
+pub use spec::{Check, Command, Forge, Scanner, Spec, When};
+use worker::{
+    CheckFailure, CheckJob, CommandJob, ForgeJob, Host, Outcome, Reason, ScanArgsJob, Source, Stop,
+    Work, Worker,
+};
 
 /// Lines kept of each plugin's log.
 const LOG_LINES: usize = 500;
@@ -112,6 +132,21 @@ impl Of {
     }
 }
 
+/// What a plugin command can see of the review it was started from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewContext {
+    /// The checkout's path.
+    pub repo: String,
+    /// The branch under review.
+    pub branch: String,
+    /// What it is compared with.
+    pub base: String,
+    /// The merge base of the two.
+    pub merge_base: String,
+    /// The paths the change touches.
+    pub files: Vec<String>,
+}
+
 /// Where a run's changes go: the page that started it.
 pub type Publish = Arc<dyn Fn(&PluginRun) + Send + Sync>;
 
@@ -126,6 +161,10 @@ pub struct Plugins {
     me: Weak<Plugins>,
     /// Whether your config has a plugin on; every one is until it's set.
     switch: OnceLock<Box<IsOn>>,
+    /// Values for a plugin's options, by plugin name.
+    options: OnceLock<Box<OptionsOf>>,
+    /// Specs of the plugins bundled with nit, read once.
+    core_specs: OnceLock<HashMap<String, Spec>>,
     inner: Mutex<Inner>,
 }
 
@@ -140,6 +179,8 @@ struct Inner {
     off: HashMap<String, i64>,
     logs: HashMap<String, VecDeque<LogLine>>,
     runs: HashMap<String, Live>,
+    /// Checks running now, and the review each belongs to.
+    checks_live: Vec<(String, Arc<Stop>)>,
 }
 
 struct Read {
@@ -175,6 +216,8 @@ impl Plugins {
             debug: AtomicBool::new(false),
             me: me.clone(),
             switch: OnceLock::new(),
+            options: OnceLock::new(),
+            core_specs: OnceLock::new(),
             inner: Mutex::default(),
         })
     }
@@ -194,8 +237,23 @@ impl Plugins {
         let _ = self.switch.set(Box::new(is_on));
     }
 
+    /// Where your config keeps a plugin's option values (`[plugins.<name>.options]`), asked each
+    /// time a plugin starts.
+    pub fn follow_options(
+        &self,
+        options: impl Fn(&str) -> serde_json::Map<String, serde_json::Value> + Send + Sync + 'static,
+    ) {
+        let _ = self.options.set(Box::new(options));
+    }
+
     fn is_on(&self, name: &str) -> bool {
         self.switch.get().is_none_or(|is_on| is_on(name))
+    }
+
+    fn options_of(&self, name: &str) -> serde_json::Map<String, serde_json::Value> {
+        self.options
+            .get()
+            .map_or_else(serde_json::Map::new, |options| options(name))
     }
 
     /// The folder plugins are found in.
@@ -209,21 +267,35 @@ impl Plugins {
     pub fn folder_of(&self, name: &str) -> Option<PathBuf> {
         let plain = !name.is_empty() && !name.starts_with('.') && !name.contains(['/', '\\']);
         let folder = self.dir.join(name);
-        (plain && folder.join("plugin.lua").is_file()).then_some(folder)
+        (plain && spec::has_entry(&folder)).then_some(folder)
     }
 
-    /// `name`'s plugin.lua, with the line its error is on when it can't be read; line 1 otherwise.
+    /// `name`'s file, with the line its error is on when it can't be read; line 1 otherwise.
     #[must_use]
     pub fn source_of(&self, name: &str) -> Option<(PathBuf, u32)> {
-        let file = self.folder_of(name)?.join("plugin.lua");
-        let line = self
+        let folder = self.folder_of(name)?;
+        let error = self
             .list()
             .into_iter()
             .find(|p| p.name == name && p.state != PluginState::Off)
-            .and_then(|p| p.error)
-            .and_then(|e| line_of_error(&e))
-            .unwrap_or(1);
-        Some((file, line))
+            .and_then(|p| p.error);
+        if let Some((relative, line)) = error.and_then(|e| error_location(&e, name)) {
+            let relative = Path::new(&relative);
+            if relative
+                .components()
+                .all(|c| matches!(c, std::path::Component::Normal(_)))
+            {
+                let Ok(root) = std::fs::canonicalize(&folder) else {
+                    return None;
+                };
+                let file = folder.join(relative);
+                let resolved = std::fs::canonicalize(&file).ok()?;
+                if resolved.starts_with(root) && resolved.is_file() {
+                    return Some((file, line));
+                }
+            }
+        }
+        Some((folder.join("plugin.lua"), 1))
     }
 
     fn inner(&self) -> MutexGuard<'_, Inner> {
@@ -238,13 +310,17 @@ impl Plugins {
             .into_iter()
             .flatten()
             .flatten()
-            .filter(|e| e.path().join("plugin.lua").is_file())
+            .filter(|e| spec::has_entry(&e.path()))
             .map(|e| e.file_name().to_string_lossy().into_owned())
             .filter(|n| !n.starts_with('.'))
             .collect();
         names.sort();
         let mut inner = self.inner();
         inner.specs.retain(|n, _| names.contains(n));
+        // A bundled plugin has no folder here: its thread stays, with any call it is answering.
+        inner
+            .workers
+            .retain(|n, _| names.contains(n) || core::find(n).is_some());
         names
             .iter()
             .filter_map(|name| {
@@ -293,25 +369,268 @@ impl Plugins {
             .collect()
     }
 
-    /// Reads `name`'s spec again if its file changed, and unloads it if so.
+    /// The security scanners bundled with nit, in their order.
+    pub fn core_scanners(&self) -> Vec<Scanner> {
+        let specs = self.core_specs();
+        core::CORE
+            .iter()
+            .filter_map(|plugin| specs.get(plugin.name))
+            .flat_map(|spec| spec.scanners.clone())
+            .collect()
+    }
+
+    /// Resolves the scanners whose arguments are a Lua function, by running that function in
+    /// the plugin's worker with its options and the checkout. A scanner whose function fails or
+    /// times out is left out and its error goes to the plugin's log.
+    pub async fn resolve_scanners(&self, scanners: Vec<Scanner>, root: &str) -> Vec<Scanner> {
+        let review = Arc::new(ReviewContext {
+            repo: root.to_string(),
+            branch: String::new(),
+            base: String::new(),
+            merge_base: String::new(),
+            files: vec![],
+        });
+        let mut out = Vec::with_capacity(scanners.len());
+        for mut scanner in scanners {
+            if !scanner.dynamic_args {
+                out.push(scanner);
+                continue;
+            }
+            let plugin = scanner
+                .id
+                .split_once('.')
+                .map_or_else(|| scanner.id.clone(), |(plugin, _)| plugin.to_string());
+            let stop = Arc::new(Stop::default());
+            worker::stop_at(Instant::now() + self.limits.command, &stop);
+            let (reply, answer) = tokio::sync::oneshot::channel();
+            let job = Work::ScanArgs(ScanArgsJob {
+                scan: scanner.id.clone(),
+                stop,
+                reply,
+                review: Some(Arc::clone(&review)),
+            });
+            let sent = {
+                let mut inner = self.inner();
+                self.send(&mut inner, &plugin, job)
+            };
+            let resolved = match sent {
+                Err(why) => Err(CheckFailure::Failed(why)),
+                Ok(()) => answer.await.unwrap_or(Err(CheckFailure::Cancelled)),
+            };
+            match resolved {
+                Ok(args) => {
+                    let program = scanner.command.first().cloned().unwrap_or_default();
+                    scanner.command = vec![program];
+                    scanner.command.extend(args);
+                    scanner.dynamic_args = false;
+                    out.push(scanner);
+                }
+                Err(failure) => {
+                    self.report_failure(&plugin, &scanner.name, &scanner.id, failure);
+                }
+            }
+        }
+        out
+    }
+
+    /// Forges from active plugins and bundled core plugins, in that order.
+    pub fn forges(&self) -> Vec<Forge> {
+        let core_specs = self.core_specs();
+        let mut out: Vec<Forge> = core::CORE
+            .iter()
+            .filter_map(|plugin| core_specs.get(plugin.name))
+            .flat_map(|spec| spec.forges.clone())
+            .collect();
+        let on: Vec<String> = self
+            .list()
+            .into_iter()
+            .filter(|p| p.state == PluginState::On)
+            .map(|p| p.name)
+            .collect();
+        let inner = self.inner();
+        out.extend(
+            on.iter()
+                .filter_map(|name| inner.specs.get(name)?.spec.as_ref().ok())
+                .flat_map(|spec| spec.forges.clone()),
+        );
+        out
+    }
+
+    /// The forge that handles `host`, by its host patterns, from active plugins and bundled
+    /// ones.
+    #[must_use]
+    pub fn forge_for(&self, host: &str) -> Option<Forge> {
+        self.forges().into_iter().find(|forge| {
+            forge
+                .hosts
+                .iter()
+                .any(|pattern| host_matches(pattern, host))
+        })
+    }
+
+    /// Calls method `M` on the forge that handles `host`, and reads its answer as `M`'s output.
+    ///
+    /// # Errors
+    ///
+    /// [`ForgeError::NotProvided`] when no forge handles the host or it doesn't provide `M`;
+    /// otherwise what the plugin raised, an answer `M` doesn't return, or the plugin failing.
+    pub async fn forge<M: forge::Method>(
+        &self,
+        host: &str,
+        input: &M::Input,
+        context: Arc<ReviewContext>,
+    ) -> Result<M::Output, ForgeError> {
+        let args = serde_json::to_value(input)
+            .map_err(|e| ForgeError::Failed(format!("{}'s input: {e}", M::NAME)))?;
+        let answer = self.call_forge(host, M::NAME, args, context).await?;
+        forge::answer::<M>(answer)
+    }
+
+    /// Calls `method` on the forge that handles `host`, with `args` as a JSON value passed to
+    /// the Lua callback and its return value back as JSON.
+    async fn call_forge(
+        &self,
+        host: &str,
+        method: &str,
+        args: serde_json::Value,
+        context: Arc<ReviewContext>,
+    ) -> Result<serde_json::Value, ForgeError> {
+        let Some(forge) = self.forge_for(host) else {
+            return Err(ForgeError::NotProvided(format!("no forge handles {host}")));
+        };
+        if !forge.methods.iter().any(|m| m == method) {
+            return Err(ForgeError::NotProvided(format!(
+                "{} doesn't provide {method}",
+                forge.title
+            )));
+        }
+        let plugin = if forge.core {
+            forge.id.clone()
+        } else {
+            forge
+                .id
+                .split_once('.')
+                .map_or_else(|| forge.id.clone(), |(plugin, _)| plugin.to_string())
+        };
+        let stop = Arc::new(Stop::default());
+        worker::stop_at(Instant::now() + self.limits.command, &stop);
+        let (reply, answer) = tokio::sync::oneshot::channel();
+        let job = Work::Forge(Box::new(ForgeJob {
+            forge: forge.id.clone(),
+            method: method.to_string(),
+            args,
+            stop,
+            reply,
+            review: Some(context),
+        }));
+        let sent = {
+            let mut inner = self.inner();
+            self.send(&mut inner, &plugin, job)
+        };
+        // Not sent: the plugin is off, or its thread couldn't start. Not its bug.
+        sent.map_err(ForgeError::Failed)?;
+        match answer.await.unwrap_or(Err(CheckFailure::Cancelled)) {
+            Ok(value) => Ok(value),
+            Err(failure) => {
+                let task = format!("{}.{method}", forge.id);
+                let reported = self.report_failure(&plugin, &forge.title, &task, failure);
+                Err(match reported.fault {
+                    Some(fault) => ForgeError::Fault(fault),
+                    None => ForgeError::Failed(reported.message),
+                })
+            }
+        }
+    }
+
+    /// Records a failed worker job against its plugin and says what went wrong. Only a Lua error
+    /// (the plugin's bug) counts as a crash, and turns the plugin off when it has crashed too
+    /// often; a kind it raised with `nit.error` is the plugin telling what happened.
+    fn report_failure(
+        &self,
+        plugin: &str,
+        what: &str,
+        task: &str,
+        failure: CheckFailure,
+    ) -> Reported {
+        let (level, message, crash, fault) = match failure {
+            CheckFailure::Cancelled => ("info", format!("{task}: cancelled"), false, None),
+            CheckFailure::TooLong => {
+                let secs = self.limits.command.as_secs_f64();
+                (
+                    "warn",
+                    format!("{what} took longer than {secs} s, so nit stopped it"),
+                    false,
+                    None,
+                )
+            }
+            CheckFailure::Failed(message) => ("error", format!("{task}: {message}"), true, None),
+            CheckFailure::Threw {
+                kind,
+                message,
+                retry_after,
+            } => match fault_kind(&kind) {
+                None => ("info", format!("{task}: cancelled: {message}"), false, None),
+                Some(k) => (
+                    "warn",
+                    format!("{task}: {kind}: {message}"),
+                    false,
+                    Some(fault(k, &message, retry_after)),
+                ),
+            },
+        };
+        let mut inner = self.inner();
+        self.record(&mut inner, plugin, &Of::default(), level, &message);
+        if crash && self.crashed(&mut inner, plugin) {
+            let text = format!(
+                "turned off: it failed {} times in a minute",
+                self.limits.crashes
+            );
+            self.record(&mut inner, plugin, &Of::default(), "error", &text);
+        }
+        Reported { message, fault }
+    }
+
+    /// The specs of the bundled plugins, read the first time they are asked for.
+    fn core_specs(&self) -> &HashMap<String, Spec> {
+        self.core_specs.get_or_init(|| {
+            let mut out = HashMap::new();
+            for plugin in core::CORE {
+                let Some(source) = plugin.file("plugin.lua") else {
+                    continue;
+                };
+                match spec::read_named(plugin.name, source) {
+                    Ok(mut spec) => {
+                        for scanner in &mut spec.scanners {
+                            scanner.core = true;
+                        }
+                        for forge in &mut spec.forges {
+                            forge.core = true;
+                        }
+                        out.insert(plugin.name.to_string(), spec);
+                    }
+                    Err(e) => (self.print)(&format!("core plugin {}: {e}", plugin.name)),
+                }
+            }
+            out
+        })
+    }
+
+    /// Reads `name`'s spec again if its files changed, and unloads it if so.
     fn refresh(&self, inner: &mut Inner, name: &str) {
         let dir = self.dir.join(name);
-        let Ok(source) = std::fs::read_to_string(dir.join("plugin.lua")) else {
-            inner.specs.remove(name);
-            inner.workers.remove(name);
-            return;
-        };
-        let hash: [u8; 32] = Sha256::digest(source.as_bytes()).into();
+        let hash = tree_stamp(&dir);
         if inner.specs.get(name).is_some_and(|r| r.hash == hash) {
             return;
         }
-        inner.specs.insert(
-            name.to_string(),
-            Read {
-                hash,
-                spec: spec::read(&dir, &source),
-            },
-        );
+        if !spec::has_entry(&dir) {
+            inner.specs.remove(name);
+            inner.workers.remove(name);
+            return;
+        }
+        let parsed = spec::read_installed(&dir);
+        inner
+            .specs
+            .insert(name.to_string(), Read { hash, spec: parsed });
         inner.workers.remove(name);
     }
 
@@ -324,7 +643,6 @@ impl Plugins {
     /// # Errors
     ///
     /// [`NoCommand`] when no plugin declares `command`.
-    #[allow(clippy::needless_pass_by_value)] // Kept by the run until it ends.
     pub fn run(
         &self,
         command: &str,
@@ -332,9 +650,26 @@ impl Plugins {
         traceparent: Option<&str>,
         publish: Publish,
     ) -> Result<PluginRun, NoCommand> {
+        self.run_with_review(command, review, traceparent, publish, None)
+    }
+
+    /// Starts `command` with the review context its callback can read through `ctx.review`.
+    ///
+    /// # Errors
+    ///
+    /// [`NoCommand`] when no plugin declares `command`.
+    #[allow(clippy::needless_pass_by_value)] // Kept by the run until it ends.
+    pub fn run_with_review(
+        &self,
+        command: &str,
+        review: &str,
+        traceparent: Option<&str>,
+        publish: Publish,
+        context: Option<Arc<ReviewContext>>,
+    ) -> Result<PluginRun, NoCommand> {
         let name = command.split('.').next().unwrap_or_default().to_string();
         let mut inner = self.inner();
-        if self.dir.join(&name).join("plugin.lua").is_file() {
+        if spec::has_entry(&self.dir.join(&name)) {
             self.refresh(&mut inner, &name);
         }
         let title = inner
@@ -373,12 +708,13 @@ impl Plugins {
         let stop = Arc::new(Stop::default());
         worker::stop_at(Instant::now() + self.limits.command, &stop);
         let (reply, answer) = tokio::sync::oneshot::channel();
-        let job = Job {
+        let job = Work::Command(CommandJob {
             command: command.to_string(),
             run: run.id.clone(),
             stop: stop.clone(),
             reply,
-        };
+            review: context,
+        });
         if let Err(why) = self.send(&mut inner, &name, job) {
             drop(inner);
             return Ok(self.finish_now(run, &why, &publish));
@@ -407,26 +743,137 @@ impl Plugins {
         Ok(run)
     }
 
-    /// Hands `job` to the plugin's thread, starting it with the first.
-    fn send(&self, inner: &mut Inner, name: &str, job: Job) -> Result<(), String> {
-        let hash = inner.specs.get(name).map_or_default(|r| r.hash);
+    /// Hands `work` to the plugin's thread, starting it with the first.
+    fn send(&self, inner: &mut Inner, name: &str, work: Work) -> Result<(), String> {
+        let core = core::find(name);
+        let hash = if core.is_some() {
+            [0; 32]
+        } else {
+            inner.specs.get(name).map_or_default(|r| r.hash)
+        };
         if inner.workers.get(name).is_none_or(|(h, _)| *h != hash) {
+            let spec = if core.is_some() {
+                self.core_specs()
+                    .get(name)
+                    .cloned()
+                    .ok_or_else(|| "the bundled plugin's spec can't be read".to_string())?
+            } else {
+                inner
+                    .specs
+                    .get(name)
+                    .and_then(|r| r.spec.as_ref().ok())
+                    .cloned()
+                    .ok_or_else(|| "the plugin's spec can't be read".to_string())?
+            };
+            let source = core.map_or_else(|| Source::Dir(self.dir.join(name)), Source::Embedded);
             let host: Arc<dyn Host> = Arc::new(Link(self.me.clone()));
             let worker = Worker::start(
-                self.dir.join(name),
+                source,
                 name.to_string(),
                 self.limits.memory,
                 host,
+                spec,
+                self.options_of(name),
             )
             .map_err(|e| format!("nit couldn't start the plugin: {e}"))?;
             inner.workers.insert(name.to_string(), (hash, worker));
         }
-        if let Some(Ok(())) = inner.workers.get(name).map(|(_, w)| w.send(job)) {
+        if let Some(Ok(())) = inner.workers.get(name).map(|(_, w)| w.send(work)) {
             Ok(())
         } else {
             inner.workers.remove(name);
             Err("the plugin's thread stopped".into())
         }
+    }
+
+    /// Runs every active plugin check over `files` for the page of `review`, returning their
+    /// findings. Files are filtered in Rust; a plugin gets one job per check with only the files
+    /// its filters match.
+    pub async fn run_checks(
+        &self,
+        review: &str,
+        context: Arc<ReviewContext>,
+        files: Vec<CheckInput>,
+    ) -> Vec<CheckFinding> {
+        let files = Arc::new(files);
+        let active = self.active_checks();
+        if files.is_empty() || active.is_empty() {
+            return vec![];
+        }
+        let mut waiting = vec![];
+        let mut stops: Vec<Arc<Stop>> = vec![];
+        {
+            let mut inner = self.inner();
+            for check in active {
+                let picked = check::matching(&check, &files);
+                if picked.is_empty() {
+                    continue;
+                }
+                let Some(plugin) = check.id.split('.').next().filter(|p| !p.is_empty()) else {
+                    continue;
+                };
+                let plugin = plugin.to_string();
+                let stop = Arc::new(Stop::default());
+                worker::stop_at(Instant::now() + self.limits.command, &stop);
+                let (reply, answer) = tokio::sync::oneshot::channel();
+                let job = CheckJob {
+                    check: check.id.clone(),
+                    files: Arc::clone(&files),
+                    picked,
+                    stop: stop.clone(),
+                    reply,
+                    review: Some(Arc::clone(&context)),
+                };
+                match self.send(&mut inner, &plugin, Work::Check(job)) {
+                    Ok(()) => {
+                        inner.checks_live.push((review.to_string(), stop.clone()));
+                        stops.push(stop);
+                        waiting.push((check, plugin, answer));
+                    }
+                    Err(why) => {
+                        let message = format!("{}: {why}", check.title);
+                        self.record(&mut inner, &plugin, &Of::default(), "error", &message);
+                    }
+                }
+            }
+        }
+        let mut findings = vec![];
+        let mut failures = vec![];
+        for (check, plugin, answer) in waiting {
+            let outcome = answer.await.unwrap_or_default();
+            findings.extend(outcome.findings);
+            if let Some(failure) = outcome.failure {
+                failures.push((check, plugin, failure));
+            }
+        }
+        self.inner()
+            .checks_live
+            .retain(|(_, stop)| !stops.iter().any(|s| Arc::ptr_eq(s, stop)));
+        for (check, plugin, failure) in failures {
+            // The review closed under them: nothing to say.
+            if !matches!(failure, CheckFailure::Cancelled) {
+                self.report_failure(&plugin, &check.title, &check.id, failure);
+            }
+        }
+        findings.sort_by(|a, b| {
+            (&a.path, a.line, &a.check, &a.message).cmp(&(&b.path, b.line, &b.check, &b.message))
+        });
+        findings
+    }
+
+    /// Checks from plugins that are on, by their spec as it is now.
+    fn active_checks(&self) -> Vec<Check> {
+        let on: Vec<String> = self
+            .list()
+            .into_iter()
+            .filter(|p| p.state == PluginState::On)
+            .map(|p| p.name)
+            .collect();
+        let inner = self.inner();
+        on.iter()
+            .filter_map(|name| inner.specs.get(name)?.spec.as_ref().ok())
+            .flat_map(|spec| spec.checks.clone())
+            .collect()
     }
 
     fn finish_now(&self, mut run: PluginRun, why: &str, publish: &Publish) -> PluginRun {
@@ -549,10 +996,14 @@ impl Plugins {
         was_off
     }
 
-    /// Stops every command `review`'s page started: it closed.
+    /// Stops every command and check `review`'s page started: it closed.
     pub fn cancel_review(&self, review: &str) {
-        for live in self.inner().runs.values().filter(|l| l.review == review) {
+        let inner = self.inner();
+        for live in inner.runs.values().filter(|l| l.review == review) {
             live.stop.stop(Reason::Cancelled);
+        }
+        for (_, stop) in inner.checks_live.iter().filter(|(r, _)| r == review) {
+            stop.stop(Reason::Cancelled);
         }
     }
 
@@ -676,6 +1127,40 @@ impl Host for Link {
     }
 }
 
+/// What changed in a plugin's folder: every file's path, size and modification time.
+fn tree_stamp(dir: &Path) -> [u8; 32] {
+    fn add(dir: &Path, base: &Path, hasher: &mut Sha256) -> std::io::Result<()> {
+        let mut entries: Vec<_> = std::fs::read_dir(dir)?.collect::<Result<_, _>>()?;
+        entries.sort_by_key(std::fs::DirEntry::file_name);
+        for entry in entries {
+            let name = entry.file_name();
+            if name == ".git" {
+                continue;
+            }
+            let path = entry.path();
+            let meta = entry.metadata()?;
+            let rel = path.strip_prefix(base).unwrap_or(&path);
+            hasher.update(rel.to_string_lossy().as_bytes());
+            hasher.update(meta.len().to_ne_bytes());
+            let modified = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0, |d| d.as_nanos());
+            hasher.update(modified.to_ne_bytes());
+            if meta.is_dir() {
+                add(&path, base, hasher)?;
+            }
+        }
+        Ok(())
+    }
+    let mut hasher = Sha256::new();
+    if add(dir, dir, &mut hasher).is_err() {
+        return [0; 32];
+    }
+    hasher.finalize().into()
+}
+
 /// The trace id in a W3C `traceparent` (`00-<trace>-<span>-<flags>`), or a new one.
 fn trace_of(traceparent: Option<&str>) -> String {
     let given = traceparent.and_then(|t| t.split('-').nth(1)).filter(|id| {
@@ -693,6 +1178,19 @@ fn trace_of(traceparent: Option<&str>) -> String {
         },
         str::to_ascii_lowercase,
     )
+}
+
+/// Whether `pattern` names `host`: an exact host, `*.host` for any subdomain, or `*` for any.
+fn host_matches(pattern: &str, host: &str) -> bool {
+    let host = host.to_ascii_lowercase();
+    let pattern = pattern.to_ascii_lowercase();
+    if pattern == "*" {
+        return true;
+    }
+    if let Some(suffix) = pattern.strip_prefix("*.") {
+        return host == suffix || host.ends_with(&format!(".{suffix}"));
+    }
+    host == pattern
 }
 
 /// The plugin as a person reads it: `linear` → `Linear`.
@@ -732,7 +1230,8 @@ fn raisable(kind: PluginFaultKind) -> bool {
     use PluginFaultKind as K;
     match kind {
         K::TooLong | K::Stopped => false,
-        K::Forbidden
+        K::SignedOut
+        | K::Forbidden
         | K::NotFound
         | K::RateLimited
         | K::Offline
@@ -762,13 +1261,26 @@ fn fault(kind: PluginFaultKind, message: &str, retry_after: Option<f64>) -> Plug
     }
 }
 
+/// What [`Plugins::report_failure`] logged, and the fault the plugin raised, when it raised one.
+struct Reported {
+    message: String,
+    fault: Option<PluginFault>,
+}
+
 /// Whether a plugin is on, by its name.
 type IsOn = dyn Fn(&str) -> bool + Send + Sync;
 
-/// The line a Luau error is on: `demo/plugin.lua:20: …` is on 20.
-fn line_of_error(error: &str) -> Option<u32> {
-    let (_, after) = error.split_once("plugin.lua:")?;
-    after.split(':').next()?.parse().ok()
+/// A plugin's configured option values, by its name.
+type OptionsOf = dyn Fn(&str) -> serde_json::Map<String, serde_json::Value> + Send + Sync;
+
+/// The file and line a Luau error names, as `demo/hooks/open.luau:20: …` says.
+fn error_location(error: &str, name: &str) -> Option<(String, u32)> {
+    let marker = format!("{name}/");
+    let at = error.find(&marker)?;
+    let rest = &error[at..];
+    let (file, after) = rest.split_once(':')?;
+    let (line, _) = after.split_once(':')?;
+    Some((file.strip_prefix(&marker)?.to_string(), line.parse().ok()?))
 }
 
 fn stopped_fault(label: &str, crashes: usize) -> PluginFault {

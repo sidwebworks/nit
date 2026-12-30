@@ -217,6 +217,8 @@ export function faultCopy(run: PluginRun): { title: string; detail: string | nul
       return { title: `Can't reach ${label}`, detail: message, fixes: ["retry"] };
     case "unavailable":
       return { title: `${label} isn't available`, detail: message, fixes: ["retry"] };
+    case "signed_out":
+      return { title: `${label} needs you to sign in`, detail: message, fixes: ["retry"] };
     case "forbidden":
       return { title: `${label} turned the key down`, detail: message, fixes: ["retry"] };
     case "not_found":

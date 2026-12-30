@@ -26,6 +26,7 @@ export type PostResult = typeof PostResult.Type;
 /** Why a plugin's command couldn't do it, in the kinds nit shows the same way for every plugin. */
 export const PluginFault = Schema.Struct({
   kind: Schema.Literals([
+    "signed_out",
     "forbidden",
     "not_found",
     "rate_limited",

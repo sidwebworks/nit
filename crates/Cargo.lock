@@ -4003,12 +4003,17 @@ dependencies = [
 name = "nit-plugins"
 version = "0.1.0"
 dependencies = [
+ "globset",
  "mlua",
  "nit-app",
+ "regex",
+ "reqwest",
  "serde",
+ "serde_json",
  "sha2 0.10.9",
  "tempfile",
  "tokio",
+ "toml",
  "ts-rs",
 ]
 

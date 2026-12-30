@@ -153,6 +153,29 @@ fn plugins() -> Arc<nit_plugins::Plugins> {
             .config
             .plugin_on(name)
     });
+    plugins.follow_options(|name| {
+        let config = nit_app::conf::file::ConfigFile::shared()
+            .get()
+            .config
+            .clone();
+        let mut options = config
+            .plugins
+            .get(name)
+            .map_or_else(serde_json::Map::new, |plugin| plugin.options.clone());
+        if let Some(core) = config.security.core_options(name) {
+            options.extend(core);
+        }
+        if name == "github" {
+            if let Some(token) = nit_repo::github::api::token_now("github.com") {
+                options.insert("token".into(), json!(token));
+            }
+            if let Some(at) = nit_repo::github::api::test_server() {
+                options.insert("rest".into(), json!(at));
+                options.insert("api".into(), json!(format!("{at}/graphql")));
+            }
+        }
+        options
+    });
     plugins
 }
 

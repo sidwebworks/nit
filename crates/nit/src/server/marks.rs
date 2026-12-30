@@ -20,6 +20,7 @@ use nit_app::sync::lock;
 use nit_app::term;
 use nit_app::types::LiveEvent;
 use nit_code::patch::FileDiffs;
+use nit_plugins::forge;
 use nit_repo::git;
 use nit_repo::github::post::{Mark, Marks, MarksError, MARKS_AT_ONCE};
 
@@ -222,7 +223,7 @@ async fn read(s: &AppState, known: &mut Known, afresh: bool) -> Result<(), Marks
     if !read_again {
         return Ok(());
     }
-    known.marks = s.github.marks().await?;
+    known.marks = read_marks(s).await?;
     known.read = Some(Instant::now());
     known.sent.retain(|_, (_, at)| at.elapsed() < SETTLES);
     for (path, (viewed, _)) in &known.sent {
@@ -326,7 +327,7 @@ async fn pass(s: &Shared, known: &mut Known, afresh: bool) -> Result<(), MarksEr
     }
     for (viewed, paths) in [false, true].into_iter().zip(send) {
         for paths in paths.chunks(MARKS_AT_ONCE) {
-            s.github.set_marks(&marks.pr, paths, viewed).await?;
+            set_marks(s, &marks.pr, paths, viewed).await?;
             for path in paths {
                 agreed.files.insert(path.clone(), viewed);
                 marks.files.insert(path.clone(), mark_of(viewed));
@@ -336,6 +337,102 @@ async fn pass(s: &Shared, known: &mut Known, afresh: bool) -> Result<(), MarksEr
         }
     }
     Ok(())
+}
+
+/// What the forge has marked viewed for each file of the pull request, through its plugin, with
+/// the old GitHub path as a fallback until every forge implements it.
+async fn read_marks(s: &AppState) -> Result<Option<Marks>, MarksError> {
+    let state = s.github.current(false).await;
+    let Some(ready) = state.ready() else {
+        return s.github.marks().await;
+    };
+    let Some(remote) = git::origin(&s.root).await else {
+        return s.github.marks().await;
+    };
+    let context = Arc::new(super::plugins::review_context(s).await);
+    let input = forge::ReadViewedMarksInput {
+        action: forge::Read,
+        owner: remote.owner,
+        name: remote.name,
+        number: ready.pr.number,
+        pr: ready.pr.id.clone(),
+        viewer: ready.viewer.clone(),
+    };
+    match s
+        .plugins
+        .forge::<forge::ReadViewedMarks>(&remote.host, &input, context)
+        .await
+    {
+        Ok(read) => {
+            let files = read
+                .files
+                .into_iter()
+                .map(|(path, state)| {
+                    let mark = match state {
+                        forge::ViewedState::Viewed => Mark::Viewed,
+                        forge::ViewedState::Dismissed => Mark::Dismissed,
+                        forge::ViewedState::Unviewed => Mark::Unviewed,
+                    };
+                    (path, mark)
+                })
+                .collect::<BTreeMap<_, _>>();
+            Ok(Some(Marks {
+                pr: ready.pr.id.clone(),
+                viewer: ready.viewer.clone(),
+                head: read
+                    .head
+                    .filter(|h| !h.is_empty())
+                    .unwrap_or_else(|| ready.pr.head_sha.clone()),
+                merge_base: ready.pr.merge_base.clone(),
+                files,
+            }))
+        }
+        Err(e) if super::plugins::use_own(&e) => s.github.marks().await,
+        Err(e) => Err(marks_error(&e)),
+    }
+}
+
+/// A plugin error as `MarksError`: refused when the forge said no to the sign-in, the same the
+/// next time; otherwise it wasn't reached, or asked nit to slow down.
+fn marks_error(e: &nit_plugins::ForgeError) -> MarksError {
+    use nit_app::types::PluginFaultKind as K;
+    let refused = matches!(
+        e,
+        nit_plugins::ForgeError::Fault(f) if matches!(f.kind, K::SignedOut | K::Forbidden | K::NotFound)
+    );
+    MarksError {
+        message: e.to_string(),
+        refused,
+    }
+}
+
+/// Marks `paths` viewed or not on the forge, through its plugin, with the old GitHub path as a
+/// fallback until every forge implements it.
+async fn set_marks(
+    s: &AppState,
+    pr: &str,
+    paths: &[String],
+    viewed: bool,
+) -> Result<(), MarksError> {
+    let host = git::origin(&s.root)
+        .await
+        .map_or_else(|| "github.com".to_string(), |remote| remote.host);
+    let context = Arc::new(super::plugins::review_context(s).await);
+    let input = forge::SetViewedMarksInput {
+        action: forge::Set,
+        pr: pr.to_owned(),
+        paths: paths.to_vec(),
+        viewed,
+    };
+    match s
+        .plugins
+        .forge::<forge::SetViewedMarks>(&host, &input, context)
+        .await
+    {
+        Ok(_) => Ok(()),
+        Err(e) if super::plugins::use_own(&e) => s.github.set_marks(pr, paths, viewed).await,
+        Err(e) => Err(marks_error(&e)),
+    }
 }
 
 fn mark_of(viewed: bool) -> Mark {

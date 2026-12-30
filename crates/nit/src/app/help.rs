@@ -26,6 +26,7 @@ pub const COMMANDS: &[&str] = &[
     "stop",
     "logs",
     "service",
+    "plugin",
     "mcp",
     "acp",
     "license",
@@ -69,6 +70,17 @@ const TOP: &[L] = &[
         "nit service install",
         "start it at login; service uninstall undoes it",
     ),
+    H("Plugins", "commands, scanners and integrations of your own"),
+    Row("nit plugin add <url>", "install from Git; pin with #ref"),
+    Row(
+        "nit plugin list",
+        "installed plugins and where they came from",
+    ),
+    Row(
+        "nit plugin update",
+        "update managed plugins to their tracked ref",
+    ),
+    Row("nit plugin enable|disable", "turn a plugin on or off"),
     H(
         "AI",
         "on your own key or a coding agent; choose it in Settings → AI",
@@ -141,6 +153,50 @@ fn page(command: &str) -> Option<(&'static str, &'static [L])> {
                 Row("nit logs -f", "watch while you try something again"),
                 H("See also", ""),
                 Row("nit --attach", "open a review and follow the log in one go"),
+            ],
+        ),
+        "plugin" => (
+            "nit plugin <command>",
+            &[
+                P(
+                    "Installs and manages plugins from Git repositories. A repository holds \
+                     plugin.lua at its root, or in the folder passed with --path. A plugin \
+                     registers itself with nit.plugin, nit.command, nit.check and \
+                     nit.scanner; older plugins return a table from nit.plugin. The name in \
+                     plugin.lua decides the plugin's folder under the plugins folder beside \
+                     config.toml.",
+                ),
+                H("Commands", ""),
+                Row(
+                    "nit plugin add <url>",
+                    "install from Git; --path picks a folder",
+                ),
+                Row("nit plugin list", "plugins, versions and sources"),
+                Row("nit plugin update [name]", "update one or all managed plugins"),
+                Row("nit plugin remove <name>", "remove its folder and source record"),
+                Row("nit plugin enable|disable <name>", "turn a plugin on or off"),
+                H("Good to know", ""),
+                Li(
+                    "A Git plugin is copied into the plugins folder without .git. The lock \
+                     file plugins.lock.toml records its URL, path, ref and commit.",
+                ),
+                Li(
+                    "Refs may be branches, tags or full commit SHAs. Updates fetch the \
+                     tracked ref and leave the old copy in place when the new one fails.",
+                ),
+                Li(
+                    "Plugins in the folder without a lock entry are local. list shows them; \
+                     update leaves them alone.",
+                ),
+                H("Examples", ""),
+                Row(
+                    "nit plugin add <url>#v1.2.0",
+                    "install a tagged release",
+                ),
+                Row(
+                    "nit plugin add ./repo --path plugins/demo",
+                    "install a repository subfolder",
+                ),
             ],
         ),
         "service" => (

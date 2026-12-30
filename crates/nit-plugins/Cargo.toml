@@ -15,13 +15,20 @@ testing = ["dep:ts-rs"]
 ts-rs = { workspace = true, optional = true }
 nit-app.workspace = true
 # Luau, built into nit: its sandbox, memory limit and interrupt keep a plugin in its place. MIT.
-mlua = { version = "0.12.3", features = ["luau", "async", "vendored"] }
+# `luau-jit` compiles chunks to native code where the CPU supports it, falling back otherwise.
+mlua = { version = "0.12.3", features = ["luau", "luau-jit", "async", "vendored"] }
 tokio = { workspace = true, features = ["rt"] }
 serde.workspace = true
+serde_json.workspace = true
 sha2.workspace = true
+regex.workspace = true
+globset.workspace = true
+reqwest.workspace = true
+# Git-installed plugins: the lock file beside the plugins folder, and staging clones.
+toml.workspace = true
+tempfile.workspace = true
 
 [dev-dependencies]
-tempfile.workspace = true
 tokio = { workspace = true, features = ["rt", "macros", "time"] }
 
 [lints]

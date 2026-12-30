@@ -57,6 +57,11 @@ enum Sub {
         #[arg(value_parser = ["install", "uninstall"])]
         action: String,
     },
+    /// Install and manage plugins from Git.
+    Plugin {
+        #[command(subcommand)]
+        action: Option<PluginSub>,
+    },
     /// nit's code tools for any agent, over MCP on stdin and stdout; `nit mcp skill` installs
     /// the skills that teach an agent to use them, `nit mcp add <app>` adds nit to an app's MCP
     /// servers.
@@ -121,6 +126,52 @@ enum Sub {
 }
 
 #[derive(Debug, Subcommand)]
+enum PluginSub {
+    /// Install a plugin from a Git repository: `url[#ref]`, with an optional folder in the repo.
+    Add {
+        url: String,
+        #[arg(long)]
+        path: Option<String>,
+        /// The branch, tag or full commit SHA to track. Default: the repository's branch.
+        #[arg(long = "ref")]
+        reference: Option<String>,
+    },
+    /// List installed plugins, their folders and where managed ones came from.
+    List,
+    /// Update one managed plugin, or every managed plugin.
+    Update { name: Option<String> },
+    /// Remove an installed plugin.
+    Remove { name: String },
+    /// Turn an installed plugin on.
+    Enable { name: String },
+    /// Turn an installed plugin off.
+    Disable { name: String },
+}
+
+/// What `nit plugin` was asked to do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PluginCmd {
+    Add {
+        url: String,
+        path: Option<String>,
+        reference: Option<String>,
+    },
+    List,
+    Update {
+        name: Option<String>,
+    },
+    Remove {
+        name: String,
+    },
+    Enable {
+        name: String,
+    },
+    Disable {
+        name: String,
+    },
+}
+
+#[derive(Debug, Subcommand)]
 enum LicenseSub {
     /// Activate a licence key on this device.
     Activate { key: String },
@@ -142,6 +193,7 @@ pub enum License {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Cli {
     License(License),
+    Plugin(PluginCmd),
     Review {
         target: Option<String>,
         attach: bool,
@@ -254,6 +306,22 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Cli, NitError> {
         Some(Sub::Service { action }) => Cli::Service {
             install: action == "install",
         },
+        Some(Sub::Plugin { action }) => Cli::Plugin(match action {
+            Some(PluginSub::Add {
+                url,
+                path,
+                reference,
+            }) => PluginCmd::Add {
+                url,
+                path,
+                reference,
+            },
+            Some(PluginSub::List) | None => PluginCmd::List,
+            Some(PluginSub::Update { name }) => PluginCmd::Update { name },
+            Some(PluginSub::Remove { name }) => PluginCmd::Remove { name },
+            Some(PluginSub::Enable { name }) => PluginCmd::Enable { name },
+            Some(PluginSub::Disable { name }) => PluginCmd::Disable { name },
+        }),
         Some(Sub::Daemon { service, takeover }) => Cli::Daemon { service, takeover },
         Some(Sub::OpenLink { link }) => Cli::OpenLink(link),
         #[cfg(target_os = "macos")]
@@ -484,6 +552,68 @@ mod tests {
                 service: false,
                 takeover: true
             })
+        );
+    }
+
+    #[test]
+    fn plugin_commands_and_flags() {
+        assert_eq!(
+            cli(&["plugin"]),
+            Ok(Cli::Plugin(PluginCmd::List)),
+            "plugin alone lists the plugins"
+        );
+        assert_eq!(cli(&["plugin", "list"]), Ok(Cli::Plugin(PluginCmd::List)));
+        assert_eq!(
+            cli(&["plugin", "add", "https://example.com/demo.git"]),
+            Ok(Cli::Plugin(PluginCmd::Add {
+                url: "https://example.com/demo.git".into(),
+                path: None,
+                reference: None,
+            }))
+        );
+        assert_eq!(
+            cli(&[
+                "plugin",
+                "add",
+                "https://example.com/mono.git",
+                "--path",
+                "plugins/linear",
+                "--ref",
+                "v1.2.0",
+            ]),
+            Ok(Cli::Plugin(PluginCmd::Add {
+                url: "https://example.com/mono.git".into(),
+                path: Some("plugins/linear".into()),
+                reference: Some("v1.2.0".into()),
+            }))
+        );
+        assert_eq!(
+            cli(&["plugin", "update"]),
+            Ok(Cli::Plugin(PluginCmd::Update { name: None }))
+        );
+        assert_eq!(
+            cli(&["plugin", "update", "linear"]),
+            Ok(Cli::Plugin(PluginCmd::Update {
+                name: Some("linear".into())
+            }))
+        );
+        assert_eq!(
+            cli(&["plugin", "remove", "linear"]),
+            Ok(Cli::Plugin(PluginCmd::Remove {
+                name: "linear".into()
+            }))
+        );
+        assert_eq!(
+            cli(&["plugin", "enable", "linear"]),
+            Ok(Cli::Plugin(PluginCmd::Enable {
+                name: "linear".into()
+            }))
+        );
+        assert_eq!(
+            cli(&["plugin", "disable", "linear"]),
+            Ok(Cli::Plugin(PluginCmd::Disable {
+                name: "linear".into()
+            }))
         );
     }
 

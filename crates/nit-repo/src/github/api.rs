@@ -121,7 +121,7 @@ pub(crate) struct Api {
 }
 
 /// The GitHub the browser tests (e2e/) give a debug nit, in place of every host's. A release build
-/// never reads it.
+/// never reads it. The GitHub plugin is pointed at it too, so both ask the same server.
 #[must_use]
 pub fn test_server() -> Option<String> {
     #[cfg(debug_assertions)]
@@ -373,6 +373,23 @@ pub(super) async fn sign_in(host: &str) -> Option<(String, TokenSource)> {
 /// The token to call GitHub with, or `None` when you aren't signed in.
 pub(crate) async fn token(host: &str) -> Option<String> {
     sign_in(host).await.map(|(token, _)| token)
+}
+
+/// The token to call GitHub with, read without waiting on a future: for a plugin's options.
+#[must_use]
+pub fn token_now(host: &str) -> Option<String> {
+    if let Some(saved) = keychain::get(&keychain::github_token_name(host)).filter(|t| !t.is_empty())
+    {
+        return Some(saved);
+    }
+    let out = std::process::Command::new("gh")
+        .args(["auth", "token", "--hostname", host])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    let token = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    (!token.is_empty()).then_some(token)
 }
 
 /// Who a token signs in as, and where it came from.

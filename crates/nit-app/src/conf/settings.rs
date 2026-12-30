@@ -527,6 +527,20 @@ impl Default for Security {
 }
 
 impl Security {
+    /// Options a bundled scanner plugin reads, for the settings that drive it.
+    #[must_use]
+    pub fn core_options(&self, name: &str) -> Option<Map<String, Value>> {
+        if name != "trivy" {
+            return None;
+        }
+        let severity = serde_json::to_value(self.severity).ok()?;
+        let scanners: Vec<&str> = self.trivy.scanners.iter().map(|s| s.name()).collect();
+        let mut options = Map::new();
+        options.insert("severity".into(), severity);
+        options.insert("scanners".into(), serde_json::json!(scanners));
+        Some(options)
+    }
+
     /// Whether the scanner nit knows as `id` (its key here) is on; one nit doesn't know is.
     #[must_use]
     pub fn on(&self, id: &str) -> bool {
@@ -549,11 +563,17 @@ impl Security {
 pub struct Plugin {
     /// Offer its commands and run its scanners. Off, Settings still lists it.
     pub on: bool,
+    /// Values for the options the plugin declares with `nit.options`.
+    #[serde(default, skip_serializing_if = "Map::is_empty")]
+    pub options: Map<String, Value>,
 }
 
 impl Default for Plugin {
     fn default() -> Self {
-        Self { on: true }
+        Self {
+            on: true,
+            options: Map::new(),
+        }
     }
 }
 

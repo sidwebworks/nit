@@ -119,9 +119,27 @@ pub(super) async fn github_resolve(
     let Some(resolved) = body["resolved"].as_bool().filter(|_| valid_node_id(&id)) else {
         return Err(fail(400, "invalid request"));
     };
-    s.github
-        .set_resolved(&id, resolved)
+    let host = nit_repo::git::origin(&s.root)
         .await
-        .map_err(|e| fail(502, e))?;
-    ok(json!({"ok": true}))
+        .map_or_else(|| "github.com".to_string(), |remote| remote.host);
+    let context = std::sync::Arc::new(super::plugins::review_context(&s).await);
+    let input = nit_plugins::forge::ResolveThreadInput {
+        thread_id: id.clone(),
+        resolved,
+    };
+    match s
+        .plugins
+        .forge::<nit_plugins::forge::ResolveThread>(&host, &input, context)
+        .await
+    {
+        Ok(_) => ok(json!({"ok": true})),
+        Err(e) if super::plugins::use_own(&e) => {
+            s.github
+                .set_resolved(&id, resolved)
+                .await
+                .map_err(|e| fail(502, e))?;
+            ok(json!({"ok": true}))
+        }
+        Err(e) => Err(super::plugins::forge_refusal(&e)),
+    }
 }

@@ -12,7 +12,7 @@ use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use super::api::{fail, ok, ApiResult};
+use super::api::{fail, ok, ApiError, ApiResult};
 use super::state::Shared;
 use nit_app::term;
 use nit_app::types::{LiveEvent, PluginRun};
@@ -73,10 +73,105 @@ async fn run(State(s): State<Shared>, headers: HeaderMap, Json(body): Json<Run>)
             s.publish(&LiveEvent::Plugin { run: run.clone() });
         }
     });
+    let context = Arc::new(review_context(&s).await);
     let run = plugins
-        .run(&body.command, &s.id, traceparent.as_deref(), publish)
+        .run_with_review(
+            &body.command,
+            &s.id,
+            traceparent.as_deref(),
+            publish,
+            Some(context),
+        )
         .map_err(|e| fail(404, e.0))?;
     ok(json!({ "run": run }))
+}
+
+/// What a plugin command can see of the review: its branch, base and files.
+pub(super) async fn review_context(s: &super::state::AppState) -> nit_plugins::ReviewContext {
+    let patch = s.files(false).await;
+    let whole = patch.whole().await;
+    nit_plugins::ReviewContext {
+        repo: s.root.display().to_string(),
+        branch: s.branch.clone(),
+        base: s.base.clone(),
+        merge_base: s.merge_base().to_string(),
+        files: nit_code::patch::changed_paths(&whole),
+    }
+}
+
+/// `checks.run`: the changed files to check; all of them when not given.
+#[derive(Debug, Default, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct ChecksInput {
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional))]
+    pub paths: Option<Vec<String>>,
+}
+
+/// `checks.run`: runs the plugins' checks over the files the review changes, or those of them
+/// `paths` names.
+pub(super) async fn run_checks(s: Shared, input: ChecksInput) -> Result<CheckAnswer, ApiError> {
+    let plugins = Arc::clone(&s.plugins);
+    let patch = s.files(false).await;
+    let whole = patch.whole().await;
+    let context = Arc::new(nit_plugins::ReviewContext {
+        repo: s.root.display().to_string(),
+        branch: s.branch.clone(),
+        base: s.base.clone(),
+        merge_base: s.merge_base().to_string(),
+        files: nit_code::patch::changed_paths(&whole),
+    });
+    let root = s.root.clone();
+    let for_inputs = Arc::clone(&whole);
+    let mut files = tokio::task::spawn_blocking(move || check_inputs(&root, &for_inputs))
+        .await
+        .map_err(|e| fail(500, e.to_string()))?;
+    if let Some(paths) = &input.paths {
+        files.retain(|f| paths.contains(&f.path));
+    }
+    let findings = plugins.run_checks(&s.id, context, files).await;
+    Ok(CheckAnswer { findings })
+}
+
+/// `checks.run`: what the plugins' checks found in the changed files.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub(super) struct CheckAnswer {
+    findings: Vec<nit_plugins::CheckFinding>,
+}
+
+/// The changed files of `patch`, read from `root` at their new side: path, text and changed lines.
+fn check_inputs(root: &std::path::Path, patch: &str) -> Vec<nit_plugins::CheckInput> {
+    let mut out = vec![];
+    for file in nit_code::patch::parse(patch) {
+        if file.kind == nit_code::patch::Kind::Deleted {
+            continue;
+        }
+        let (mut lines, _) = nit_code::patch::changed_lines(&file);
+        lines.sort_unstable();
+        lines.dedup();
+        if lines.is_empty() {
+            continue;
+        }
+        let Ok(full) = nit_repo::git::safe_path(root, &file.name) else {
+            continue;
+        };
+        let Ok(meta) = std::fs::metadata(&full) else {
+            continue;
+        };
+        if !meta.is_file() || meta.len() > 2 << 20 {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(&full) else {
+            continue;
+        };
+        out.push(nit_plugins::CheckInput {
+            path: file.name,
+            text,
+            lines,
+        });
+    }
+    out
 }
 
 async fn log(State(s): State<Shared>, Path(name): Path<String>) -> ApiResult {
@@ -123,7 +218,7 @@ async fn open_plugin_folder(State(s): State<Shared>, Path(name): Path<String>) -
     ok(json!({ "ok": true }))
 }
 
-/// Opens a plugin's plugin.lua in your editor: at the line its error is on, when it can't be read.
+/// Opens a plugin's manifest or source in your editor: at the line its error is on, when it can't be read.
 async fn open_source(State(s): State<Shared>, Path(name): Path<String>) -> ApiResult {
     let (file, line) = s.plugins.source_of(&name).ok_or_else(|| no_plugin(&name))?;
     nit_repo::config::open_in_editor(&s.root, &file, line)
@@ -186,12 +281,131 @@ fn said(span: &PageSpan) -> String {
     line.replace(['\n', '\r'], " ")
 }
 
+/// A forge plugin's failure as the problem the page is told (`plans/plugin-api.md`).
+pub(crate) fn forge_refusal(e: &nit_plugins::ForgeError) -> ApiError {
+    use nit_app::types::PluginFaultKind as K;
+    use nit_plugins::ForgeError as E;
+    let plugin_failed = |why: &str| fail(502, why).code("plugin_failed").transient(false);
+    match e {
+        E::Fault(fault) => {
+            let detail = fault.message.as_str();
+            match fault.kind {
+                K::SignedOut => fail(401, detail).signed_out(),
+                K::Forbidden => fail(403, detail),
+                K::NotFound => fail(404, detail),
+                K::RateLimited => {
+                    let refused = fail(429, detail);
+                    match fault.retry_at {
+                        Some(at) => {
+                            let ms = u64::try_from(at - nit_app::types::now_ms()).unwrap_or(0);
+                            refused.retry_after(ms.div_ceil(1000).max(1))
+                        }
+                        None => refused,
+                    }
+                }
+                K::Offline => fail(503, detail).code("offline"),
+                K::Unavailable => fail(503, detail),
+                K::TooLong => fail(504, detail),
+                K::Invalid | K::Failed | K::Stopped => plugin_failed(detail),
+            }
+        }
+        E::NotProvided(why) => fail(501, why.as_str()).code("not_provided"),
+        E::BadAnswer(why) | E::Failed(why) => plugin_failed(why),
+    }
+}
+
+/// Whether nit's own code answers in the plugin's place: the forge doesn't provide the method, or
+/// the plugin has no sign-in yet (nit's own may have a newer one).
+pub(crate) fn use_own(e: &nit_plugins::ForgeError) -> bool {
+    match e {
+        nit_plugins::ForgeError::NotProvided(_) => true,
+        nit_plugins::ForgeError::Fault(fault) => {
+            fault.kind == nit_app::types::PluginFaultKind::SignedOut
+        }
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use nit_plugins::{Command, PluginInfo, PluginState, When};
 
+    #[test]
+    fn a_forge_failure_is_the_problem_its_kind_says() {
+        use nit_app::types::{PluginFault, PluginFaultKind as K};
+        use nit_plugins::ForgeError as E;
+        let raised = |kind, retry_at| {
+            forge_refusal(&E::Fault(PluginFault {
+                kind,
+                message: "GitHub said no".into(),
+                retry_at,
+            }))
+            .problem()
+        };
+        let signed_out = raised(K::SignedOut, None);
+        assert_eq!(
+            (signed_out.status, signed_out.code.as_str()),
+            (401, "signed_out")
+        );
+        assert_eq!(signed_out.signed_out, Some(true));
+        assert_eq!(signed_out.detail, "GitHub said no");
+        let limited = forge_refusal(&E::Fault(PluginFault {
+            kind: K::RateLimited,
+            message: "slow".into(),
+            retry_at: Some(nit_app::types::now_ms() + 30_000),
+        }));
+        assert_eq!(limited.status.as_u16(), 429);
+        assert!(limited.transient);
+        assert!(limited.retry_after.is_some_and(|s| (29..=30).contains(&s)));
+        assert_eq!(raised(K::Offline, None).code, "offline");
+        assert!(raised(K::Unavailable, None).is_transient);
+        for broken in [
+            raised(K::Failed, None),
+            forge_refusal(&E::BadAnswer("not a list".into())).problem(),
+            forge_refusal(&E::Failed("attempt to index nil".into())).problem(),
+        ] {
+            assert_eq!(
+                (broken.status, broken.code.as_str()),
+                (502, "plugin_failed")
+            );
+            assert!(!broken.is_transient);
+        }
+        // nit's own code answers when the plugin can't, or isn't signed in yet; not when it
+        // was refused or broke.
+        assert!(use_own(&E::NotProvided("no forge handles x".into())));
+        assert!(use_own(&E::Fault(PluginFault {
+            kind: K::SignedOut,
+            message: String::new(),
+            retry_at: None,
+        })));
+        assert!(!use_own(&E::Failed("boom".into())));
+        assert!(!use_own(&E::Fault(PluginFault {
+            kind: K::Forbidden,
+            message: String::new(),
+            retry_at: None,
+        })));
+    }
+
     /// `/api/plugins`, as the command palette reads it.
+    #[test]
+    fn check_inputs_read_changed_files_at_their_new_side_with_their_changed_lines() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.rs"), "fn a() {}\n// TODO one\n").unwrap();
+        let patch = "diff --git a/a.rs b/a.rs\nindex 1..2 100644\n--- a/a.rs\n+++ b/a.rs\n@@ -1,1 +1,2 @@\n fn a() {}\n+// TODO one\n";
+        let inputs = check_inputs(dir.path(), patch);
+        assert_eq!(
+            inputs,
+            [nit_plugins::CheckInput {
+                path: "a.rs".into(),
+                text: "fn a() {}\n// TODO one\n".into(),
+                lines: vec![2],
+            }]
+        );
+        let nothing = "diff --git a/gone.rs b/gone.rs\ndeleted file mode 100644\n--- a/gone.rs\n+++ /dev/null\n@@ -1 +0,0 @@\n-fn gone() {}\n";
+        assert_eq!(check_inputs(dir.path(), nothing).len(), 0);
+    }
+
     #[test]
     fn plugins_are_listed_with_their_state_and_commands() {
         let plugin = PluginInfo {

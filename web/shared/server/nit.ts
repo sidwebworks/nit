@@ -113,6 +113,24 @@ export type Bases = {
 };
 
 /**
+ * `checks.run`: what the plugins' checks found in the changed files.
+ */
+export type CheckAnswer = { findings: Array<CheckFinding> };
+
+/**
+ * One finding a plugin check reports.
+ */
+export type CheckFinding = {
+  /**
+   * `<plugin>.<check>`.
+   */
+  check: string;
+  path: string;
+  line: number;
+  message: string;
+};
+
+/**
  * What `languageServer.check` takes: a server you are writing, and the id it had when it is one
  * of yours being changed.
  */
@@ -120,6 +138,11 @@ export type Checked = {
   entry: { id: string; command: Array<string>; extensions: Record<string, string>; initializationOptions: string };
   was: string | null;
 };
+
+/**
+ * `checks.run`: the changed files to check; all of them when not given.
+ */
+export type ChecksInput = { paths?: Array<string> };
 
 /**
  * What a page says.
@@ -966,6 +989,7 @@ export type Ops = {
   "code.references": { input: ReferencesInput; output: References };
   "code.outside": { input: OutsideInput; output: OutsideSource };
   "package.info": { input: PackageInput; output: JsonValue };
+  "checks.run": { input: ChecksInput; output: CheckAnswer };
   "languageServer.check": { input: Checked; output: ServerCheck };
 };
 
