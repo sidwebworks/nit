@@ -106,23 +106,6 @@ export function CommitPopover({ sha, anchor, onClose }: { sha: string; anchor: P
             {size.add ? <span className="text-green-ink">+{count(size.add)}</span> : null}
             {size.del ? <span className="text-red-ink">−{count(size.del)}</span> : null}
           </p>
-          {size.files.length ? (
-            <ul className="mt-1.5 max-h-48 overflow-auto overscroll-none border-y border-line-soft py-1 text-caption">
-              {size.files.map((file) => (
-                <li key={file.path} className="flex items-center gap-2 px-0.5 py-0.5">
-                  <span className="min-w-0 flex-1 truncate font-mono text-ink-2" title={file.path}>
-                    {file.path}
-                  </span>
-                  <span className="w-10 shrink-0 text-right tabular-nums text-green-ink">
-                    {file.add ? `+${count(file.add)}` : null}
-                  </span>
-                  <span className="w-10 shrink-0 text-right tabular-nums text-red-ink">
-                    {file.del ? `−${count(file.del)}` : null}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          ) : null}
           <div className="mt-2 flex justify-end">
             <Button
               size="sm"
