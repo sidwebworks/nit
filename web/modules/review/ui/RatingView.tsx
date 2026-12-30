@@ -216,7 +216,7 @@ function useChangedLines() {
   return { add, del };
 }
 
-/** Where the level comes in, as wide as the commonest one: what is beside it stays where it is. */
+/** Where the level comes in, as wide as the widest one: what is beside it stays where it is. */
 function RatingPlace() {
   const lines = useChangedLines();
   return (
@@ -225,7 +225,7 @@ function RatingPlace() {
       <span className="grid shrink-0 @max-lg/status:sr-only">
         <span className="col-start-1 row-start-1">Rating…</span>
         <span aria-hidden className="invisible col-start-1 row-start-1">
-          {LEVEL.light} review
+          {LEVEL.medium} review
         </span>
       </span>
       <span className="ml-1 @max-4xl/status:hidden">
