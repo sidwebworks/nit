@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { areaOf, type ChangedFile, type FillOf, inOrder, partsOf, stretchesOf } from "./change-parts";
+import type { Draft } from "~/shared/server/wire";
+import { areaOf, type ChangedFile, type FillOf, filesBy, inOrder, partsOf, stretchesOf } from "./change-parts";
 import { changedFile } from "./fake-files";
 
 const file = (path: string, add = 5, more: Partial<ChangedFile> = {}) => changedFile(path, { add, ...more });
@@ -74,4 +75,24 @@ test("13,000 small files drawn alike become one stretch each kind, in order, wit
     ["viewed", 6_500],
   ]);
   expect(stretches.reduce((sum, s) => sum + s.lines, 0)).toBe(ordered.reduce((sum, f) => sum + f.add + f.del, 0));
+});
+
+test("the list's filters keep the files not viewed, with a finding to answer, or with a comment", () => {
+  const draft = (path: string, proposal: Partial<Draft["proposal"]> | null = null) => ({ path, proposal }) as Draft;
+  const by = filesBy({
+    shown: ["viewed.ts", "mine.ts", "found.ts", "dismissed.ts", "thread.ts", "resolved.ts", "scanned.ts"],
+    viewed: new Set(["viewed.ts"]),
+    drafts: [draft("mine.ts"), draft("found.ts", {}), draft("dismissed.ts", { dismissed: true })],
+    threads: [
+      { path: "thread.ts", resolved: false },
+      { path: "resolved.ts", resolved: true },
+    ],
+    findings: [{ path: "scanned.ts" }],
+  });
+  expect(by.all).toHaveLength(7);
+  expect(by.unviewed).not.toContain("viewed.ts");
+  expect(by.unviewed).toHaveLength(6);
+  // A finding of the co-review's is not your comment until you accept it.
+  expect(by.findings).toEqual(["found.ts", "scanned.ts"]);
+  expect(by.comments).toEqual(["mine.ts", "thread.ts"]);
 });

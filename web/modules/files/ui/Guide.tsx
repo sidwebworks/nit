@@ -4,7 +4,6 @@ import { draftCountsOf } from "~/modules/comments/drafts";
 import { stats } from "~/modules/review/lines";
 import { fileIndexOf } from "~/modules/review/patch-files";
 import { IReviewService } from "~/modules/review/review-service";
-import { listedOf } from "~/modules/review/viewed-service";
 import { isIn } from "~/shared/lib/memo";
 import { basename, folderOf, shortCount } from "~/shared/lib/words";
 import { useService, useServices } from "~/shared/state/service";
@@ -90,16 +89,15 @@ function Row({ index, hasLetters }: { index: number; hasLetters: boolean }) {
  * The files in the order Claude suggests reading them: chapters of a few files that belong
  * together, the heart of the change first. j / k walk it in this order.
  */
-export function GuideList() {
+export function GuideList({ paths }: { paths: string[] }) {
   const guide = useStore((s) => s.data?.guide);
   const files = useStore((s) => s.files);
-  // Hidden files (generated, tests…) stay out, as in the tree.
-  const shown = useStore((s) => listedOf(s).shown);
+  // Only the files the list shows, as in the tree.
   const chapters = (guide ?? [])
     .map((c) => ({
       ...c,
       rows: c.files
-        .filter((n) => isIn(shown, n))
+        .filter((n) => isIn(paths, n))
         .map((n) => fileIndexOf(files, n))
         .filter((i) => i >= 0),
     }))

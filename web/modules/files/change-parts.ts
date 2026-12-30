@@ -1,3 +1,4 @@
+import { draftTallyAt } from "~/modules/comments/drafts";
 import { stats } from "~/modules/review/lines";
 import type { Rating } from "~/shared/server/code";
 import type { FileCategory } from "~/shared/server/wire";
@@ -85,6 +86,38 @@ export function changedFiles(
       comments: comments.get(f.name) ?? 0,
     };
   });
+}
+
+/** Which of its files the list shows: all, or those you haven't viewed, have a finding or have a comment. */
+export type FileFilter = "all" | "unviewed" | "findings" | "comments";
+
+/**
+ * The files each filter keeps of those `shown`. A finding is the co-review's still waiting for your
+ * answer, or a scanner's. A comment is one of yours not posted yet, or a thread not resolved.
+ */
+export function filesBy({
+  shown,
+  viewed,
+  drafts,
+  threads,
+  findings,
+}: {
+  shown: string[];
+  viewed: ReadonlySet<string>;
+  drafts: State["drafts"];
+  threads: readonly { path: string; resolved: boolean }[];
+  findings: readonly { path: string }[];
+}): Record<FileFilter, string[]> {
+  const open = new Set(threads.filter((t) => !t.resolved).map((t) => t.path));
+  const scanned = new Set(findings.map((f) => f.path));
+  const by = { all: shown, unviewed: [] as string[], findings: [] as string[], comments: [] as string[] };
+  for (const path of shown) {
+    const tally = draftTallyAt(drafts, path);
+    if (!viewed.has(path)) by.unviewed.push(path);
+    if (tally.findings || scanned.has(path)) by.findings.push(path);
+    if (tally.comments || open.has(path)) by.comments.push(path);
+  }
+  return by;
 }
 
 export const linesOf = (f: ChangedFile) => f.add + f.del;

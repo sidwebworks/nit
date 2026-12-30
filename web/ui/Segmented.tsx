@@ -48,21 +48,27 @@ export function TextSegmented<T extends string>({
   options,
   onChange,
   label,
+  none,
+  className = "",
 }: {
   value: T;
   /** A disabled option shows, faded, and can't be picked: say why beside the control. */
   options: { value: T; label: ReactNode; disabled?: boolean }[];
   onChange: (v: T) => void;
   label: string;
+  /** The value, in no option, that pressing the pressed option again goes back to. Without it one stays pressed. */
+  none?: T;
+  className?: string;
 }) {
   return (
     <ToggleGroup
       aria-label={label}
       value={[value]}
       onValueChange={(v) => {
-        if (v[0]) onChange(v[0] as T);
+        const next = (v[0] as T | undefined) ?? none;
+        if (next) onChange(next);
       }}
-      className="flex items-center gap-0.5"
+      className={`flex items-center gap-0.5 ${className}`}
     >
       {options.map((o) => (
         <Toggle

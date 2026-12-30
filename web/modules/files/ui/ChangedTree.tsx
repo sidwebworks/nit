@@ -12,7 +12,7 @@ import { INavigationService } from "~/modules/review/navigation-service";
 import { fileAt, fileIndexOf } from "~/modules/review/patch-files";
 import { ratingNow, useRating } from "~/modules/review/rated";
 import { currentFileOf, IReviewService } from "~/modules/review/review-service";
-import { IViewedService, listedOf } from "~/modules/review/viewed-service";
+import { IViewedService } from "~/modules/review/viewed-service";
 import { isIn, itemAt, oncePer } from "~/shared/lib/memo";
 import { count, counted, shortCount } from "~/shared/lib/words";
 import { lockfileQuery, queryClient } from "~/shared/server/query";
@@ -20,7 +20,7 @@ import type { LockfileChanges } from "~/shared/server/repo";
 import { IClipboardService } from "~/shared/services/notification-service";
 import type { ServiceAccessor } from "~/shared/state/service";
 import { useService, useServices, useStoreSelector } from "~/shared/state/service";
-import { getState, type State, setState, store, useStore, useStoreList } from "~/shared/state/state";
+import { getState, type State, setState, store, useStore } from "~/shared/state/state";
 import { CheckCircle, Copy } from "~/ui/icons";
 import { type MenuItem, RightClick } from "~/ui/Menu";
 import { STATUS_NAMES, withTools } from "../tree-look";
@@ -266,8 +266,8 @@ function usePackageCounts(files: FileDiffMetadata[]) {
   });
 }
 
-/** The review's changed files as a tree (Pierre Trees). Selecting a file opens it. */
-export function ChangedTree() {
+/** The review's changed files the list shows, `paths`, as a tree (Pierre Trees). Selecting a file opens it. */
+export function ChangedTree({ paths }: { paths: string[] }) {
   const navigation = useService(INavigationService);
   const review = useService(IReviewService);
   const services = useServices();
@@ -283,8 +283,6 @@ export function ChangedTree() {
   const coreview = useStore((s) => s.data?.coreview?.at);
   const rating = useRating();
 
-  // The files the list shows: the ones set aside (Hide generated, tests…) aren't in the tree.
-  const paths = useStoreList((s) => listedOf(s).shown);
   // The store already keeps files in the tree's own order (lines.inTreeOrder): hand the tree
   // that order prepared, so it skips shaping and sorting the paths again.
   const preparedInput = preparePresortedFileTreeInput(paths);

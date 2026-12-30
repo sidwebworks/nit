@@ -28,7 +28,7 @@ function draw(files: FileDiffMetadata[]) {
   services.set(IReviewService, {} as never);
   return renderToStaticMarkup(
     <ServicesProvider services={services}>
-      <GuideList />
+      <GuideList paths={guide[0].files} />
     </ServicesProvider>,
   );
 }

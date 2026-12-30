@@ -5,11 +5,13 @@ import { useIsAiLocked } from "~/modules/ai/license-service";
 import { useProGate } from "~/modules/ai/ui/CoReviewButton";
 import { listedOf } from "~/modules/review/viewed-service";
 import { ASIDE } from "~/modules/settings/settings-defs";
+import { oncePer } from "~/shared/lib/memo";
 import type { Prefs } from "~/shared/server/wire";
 import { IPreferencesService } from "~/shared/services/preferences-service";
 import { useService } from "~/shared/state/service";
-import { isAiBusy, useStore } from "~/shared/state/state";
+import { isAiBusy, readyGitHub, type State, useStore, useStoreList } from "~/shared/state/state";
 import { IconButton } from "~/ui/Button";
+import { EmptyLine } from "~/ui/EmptyState";
 import {
   ArrowsInLineVertical,
   ArrowsOutLineVertical,
@@ -20,8 +22,10 @@ import {
   Sparks,
 } from "~/ui/icons";
 import { MENU_ITEM, POPUP } from "~/ui/Menu";
+import { TextSegmented } from "~/ui/Segmented";
 import { Tooltip } from "~/ui/Tooltip";
 import { usePending } from "~/ui/use-work";
+import { type FileFilter, filesBy } from "../change-parts";
 import { tree } from "../reveal";
 import { ChangedTree } from "./ChangedTree";
 import { GuideList } from "./Guide";
@@ -162,16 +166,69 @@ export const TreeTools = ({ children }: { children: ReactNode }) => (
   <div className="absolute top-2 right-2 z-10 flex h-7 items-center">{children}</div>
 );
 
-/** The files of the change: as a tree, or in the order AI suggests reading them. */
+/** The files each filter keeps, worked out once per change of state: the list and every count read them. */
+const filesOf = oncePer((s: State) =>
+  filesBy({
+    shown: listedOf(s).shown,
+    viewed: s.viewed,
+    drafts: s.drafts,
+    threads: readyGitHub(s)?.threads ?? [],
+    findings: s.security?.findings ?? [],
+  }),
+);
+
+/** The list's filters, and what one says when it keeps no file. */
+const FILTERS: { value: FileFilter; label: string; none: string }[] = [
+  { value: "unviewed", label: "Unviewed", none: "No unviewed files left." },
+  { value: "findings", label: "Findings", none: "No file has a finding to answer." },
+  { value: "comments", label: "Comments", none: "No file has a comment." },
+];
+
+/** The chips over the list, each with how many files it keeps. Pressed again, the list has them all. */
+function FileFilters({ filter, onChange }: { filter: FileFilter; onChange: (filter: FileFilter) => void }) {
+  const counts = useStoreList((s) => FILTERS.map((f) => filesOf(s)[f.value].length));
+  return (
+    <TextSegmented
+      label="Show only"
+      value={filter}
+      onChange={onChange}
+      none="all"
+      className="shrink-0 flex-wrap px-2 pt-1"
+      options={FILTERS.map((f, i) => ({
+        value: f.value,
+        label: (
+          <>
+            {f.label} <span className="text-ink-3 tabular-nums">{counts[i]}</span>
+          </>
+        ),
+      }))}
+    />
+  );
+}
+
+/** The files of the change: as a tree, or in the order AI suggests reading them, all or those a chip keeps. */
 export function ChangedFiles() {
   const guided = useStore((s) => s.prefs.guided && !!s.data?.guide);
   const hidden = useStore((s) => listedOf(s).hidden);
+  const [filter, setFilter] = useState<FileFilter>("all");
+  const paths = useStoreList((s) => filesOf(s)[filter]);
   const tools = (
     <>
       <HideMenu hidden={hidden} />
       <GuideButton />
     </>
   );
+  const chips = <FileFilters filter={filter} onChange={setFilter} />;
+  // A chip that keeps no file says so, and the way back to them all.
+  const none =
+    paths.length || filter === "all" ? null : (
+      <EmptyLine className="px-3 pt-3">
+        {FILTERS.find((f) => f.value === filter)?.none}{" "}
+        <button type="button" onClick={() => setFilter("all")} className="text-accent-ink hover:underline">
+          Show all files
+        </button>
+      </EmptyLine>
+    );
   if (guided)
     return (
       <>
@@ -179,16 +236,22 @@ export function ChangedFiles() {
           Suggested reading order
           <span className="ml-auto flex items-center">{tools}</span>
         </div>
-        <GuideList />
+        {chips}
+        {none ?? <GuideList paths={paths} />}
       </>
     );
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col">
-      <ChangedTree />
-      <TreeTools>
-        <FoldButton />
-        {tools}
-      </TreeTools>
-    </div>
+    <>
+      {chips}
+      {none ?? (
+        <div className="relative flex min-h-0 flex-1 flex-col">
+          <ChangedTree paths={paths} />
+          <TreeTools>
+            <FoldButton />
+            {tools}
+          </TreeTools>
+        </div>
+      )}
+    </>
   );
 }
