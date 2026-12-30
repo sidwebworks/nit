@@ -175,6 +175,10 @@ export const commitSizesQuery = (rev: string) =>
 export const commitPatchQuery = (sha: string) =>
   queryOptions({ queryKey: ["commit-patch", sha], queryFn: () => api.commitPatch(sha), ...FIXED });
 
+/** One commit, its message and what it changed. A commit never changes. */
+export const commitQuery = (sha: string) =>
+  queryOptions({ queryKey: ["commit", sha], queryFn: () => api.commit(sha), ...FIXED });
+
 /**
  * The commit that last changed each line of a file. Not fixed by the review's version: committing what you have changes no line of it.
  */

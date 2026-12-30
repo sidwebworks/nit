@@ -1,8 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
 import { AgentDesk } from "~/modules/ai/ui/AgentDesk";
 import { CoReviewStatus } from "~/modules/ai/ui/CoReviewCard";
+import { CommitPopover, type PopoverAnchor } from "~/modules/commits/ui/CommitPopover";
 import { MergeChip } from "~/modules/files/ui/MergeChip";
-import { useShowCommit } from "~/modules/launchpad/open-other";
 import { PluginStatus } from "~/modules/plugins/ui/PluginStatus";
 import { onPullRequest } from "~/modules/pull-request/review-post-service";
 import { currentFileOf, IReviewService } from "~/modules/review/review-service";
@@ -152,7 +153,14 @@ function Intel() {
   return path ? <IntelStatus path={path} /> : null;
 }
 
-/** Who last changed the line the cursor is on, when, and in which commit; a click shows that commit. */
+/** A commit shown in its popover, and the words in the bar it points at. */
+type Shown = { sha: string; anchor: PopoverAnchor };
+
+/**
+ * Who last changed the line the cursor is on, when, and in which commit; a click shows that commit.
+ * The popover is held here, not by the line: a click in it moves the cursor off the line, and must
+ * not take the popover away before the click lands.
+ */
 export function LineHistory() {
   const path = useStore((s) => currentFileOf(s)?.name);
   // The old side's lines are gone: the change that took them is the review itself.
@@ -160,32 +168,35 @@ export function LineHistory() {
   const line = useStore((s) =>
     s.browse || s.cursor === s.quietCursor || s.cursor?.side !== "additions" ? undefined : s.cursor.line,
   );
-  return path && line ? <OfLine path={path} line={line} /> : null;
+  const [shown, setShown] = useState<Shown | null>(null);
+  return (
+    <>
+      {path && line ? <OfLine path={path} line={line} onShow={setShown} /> : null}
+      {shown ? <CommitPopover sha={shown.sha} anchor={shown.anchor} onClose={() => setShown(null)} /> : null}
+    </>
+  );
 }
 
-function OfLine({ path, line }: { path: string; line: number }) {
+function OfLine({ path, line, onShow }: { path: string; line: number; onShow: (shown: Shown) => void }) {
   const rev = useStore((s) => s.rev);
   const blame = useQuery(blameQuery(rev, path)).data;
-  const { opening, isListed: isOurs, show: showCommit } = useShowCommit();
   const at = blame?.lines[line - 1];
   if (!blame || at === undefined) return null;
   if (at === null)
     return <span className={statusItem("text-ink-3 hover:bg-transparent")}>Line {line} isn't committed yet</span>;
   const { sha, author, subject, at: when } = blame.commits[at];
-  const isListed = isOurs(sha);
-  const show = () => showCommit(sha);
   return (
-    <Tooltip
-      label={isListed ? `Line ${line}: show the commit` : `Line ${line}: from before this change. Review its commit`}
-      side="top"
-    >
+    <Tooltip label={`Line ${line}: the commit that last changed it`} side="top">
       <button
         type="button"
         data-about-cursor=""
-        onClick={show}
+        onClick={(e) => {
+          const r = e.currentTarget.getBoundingClientRect();
+          onShow({ sha, anchor: { left: r.left, top: r.top, bottom: r.bottom, right: r.right } });
+        }}
         className={`${statusItem("text-ink-3 hover:text-ink")} shrink`}
       >
-        {opening ? <Spinner /> : <GitCommit width={14} height={14} className="shrink-0" />}
+        <GitCommit width={14} height={14} className="shrink-0" />
         <span className="shrink-0">
           {author}, {ago(when)}
         </span>

@@ -1,6 +1,6 @@
-import { useStableCallback } from "@pierre/diffs/react";
 import { type ReactNode, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
+import { CommitPopover } from "~/modules/commits/ui/CommitPopover";
 import { useShowCommit } from "~/modules/launchpad/open-other";
 import { authorOf } from "~/modules/people/line-authors";
 import { ago } from "~/shared/lib/date";
@@ -15,8 +15,8 @@ import { sideOf } from "../code-view";
 /**
  * The words blame draws after a line's code are a pseudo-element, which takes no pointer of its
  * own: they are found from where the pointer is past the end of the line's text. The pointer on
- * them shows the commit in a card; a click opens it, on the Commits page when it is one of this
- * review's, else in a review of its own.
+ * them shows the commit in a card; a click opens that commit's popover, where reviewing it on its
+ * own is a button.
  */
 
 /** Where a row's blame words are drawn, measured as `::after` lays them out (DIFF_CSS). */
@@ -52,9 +52,8 @@ type Hovered = NonNullable<ReturnType<typeof labelOn>>;
 
 export function BlameCard({ scroller, authors }: { scroller: HTMLElement | null; authors: LineAuthors | undefined }) {
   const [at, setAt] = useState<Hovered | null>(null);
-  const { opening, isListed, show: showNow } = useShowCommit();
-  // The same function every render: the listeners stay as they are while the card shows.
-  const show = useStableCallback(showNow);
+  const [pinned, setPinned] = useState<{ sha: string; box: Hovered["box"] } | null>(null);
+  const { opening } = useShowCommit();
 
   useEffect(() => {
     // What measures the words' width, made once while the card is on.
@@ -102,7 +101,7 @@ export function BlameCard({ scroller, authors }: { scroller: HTMLElement | null;
           if (!on) return;
           e.stopPropagation();
           const sha = shaOf(on);
-          if (sha) show(sha);
+          if (sha) setPinned({ sha, box: on.box });
         },
         true,
       ),
@@ -112,8 +111,10 @@ export function BlameCard({ scroller, authors }: { scroller: HTMLElement | null;
       light(null);
       setAt(null);
     };
-  }, [scroller, authors, show]);
+  }, [scroller, authors]);
 
+  if (pinned)
+    return <CommitPopover key={pinned.sha} sha={pinned.sha} anchor={pinned.box} onClose={() => setPinned(null)} />;
   if (!at || !authors) return null;
   const of = authorOf(authors, at.side, at.line);
   if (!of) return null;
@@ -142,7 +143,7 @@ export function BlameCard({ scroller, authors }: { scroller: HTMLElement | null;
       <p className="mt-1.5 flex items-center gap-1.5 text-ink-3">
         {opening === sha ? <Spinner /> : <GitCommit width={12} height={12} />}
         <span className="font-mono">{shortSha(sha)}</span>
-        <span>· {isListed(sha) ? "click to show it in Commits" : "click to review this commit"}</span>
+        <span>· click for the commit</span>
       </p>
     </>,
   );

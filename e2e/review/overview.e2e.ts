@@ -258,6 +258,10 @@ test("the line the cursor is on says who last changed it, and leads to that comm
   const line = status.getByRole("button", { name: /ago|just now/ });
   await expect(line).toBeVisible();
   await line.click();
+  await page
+    .getByRole("dialog", { name: /^Commit / })
+    .getByRole("button", { name: "Show in Commits" })
+    .click();
   await expect(page.getByRole("region", { name: "Commits" })).toContainText("1 commit");
 });
 
