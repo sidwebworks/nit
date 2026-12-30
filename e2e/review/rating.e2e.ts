@@ -16,6 +16,8 @@ test("the review's level says why it's rated so, and a risk in it opens where it
   // Named as it reads: the level, then the line counts it shows.
   const rating = page.getByRole("button", { name: /^Quick review\b.*, 2 risks$/ });
   await expect(rating).toHaveAccessibleName(/^Quick review\s*\+\d/);
+  // Said aloud when it comes in.
+  await expect(page.locator('[data-foot-bar] [aria-live="polite"]').filter({ has: rating })).toBeVisible();
   await rating.click();
 
   await expect(page.getByText("2 lines to read in 1 file of 302 changed")).toBeVisible();

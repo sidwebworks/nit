@@ -42,7 +42,10 @@ export function StatusBar() {
     >
       <div className="flex shrink-0 items-center">
         <Viewed />
-        <RatingButton />
+        {/* Said aloud when it comes in or changes. */}
+        <span aria-live="polite" aria-atomic="true" className="flex shrink-0 items-center">
+          <RatingButton />
+        </span>
         <MergeChip />
       </div>
       <div className="flex min-w-0 flex-1 items-center overflow-hidden">{inFile ? <LineHistory /> : null}</div>
@@ -77,7 +80,8 @@ function Viewed() {
     </span>
   );
   return (
-    <>
+    // Said aloud as it changes.
+    <span aria-live="polite" aria-atomic="true" className="flex shrink-0 items-center">
       {done === total ? (
         <span className={statusItem("text-ink-2 hover:bg-transparent")}>{said}</span>
       ) : (
@@ -94,7 +98,7 @@ function Viewed() {
           </button>
         </Tooltip>
       ) : null}
-    </>
+    </span>
   );
 }
 

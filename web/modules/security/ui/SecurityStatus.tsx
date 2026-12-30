@@ -44,17 +44,23 @@ export function SecurityStatus() {
   const summary = summaryOf(scan);
   const scanning = isScanning(scan);
   const isQuiet = summary.quiet || (scanning && !shown && !scan.findings.length);
-  if (isQuiet && !open) return null;
+  const isHidden = isQuiet && !open;
   return (
-    <Popover.Root open={open} onOpenChange={(isOpen) => security.show(isOpen)}>
-      <Popover.Trigger className={statusItem(toneOf(scan))} aria-label={`Security: ${summary.text}`}>
-        {scanning && !scan.findings.length ? <Spinner className="size-3" /> : <Mark scan={scan} />}
-        <span className="truncate @max-lg/status:sr-only">{summary.text}</span>
-      </Popover.Trigger>
-      <StatusPopup className="flex max-h-[min(520px,70vh)] w-[min(420px,calc(100vw-16px))] flex-col">
-        <Body scan={scan} />
-      </StatusPopup>
-    </Popover.Root>
+    <>
+      {/* What the bar shows, said aloud as it changes. */}
+      <output className="sr-only">{isHidden ? "" : `Security: ${summary.text}`}</output>
+      {isHidden ? null : (
+        <Popover.Root open={open} onOpenChange={(isOpen) => security.show(isOpen)}>
+          <Popover.Trigger className={statusItem(toneOf(scan))} aria-label={`Security: ${summary.text}`}>
+            {scanning && !scan.findings.length ? <Spinner className="size-3" /> : <Mark scan={scan} />}
+            <span className="truncate @max-lg/status:sr-only">{summary.text}</span>
+          </Popover.Trigger>
+          <StatusPopup className="flex max-h-[min(520px,70vh)] w-[min(420px,calc(100vw-16px))] flex-col">
+            <Body scan={scan} />
+          </StatusPopup>
+        </Popover.Root>
+      )}
+    </>
   );
 }
 

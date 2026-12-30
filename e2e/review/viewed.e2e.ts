@@ -33,17 +33,21 @@ test("with whitespace hidden, a viewed file stays viewed after a commit that onl
   await expect(page.getByText("0 of 2 viewed")).toBeHidden();
 });
 
-test("a viewed file is no longer viewed once what it shows changes", async ({ shop, page }) => {
+test("a viewed file is no longer viewed once what it shows changes, and the count says so aloud", async ({
+  shop,
+  page,
+}) => {
   const repo = await shop.open(base, feat);
+  const said = page.locator('[data-foot-bar] [aria-live="polite"]').filter({ hasText: "viewed" });
   await fileRow(page, "total.ts").click();
   await expect(page.getByRole("navigation", { name: "File path" })).toContainText("total.ts");
   await page.getByRole("button", { name: "Viewed", exact: true }).click();
-  await expect(page.getByText("1 of 2 viewed")).toBeVisible();
+  await expect(said).toContainText("1 of 2 viewed");
 
   repo.commit({ "total.ts": lines(40, (n) => (n === 1 ? "line 1 rounds to cents" : `line ${n}`)) }, "Cents");
   await shop.refresh();
 
-  await expect(page.getByText("0 of 2 viewed")).toBeVisible();
+  await expect(said).toContainText("0 of 2 viewed");
 });
 
 test("with viewed files hidden, k goes back to the file you just marked viewed", async ({ shop, page }) => {

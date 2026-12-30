@@ -88,6 +88,8 @@ test("the scanners' findings show in the status bar, worst first, and under the 
       { "config.env": "A=1\n", Dockerfile: "FROM node\n", "untouched.json": "{}\n" },
       { "config.env": "A=1\nKEY=AKIA\n", Dockerfile: "FROM node:22\n", "untouched.json": "{}\n" },
     );
+    // Said aloud when the scan ends.
+    await expect(page.locator("[data-foot-bar]").getByRole("status")).toHaveText("Security: 2 findings");
     await page.getByRole("button", { name: "Security: 2 findings" }).click();
     const list = page.getByRole("dialog", { name: "2 findings: 1 critical, 1 low" });
     await expect(list.getByText("1 more in files this change leaves alone")).toBeVisible();
