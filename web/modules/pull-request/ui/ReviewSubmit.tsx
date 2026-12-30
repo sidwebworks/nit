@@ -3,7 +3,7 @@ import { isYours } from "~/modules/comments/drafts";
 import { ago } from "~/shared/lib/date";
 import { counted } from "~/shared/lib/words";
 import type { MyReview, ReviewEvent } from "~/shared/server/github";
-import { openSettings, showPane } from "~/shared/sheets";
+import { openPluginSettings, showPane } from "~/shared/sheets";
 import { useLastSeen } from "~/shared/state/last-seen";
 import { useService } from "~/shared/state/service";
 import { type ReadyGitHub, type State, useStore } from "~/shared/state/state";
@@ -135,7 +135,7 @@ function NotSent({ reason: notPosted }: { reason: NonNullable<State["post"]["not
             {" "}
             <button
               type="button"
-              onClick={() => openSettings("connections")}
+              onClick={() => openPluginSettings("github")}
               className="text-accent-ink hover:underline"
             >
               Sign in

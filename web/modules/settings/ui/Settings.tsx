@@ -39,14 +39,12 @@ import {
   HalfMoon,
   InfoCircle,
   KeyCommand,
-  Link,
   MagicWand,
   NavArrowLeft,
   Page,
   PlugTypeA,
   PuzzlePiece,
   Search,
-  ShieldCheck,
   Sparks,
   Terminal,
   WarningTriangle,
@@ -67,12 +65,10 @@ import { About } from "./pages/About";
 import { Appearance } from "./pages/Appearance";
 import { Ai } from "./pages/ai/Ai";
 import { Commands } from "./pages/Commands";
-import { Connections } from "./pages/Connections";
 import { Diff } from "./pages/Diff";
 import { Mcp } from "./pages/Mcp";
 import { Notifications } from "./pages/Notifications";
 import { ReviewStyle } from "./pages/review-style/ReviewStyle";
-import { Security } from "./pages/Security";
 
 type PageEntry = { group?: string; title: string; icon: ReactNode; body: ReactNode };
 
@@ -89,8 +85,6 @@ const PAGES = Object.entries({
   mcp: { group: "Tools", title: "MCP", icon: <PlugTypeA />, body: <Mcp /> },
   "language-servers": { group: "Tools", title: "Language servers", icon: <Code />, body: <LanguageServers /> },
   plugins: { group: "Tools", title: "Plugins", icon: <PuzzlePiece />, body: <Plugins /> },
-  security: { group: "Tools", title: "Security", icon: <ShieldCheck />, body: <Security /> },
-  connections: { group: "Tools", title: "Connections", icon: <Link />, body: <Connections /> },
   commands: { group: "Tools", title: "Commands", icon: <Terminal />, body: <Commands /> },
   about: { title: "About", icon: <InfoCircle />, body: <About /> },
   pro: { title: "nit Pro", icon: <BadgeCheck />, body: <Pro /> },
@@ -154,7 +148,7 @@ function useAttention(open: boolean): Partial<Record<SettingsPage, string>> {
           : authStatus("Codex", codex, chosen.key !== null);
   const attention: Partial<Record<SettingsPage, string>> = {};
   if (!ai.ok) attention.ai = ai.text;
-  if (github && !github.login) attention.connections = "GitHub isn't signed in";
+  if (github && !github.login) attention.plugins = "GitHub isn't signed in";
   if (isLocked) attention.pro = "AI features are off";
   return attention;
 }

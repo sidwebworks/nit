@@ -9,7 +9,7 @@ import { INavigationService } from "~/modules/review/navigation-service";
 import { disposableTimeout } from "~/shared/lib/async";
 import { ago } from "~/shared/lib/date";
 import type { DismissReason, Draft, Proposal } from "~/shared/server/wire";
-import { openSettings } from "~/shared/sheets";
+import { openPluginSettings } from "~/shared/sheets";
 import { useService } from "~/shared/state/service";
 import { type NotPosted as Reason, setState, useStore } from "~/shared/state/state";
 import { Button, IconButton } from "~/ui/Button";
@@ -363,7 +363,7 @@ export function NotPosted({ id, reason }: { id: string; reason: Reason }) {
         <span className="font-medium text-ink">{reason.said}</span> {reason.why}
       </span>
       {signedOut ? (
-        <Button tone="ghost" size="sm" className="-my-0.5" onClick={() => openSettings("connections")}>
+        <Button tone="ghost" size="sm" className="-my-0.5" onClick={() => openPluginSettings("github")}>
           Sign in
         </Button>
       ) : (

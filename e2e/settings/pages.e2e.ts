@@ -32,6 +32,22 @@ test("a link into Settings opens at its page alone, and a page you pick starts a
   await expect(heading("Diff")).toBeVisible();
 });
 
+test("old Connections and Security links open Plugins, Connections in the GitHub drawer", async ({
+  shop,
+  nit,
+  page,
+}) => {
+  await shop.open({ "a.ts": "a\n" }, { "a.ts": "b\n" });
+  const heading = (name: string) => page.getByRole("heading", { level: 2, name });
+
+  await page.goto(`${nit.url}/settings?page=connections`);
+  await expect(page.getByRole("dialog", { name: "GitHub" }).getByText("Connection", { exact: true })).toBeVisible();
+
+  await page.goto(`${nit.url}/settings?page=security`);
+  await expect(heading("Plugins")).toBeVisible();
+  await expect(page.getByRole("heading", { level: 3, name: "Security" })).toBeVisible();
+});
+
 test("a reload in Settings opens on Settings, with no review before it, and stays as the review comes in", async ({
   shop,
   page,
@@ -53,9 +69,9 @@ test("a reload in Settings opens on Settings, with no review before it, and stay
     });
   });
 
-  await page.goto(`${review}?file=pay.ts&panel=settings&page=connections`);
+  await page.goto(`${review}?file=pay.ts&panel=settings&page=diff`);
   const settings = page.getByRole("dialog", { name: "Settings" });
-  await expect(settings.getByRole("button", { name: /^Connections/ })).toHaveAttribute("aria-current", "page");
+  await expect(settings.getByRole("button", { name: /^Diff/ })).toHaveAttribute("aria-current", "page");
   await page.evaluate(() => {
     const dialog = document.querySelector('[role="dialog"]');
     if (!dialog) throw new Error("the settings dialog is missing");

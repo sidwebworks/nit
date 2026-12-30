@@ -10,7 +10,7 @@ import type { AskThread, Draft, Job, JobKind, Lens, LiveEvent } from "~/shared/s
 import { isFilesPanelShown } from "~/shared/services/layout-service";
 import type { INotificationService } from "~/shared/services/notification-service";
 import type { IPreferencesService } from "~/shared/services/preferences-service";
-import { atSettings, paneShown } from "~/shared/sheets";
+import { atPlugin, atSettings, paneShown } from "~/shared/sheets";
 import type { IStore } from "~/shared/state/service";
 import { createServiceId } from "~/shared/state/service";
 import type { State } from "~/shared/state/state";
@@ -374,7 +374,7 @@ export class JobService implements IJobService {
   private askForGitHub() {
     this.notifications.notify("Sign in to GitHub to read past reviews.", {
       label: "Sign in",
-      run: () => this.state.set(atSettings("connections")),
+      run: () => this.state.set(atPlugin("github")),
     });
   }
 

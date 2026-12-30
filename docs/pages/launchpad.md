@@ -38,16 +38,16 @@ Put `nit://` in place of `https://` in the address of a repository's page to ope
 | `nit://github.com/acme/shop/compare/main...feat` | What a branch changes |
 | `nit://github.com/acme/shop/pull/7` | A pull request's review |
 
-The Open in nit bookmark, in Settings → Connections, does this from the page you're on. On a Mac, nit's app opens these links.
+The Open in nit bookmark, in Settings → Plugins → GitHub, does this from the page you're on. On a Mac, nit's app opens these links.
 
 ### From any app on a Mac
 
 nit's app puts **Open in nit** in every app's Services menu. In Slack, a mail or any page, select a link to a pull request, or a message with one in it, then right-click and choose Services → Open in nit. Its review opens, and nit starts first if it isn't running.
 
-Give it a shortcut in Settings → Connections: **Use ⌃⌥⌘O**, or **Other…** to set your own in System Settings → Keyboard → Keyboard Shortcuts → Services. A shortcut works on what you've selected, and an app you already had open may need a restart before it knows a new one.
+Give it a shortcut in Settings → Plugins → GitHub: **Use ⌃⌥⌘O**, or **Other…** to set your own in System Settings → Keyboard → Keyboard Shortcuts → Services. A shortcut works on what you've selected, and an app you already had open may need a restart before it knows a new one.
 
 Slack, Chrome and other apps built on Chromium hand a service only a link's words, not its address. A link shown as its address works. For one shown as words, such as `acme/shop#7`, right-click it, choose Copy Link, then Open in nit: when what you selected has no link, nit opens the one you copied. On Linux, nit's server adds nit to your applications and makes it what opens them, so they work once nit has run once. `nit uninstall` takes that away again. Windows doesn't open them yet.
 
 A pull request opens in the folder you last reviewed its repository in. Everything else, and a pull request of a repository you haven't reviewed on this computer, opens in nit's own copy of the repository: a clone that downloads only the files you read, kept in nit's data folder and brought up to date each time a link opens it. Your own folders aren't touched. A copy is for reading, so changes such as reverting a hunk or applying a suggestion are turned off there. nit removes a copy no link has opened for 30 days.
 
-nit copies from GitHub, GitLab, Bitbucket and Codeberg, and from any host of a repository you have reviewed. For a private repository on GitHub, sign in to GitHub in Settings → Connections first.
+nit copies from GitHub, GitLab, Bitbucket and Codeberg, and from any host of a repository you have reviewed. For a private repository on GitHub, sign in to GitHub in Settings → Plugins → GitHub first.

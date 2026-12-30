@@ -9,7 +9,7 @@ import type { Check } from "~/shared/server/github";
 import type { HostWeb } from "~/shared/server/wire";
 import { appScheme, changeLink, hostName, nitLink } from "~/shared/services/host-links";
 import { IClipboardService } from "~/shared/services/notification-service";
-import { openSettings, showPage } from "~/shared/sheets";
+import { openPluginSettings, showPage } from "~/shared/sheets";
 import { useService } from "~/shared/state/service";
 import { type ReadyGitHub, readyGitHub, type State, useStore } from "~/shared/state/state";
 import { Button, IconButton } from "~/ui/Button";
@@ -337,7 +337,7 @@ function Unread({ web }: { web: HostWeb }) {
         <OneAsk
           title="Sign in to GitHub to see this pull request"
           action={
-            <Button tone="primary" size="sm" onClick={() => openSettings("connections")}>
+            <Button tone="primary" size="sm" onClick={() => openPluginSettings("github")}>
               Sign in to GitHub
             </Button>
           }

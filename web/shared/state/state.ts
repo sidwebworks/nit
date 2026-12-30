@@ -28,8 +28,6 @@ const SETTINGS_PAGES = [
   "mcp",
   "language-servers",
   "plugins",
-  "security",
-  "connections",
   "commands",
   "about",
   "pro",
@@ -40,16 +38,24 @@ export type SettingsPage = (typeof SETTINGS_PAGES)[number];
 const SUB_PAGE = "/";
 /** The pages whose rows open a drawer over them: a language's, a plugin's. */
 const WITH_DRAWERS: ReadonlySet<SettingsPage> = new Set(["language-servers", "plugins"]);
-/** What a page was called before it was renamed, as a link may still name it. */
-const RENAMED: Record<string, SettingsPage> = { languages: "language-servers" };
+/** What a page was called before it was renamed, or folded into a plugin drawer. */
+const RENAMED: Record<string, SettingsPage> = {
+  languages: "language-servers",
+  connections: "plugins",
+  security: "plugins",
+};
 /** The Settings page an address names; Appearance for none, or one nit doesn't have. */
 export const settingsPageOf = (word: string | null | undefined): SettingsPage => {
   const top = word?.split(SUB_PAGE)[0] ?? "";
   return SETTINGS_PAGES.find((p) => p === top) ?? RENAMED[top] ?? "appearance";
 };
+/** Pages folded into a plugin's drawer, as an old link names them. */
+const FOLDED_DRAWER: Record<string, string> = { connections: "github" };
 /** The drawer a Settings address opens over its page: `typescript` in `language-servers/typescript`. */
 export const settingsDrawerOf = (word: string | null | undefined): string | null => {
   const [top, drawer] = word?.split(SUB_PAGE) ?? [];
+  const folded = top ? FOLDED_DRAWER[top] : undefined;
+  if (folded) return folded;
   return WITH_DRAWERS.has(settingsPageOf(top)) && drawer ? drawer : null;
 };
 /** The address's word for a Settings page, and the drawer open over it. */

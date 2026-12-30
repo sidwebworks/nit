@@ -2,7 +2,7 @@ import type { FileDiffMetadata } from "@pierre/diffs";
 import { counted } from "~/shared/lib/words";
 import type { INotificationService } from "~/shared/services/notification-service";
 import { hiddenChangeKindsOf } from "~/shared/services/preferences-service";
-import { atSettings } from "~/shared/sheets";
+import { atPlugin } from "~/shared/sheets";
 import type { IStore } from "~/shared/state/service";
 import { createServiceId } from "~/shared/state/service";
 import type { State } from "~/shared/state/state";
@@ -251,7 +251,7 @@ export class ViewedService implements IViewedService {
   sayRefused(reason: string) {
     this.notifications.notify(`GitHub didn't take your viewed files: ${reason}`, {
       label: "Settings",
-      run: () => this.state.set(atSettings("connections")),
+      run: () => this.state.set(atPlugin("github")),
     });
   }
 

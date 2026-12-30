@@ -38,7 +38,7 @@ export function useRefresh(reviews: string[]) {
     if (out)
       notifications.notify(`Not signed in to ${out}`, {
         label: "Sign in",
-        run: () => void navigate({ to: "/settings", search: { page: "connections" } }),
+        run: () => void navigate({ to: "/settings", search: { page: "plugins/github" } }),
       });
     return !found.failed?.length;
   };

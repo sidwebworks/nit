@@ -11,8 +11,8 @@ Your reviews, drafts and settings stay on your computer, in `~/.local/share/nit`
 
 ## What happens when you ask
 
-- nit talks to GitHub to open and post pull requests. Files you mark viewed are marked on the pull request too, where only you see them (off in Settings → Connections).
-- On a review with a pull request, nit reads GitHub's security alerts for it (off in Settings → Security). The security scanners you have run on your computer; some fetch their own vulnerability database, and nit asks before Trivy's first download.
+- nit talks to GitHub to open and post pull requests. Files you mark viewed are marked on the pull request too, where only you see them (off in Settings → Plugins → GitHub).
+- On a review with a pull request, nit reads GitHub's security alerts for it (off in Settings → Plugins → GitHub). The security scanners you have run on your computer; some fetch their own vulnerability database, and nit asks before Trivy's first download.
 - ⌘-click on a dependency asks its registry about it by name.
 - Installing a checkout's packages runs its package manager.
 - When an agent asks for a dependency's source that isn't installed, nit clones that package's repository once, at its version (off in Settings → MCP).

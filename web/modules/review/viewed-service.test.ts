@@ -160,7 +160,11 @@ test("GitHub refusing the marks says why and leads to its settings, and the mark
   expect(toasts).toEqual(["GitHub didn't take your viewed files: Resource not accessible by personal access token"]);
   expect([...store.get().viewed]).toEqual(["c.ts"]);
   undos().at(-1)?.(); // the toast's button
-  expect(store.get()).toMatchObject({ settingsOpen: true, settingsPage: "connections" });
+  expect(store.get()).toMatchObject({
+    settingsOpen: true,
+    settingsPage: "plugins",
+    settingsDrawer: "github",
+  });
 });
 
 test("what the list shows is worked out once per change of what decides it, and keeps its identity", () => {

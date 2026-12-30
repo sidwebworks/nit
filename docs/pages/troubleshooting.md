@@ -18,7 +18,7 @@ A terminal that supports the Program Resume Protocol can open `nit --attach` aga
 
 ## GitHub didn't answer
 
-The Launchpad says so beside its title; point at it to see why. Check that nit can sign in: your `gh` login, or a token in Settings → Connections.
+The Launchpad says so beside its title; point at it to see why. Check that nit can sign in: your `gh` login, or a token in Settings → Plugins → GitHub.
 
 ## Something broke on this page
 

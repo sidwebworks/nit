@@ -26,7 +26,7 @@ GitHub's Dependabot alerts and code scanning alerts for the changed files show b
 
 - Code scanning needs your sign-in's `security_events` scope. Without it, nit shows the command that adds it: `gh auth refresh -s security_events`.
 - If the alerts are off for the repository, nit says so, with a link to the repository's security settings.
-- Turn them off in Settings → Security.
+- Turn them off in Settings → Plugins → GitHub.
 
 ## New commits
 

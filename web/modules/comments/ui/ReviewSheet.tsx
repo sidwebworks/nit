@@ -11,7 +11,7 @@ import { basename, counted, folderOf } from "~/shared/lib/words";
 import type { Thread } from "~/shared/server/github";
 import type { AskThread, Draft, Side } from "~/shared/server/wire";
 import { IClipboardService } from "~/shared/services/notification-service";
-import { openSettings } from "~/shared/sheets";
+import { openPluginSettings } from "~/shared/sheets";
 import { useService } from "~/shared/state/service";
 import { getState, readyGitHub, setState, useStore } from "~/shared/state/state";
 import { Button, IconButton } from "~/ui/Button";
@@ -208,7 +208,7 @@ export function CommentsPane() {
           <Copy />
         </IconButton>
         {signedOut ? (
-          <Button tone="ghost" size="sm" onClick={() => openSettings("connections")}>
+          <Button tone="ghost" size="sm" onClick={() => openPluginSettings("github")}>
             Sign in to GitHub
           </Button>
         ) : null}

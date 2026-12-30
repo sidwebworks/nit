@@ -9,24 +9,24 @@ import { useService } from "~/shared/state/service";
 import { Button } from "~/ui/Button";
 import { SETTINGS } from "../../settings-defs";
 import { Status } from "../controls/CheckAgain";
-import { Card, Cmd, Page, Pending, Row, Section, useSettingsRepo } from "../controls/layout";
+import { Card, Cmd, Pending, Row, Section, useSettingsRepo } from "../controls/layout";
 import { SecretField } from "../controls/SecretField";
 import { Setting } from "../controls/Setting";
 
-function GitHub() {
+function GitHubAccount() {
   const { review } = useSettingsRepo();
   const q = useQuery(githubAccountQuery(review));
   // No answer means no GitHub remote: the server only fails this when there's no repo to ask about.
   const a = q.isError ? null : q.data;
   if (a === undefined)
     return (
-      <Section title="GitHub">
+      <Section title="Connection">
         <Pending labels={["Account", "Token"]} />
       </Section>
     );
   if (a === null)
     return (
-      <Section title="GitHub">
+      <Section title="Connection">
         <Card>
           <Row label="Account" find="sign in login token">
             <Status tone="bg-ink-3" text="This repository has no GitHub remote" />
@@ -41,7 +41,7 @@ function GitHub() {
       ? { tone: "bg-red", text: `The ${via} login was refused` }
       : { tone: "bg-orange", text: "Not signed in" };
   return (
-    <Section title="GitHub">
+    <Section title="Connection" about="Your GitHub account and how nit uses it.">
       <Card>
         <Row
           label="Account"
@@ -159,11 +159,12 @@ function FromOtherApps() {
   );
 }
 
-export function Connections() {
+/** GitHub's account, links and polling, shown in the GitHub plugin's drawer. */
+export function GitHubSettings() {
   return (
-    <Page title="Connections" about="The account nit reads pull requests with, and how links reach nit.">
-      <GitHub />
+    <>
+      <GitHubAccount />
       <FromOtherApps />
-    </Page>
+    </>
   );
 }

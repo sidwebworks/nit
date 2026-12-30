@@ -12,4 +12,4 @@ Send every comment in your review to GitHub at once, with a summary and your ver
 
 ## What it needs
 
-Posting needs a pull request on GitHub and a way to sign in: your `gh` login, or a token saved in Settings → Connections, which nit keeps in your keychain.
+Posting needs a pull request on GitHub and a way to sign in: your `gh` login, or a token saved in Settings → Plugins → GitHub, which nit keeps in your keychain.

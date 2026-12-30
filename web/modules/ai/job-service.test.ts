@@ -126,7 +126,11 @@ test("reading past reviews without a GitHub sign-in offers one", async () => {
   await jobs.learn();
   expect(toasts).toEqual(["Reading the last 50 merged pull requests…", "Sign in to GitHub to read past reviews."]);
   actions()[0]?.();
-  expect(store.get()).toMatchObject({ settingsOpen: true, settingsPage: "connections" });
+  expect(store.get()).toMatchObject({
+    settingsOpen: true,
+    settingsPage: "plugins",
+    settingsDrawer: "github",
+  });
 });
 
 test("the co-review is its next finding in the code, and the AI panel once none waits", () => {

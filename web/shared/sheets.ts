@@ -65,8 +65,14 @@ export const toggleReview = () => openToSubmit(true);
 /** The store with Settings open at `page`: for a service, which sets its own slice. */
 export const atSettings = (page: SettingsPage) => ({ settingsOpen: true, settingsPage: page });
 
-/** Opens Settings at `page` ("Sign in to GitHub" opens Connections). */
+/** Opens Settings at `page`. */
 export const openSettings = (page: SettingsPage) => setState(atSettings(page));
+
+/** The store with Settings open at Plugins, with a plugin's drawer open. */
+export const atPlugin = (name: string) => ({ ...atSettings("plugins"), settingsDrawer: name });
+
+/** Opens Settings at Plugins, with a plugin's drawer open. */
+export const openPluginSettings = (name: string) => setState(atPlugin(name));
 
 /** Opens Settings at Language servers, with a language's drawer open; the list alone for none. */
 export const openLanguageServers = (language: string | null) =>

@@ -31,7 +31,7 @@ test("Plugins lists yours with a switch each, a card opens its drawer that a cli
     await expect(main.getByText("Notes beside the code")).toBeVisible();
     await expect(main.getByText("Can't be read, line 2")).toBeVisible();
     // Those bundled with nit are listed after yours, marked core.
-    const githubCard = main.locator("[data-row]").filter({ has: main.getByRole("button", { name: "GitHub details" }) });
+    const githubCard = main.locator("[data-row]").filter({ has: page.getByRole("button", { name: "GitHub details" }) });
     await expect(githubCard).toContainText("core");
     await expect(githubCard).toContainText("Forge");
 

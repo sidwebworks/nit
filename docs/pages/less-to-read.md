@@ -14,7 +14,7 @@ Lockfiles, generated code and changes that only reformat are set aside at the en
 
 ![Marking a file viewed, getting a new commit, and seeing only the line that commit changed](/demos/re-review)
 
-On a pull request, files you mark viewed are marked on GitHub too, where only you see them. You can turn that off in Settings → Connections.
+On a pull request, files you mark viewed are marked on GitHub too, where only you see them. You can turn that off in Settings → Plugins → GitHub.
 
 ## A reading order
 

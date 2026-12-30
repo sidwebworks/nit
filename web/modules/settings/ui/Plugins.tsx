@@ -34,11 +34,14 @@ import {
 import { SidePanel, SidePanelActions, SidePanelBody } from "~/ui/SidePanel";
 import { Kbd, Tooltip } from "~/ui/Tooltip";
 import { useWork } from "~/ui/use-work";
+import { SETTINGS } from "../settings-defs";
 import { CheckAgain, Unread } from "./controls/CheckAgain";
-import { Find, Page, Pending, Section, useSettingsRepo } from "./controls/layout";
-import { SavedSwitch } from "./controls/Setting";
+import { Card, Find, Page, Pending, Section, useSettingsRepo } from "./controls/layout";
+import { SavedSwitch, Setting } from "./controls/Setting";
 import { ABOVE, AddTile, type Health, HealthLine, TILE, TILE_OPEN, TileGrid } from "./controls/tiles";
+import { GitHubSettings } from "./pages/Connections";
 import { CopyCommand } from "./pages/Mcp";
+import { GitHubAlerts } from "./pages/Security";
 
 /** Opens a plugin in its drawer over Plugins; null closes it. */
 export const openPlugin = (name: string | null) => setState({ settingsPage: "plugins", settingsDrawer: name });
@@ -201,6 +204,11 @@ export function Plugins() {
               </BaseTabs.List>
             </BaseTabs.Root>
           </div>
+          <Section title="Security" about="What findings every scanner shows.">
+            <Card>
+              <Setting def={SETTINGS.securitySeverity} />
+            </Card>
+          </Section>
           {tab === "all" && !yours.length ? (
             <Section>
               {/* A search finds the plugins you have, not the lack of them. */}
@@ -425,7 +433,7 @@ export function PluginDrawer({ name }: { name: string | null }) {
       onOpenChange={(isOpen) => !isOpen && openPlugin(null)}
       title={plugin?.label ?? shown ?? ""}
       {...(plugin?.version ? { about: plugin.version } : {})}
-      width="w-[560px]"
+      width="w-[660px]"
     >
       <SidePanelBody className="px-5 pt-4 pb-6">
         {plugin ? (
@@ -476,6 +484,12 @@ function PluginBody({ plugin }: { plugin: PluginInfo }) {
       </div>
       <Notice plugin={plugin} />
       {scanner && !scanner.installed ? <Install scanner={scanner} /> : null}
+      {plugin.name === "github" ? (
+        <>
+          <GitHubSettings />
+          <GitHubAlerts review={review} />
+        </>
+      ) : null}
       {plugin.state === "broken" || (plugin.core && !plugin.commands.length) ? null : (
         <Section title="Commands" about="As the palette lists them. Change their keys in Keyboard shortcuts.">
           {plugin.commands.length ? (
