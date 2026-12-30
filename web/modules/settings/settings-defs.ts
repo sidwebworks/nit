@@ -190,7 +190,7 @@ export const SETTINGS = {
   }),
   nitModel: pref("nitModel", "ai.nit.model", {
     label: "Model",
-    doc: "As the provider names it. Empty is the provider's default on Anthropic; OpenAI and another server need one named.",
+    doc: "The provider's model name. Empty uses Anthropic's default. OpenAI and model servers require a name.",
     find: "claude opus sonnet haiku gpt qwen llama",
     control: { type: "text", placeholder: "The provider's name for it" },
   }),
