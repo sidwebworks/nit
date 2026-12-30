@@ -59,6 +59,7 @@ import {
   useCodeMetrics,
   usePagedCode,
 } from "../code-view";
+import { useExpanders } from "../expanders";
 import { useLineMarks } from "../line-marks";
 import { BlameCard } from "./BlameCard";
 import { draggedRange, lineMenu, selectionEnd } from "./line-menu";
@@ -511,6 +512,7 @@ export function DiffCode({
   useRevealedCursor(codeView, file);
   usePagedCode(codeView, file.name);
   const authors = useLineMarks(file, scroller, isSince);
+  useExpanders(scroller);
   const people = usePickedRuns(authors, diff, isSince);
   const sinceOn = useStore((s) => s.sinceViewed === file.name);
   const hasMinimap = useStore((s) => s.prefs.minimap);

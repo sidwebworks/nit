@@ -28,6 +28,12 @@ export function sideOf(row: HTMLElement): Side {
   return row.closest("[data-deletions]") ? "deletions" : "additions";
 }
 
+/** The review's own diff in the pane: a peek in it is a diff of its own, in the light DOM under it. */
+export const rootIn = (scroller: HTMLElement) => () => {
+  const root = scroller.querySelector("diffs-container")?.shadowRoot;
+  return root ? [root] : [];
+};
+
 /**
  * Keeps what nit draws on Pierre's rows (search marks, whose lines they are) drawn: `paint` runs
  * now, then once a frame while rows change in the diffs `roots` finds. Pierre draws only the rows
@@ -357,6 +363,7 @@ export const DIFF_CSS = `
 button { transition: none; } /* a highlight is instant (styles/base.css) */
 [data-expand-button] { color: var(--ink-3); }
 @media (hover: hover) { [data-expand-button]:hover { color: var(--ink); background-color: var(--hover); } }
+[data-expand-button]:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; } /* (expanders.ts) the page's focus ring (styles/base.css), which can't reach in here */
 [data-gutter-utility-slot] button { background: var(--accent-solid); color: var(--on-accent); border-radius: 4px; box-shadow: 0 1px 2px oklch(0 0 0 / 0.25); }
 [data-nit-hover] { background-color: var(--selected); border-radius: 2px; }
 [data-nit-link] { text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }

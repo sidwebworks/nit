@@ -5,7 +5,7 @@ import { isSamePerson, pickedIndexes, rowMarks, whoOf } from "~/modules/people/l
 import { lineAuthorsQuery } from "~/shared/server/query";
 import type { LineAuthors } from "~/shared/server/repo";
 import { useStore } from "~/shared/state/state";
-import { sideOf, watchRows } from "./code-view";
+import { rootIn, sideOf, watchRows } from "./code-view";
 
 /**
  * Whose lines are whose, drawn on the review's diff: the lines of the people picked in People
@@ -21,12 +21,6 @@ function set(row: HTMLElement, name: string, value: string | null) {
   if (value === null) row.removeAttribute(name);
   else if (row.getAttribute(name) !== value) row.setAttribute(name, value);
 }
-
-/** The review's own diff in the pane: a peek in it is a diff of its own, in the light DOM under it. */
-const rootIn = (scroller: HTMLElement) => () => {
-  const root = scroller.querySelector("diffs-container")?.shadowRoot;
-  return root ? [root] : [];
-};
 
 function clear(roots: readonly ShadowRoot[]) {
   for (const root of roots)
