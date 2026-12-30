@@ -140,10 +140,7 @@ function FromOtherApps() {
           find="services menu right click context shortcut keyboard hotkey slack mail link open"
         >
           <span className="flex items-center gap-3">
-            <Status
-              tone={s.shortcut ? "bg-green" : "bg-ink-3"}
-              text={s.shortcut ?? "No shortcut"}
-            />
+            <Status tone={s.shortcut ? "bg-green" : "bg-ink-3"} text={s.shortcut ?? "No shortcut"} />
             {s.shortcut ? null : (
               <Button size="sm" onClick={() => attempt(give, `Couldn't give it ${s.suggested}`)}>
                 Use {s.suggested}

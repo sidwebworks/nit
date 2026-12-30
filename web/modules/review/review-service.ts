@@ -24,7 +24,17 @@ import type { PlaceInReview } from "~/shared/state/address";
 import type { IStore } from "~/shared/state/service";
 import { createServiceId } from "~/shared/state/service";
 import type { Point, State } from "~/shared/state/state";
-import { changeStartsOf, HIGHLIGHT_AT_ONCE, inTreeOrder, linesUp, type Row, revertAt, rowIndexOf, rows } from "./lines";
+import {
+  changeStartsOf,
+  HIGHLIGHT_AT_ONCE,
+  inTreeOrder,
+  linesUp,
+  type Row,
+  revertAt,
+  rowIndexOf,
+  rows,
+  rowsBetween,
+} from "./lines";
 import { afterLoad, mergedDrafts, mergedViewed } from "./live";
 import { countsOf, fileAt, fileIndexOf, PatchParts } from "./patch-files";
 import { ratingOf } from "./rated";
@@ -289,16 +299,17 @@ export class ReviewService extends Disposable implements IReviewService {
     this._foldBackAllBut(around);
     for (const i of around) {
       this._filledAt.add(i);
-      void this.hydrateFile(i);
-      const file = this._state.get().files[i];
+      const s = this._state.get();
+      const file = s.files[i];
+      void this.hydrateFile(i, !!file && i === index && s.fullFiles.has(file.name));
       if (file) this.prepareFile(file.name);
     }
   }
 
   /**
    * Puts the files filled in for a visit back at their hunks once you are elsewhere: only the
-   * files around you, and those shown whole, keep both sides' text. A review of 13,000 files
-   * read through would otherwise hold every one.
+   * files around you keep both sides' text. The whole-file preference survives in fullFiles.
+   * A review of 13,000 files read through would otherwise hold every one.
    */
   private _foldBackAllBut(around: readonly number[]) {
     const s = this._state.get();
@@ -307,7 +318,6 @@ export class ReviewService extends Disposable implements IReviewService {
       if (around.includes(i)) continue;
       const file = s.files[i];
       const partial = file && this._partialOf.get(file);
-      if (partial && s.fullFiles.has(file.name)) continue; // shown whole: kept until it isn't
       this._filledAt.delete(i);
       if (!partial) continue;
       files ??= [...s.files];
@@ -397,7 +407,8 @@ export class ReviewService extends Disposable implements IReviewService {
       this._unfoldForDrafts(index);
       return;
     }
-    this._state.set({ files: this._withText(index), current: index, focused: null, browse: null, peek: null });
+    const files = this._withText(index, s, this._parts, s.fullFiles.has(s.files[index].name));
+    this._state.set({ files, current: index, focused: null, browse: null, peek: null });
     this._resetCursor();
     this.prepareFilesAround(index);
     this._unfoldForDrafts(index);
@@ -488,12 +499,21 @@ export class ReviewService extends Disposable implements IReviewService {
   getSelection(s: ReviewSlice = this._state.get()): LineRange | null {
     if (!s.cursor) return null;
     if (!s.anchor) return { side: s.cursor.side, start: s.cursor.line, end: s.cursor.line };
-    const r = this._fileRows(s);
-    const [a, b] = [rowIndexOf(r, s.anchor), rowIndexOf(r, s.cursor)].sort((x, y) => x - y);
-    const picked = r.slice(a, b + 1);
+    const file = currentFileOf(s);
+    if (!file) return null;
+    // New-side line numbers already describe the range, even across folded sections.
+    if (s.anchor.side === "additions" && s.cursor.side === "additions") {
+      const start = Math.min(s.anchor.line, s.cursor.line);
+      return { side: "additions", start, end: Math.max(s.anchor.line, s.cursor.line) };
+    }
+    // A separator can expose either endpoint without switching the file to whole-file mode.
+    const picked =
+      rowsBetween(file, s.fullFiles.has(file.name), s.anchor, s.cursor, "both") ??
+      rowsBetween(file, true, s.anchor, s.cursor, "both");
+    if (!picked) return null;
     const side: Side = picked.some((x) => x.side === "additions") ? "additions" : "deletions";
     const lines = picked.filter((x) => x.side === side).map((x) => x.line);
-    return { side, start: Math.min(...lines), end: Math.max(...lines) };
+    return { side, start: lines[0], end: lines[lines.length - 1] };
   }
 
   async refreshFromCode({ quiet = false }: { quiet?: boolean } = {}) {

@@ -2,17 +2,18 @@
 //! (Connections): whether nit's app offers it, its shortcut, and the buttons that give it nit's
 //! shortcut or open the system's own settings for it. Elsewhere it is never offered.
 
-use serde_json::{json, Value};
+use serde_json::json;
 
 use crate::server::{fail, ok, ApiResult};
 
+/// `GET /api/services-menu`.
 /// What Settings shows: `offered` with nit's app there, the menu item's `title`, its `shortcut`
 /// as menus show it (`⌃⌥⌘O`, or null for none) and the one nit `suggests`.
-async fn answer() -> Value {
+pub async fn status() -> ApiResult {
     #[cfg(target_os = "macos")]
     {
         use crate::desktop::{mac, services};
-        tokio::task::spawn_blocking(|| {
+        let answer = tokio::task::spawn_blocking(|| {
             json!({
                 "offered": crate::desktop::installed(),
                 "title": services::title(),
@@ -21,15 +22,11 @@ async fn answer() -> Value {
             })
         })
         .await
-        .unwrap_or_else(|_| json!({ "offered": false }))
+        .unwrap_or_else(|_| json!({ "offered": false }));
+        ok(answer)
     }
     #[cfg(not(target_os = "macos"))]
-    json!({ "offered": false })
-}
-
-/// `GET /api/services-menu`.
-pub async fn status() -> ApiResult {
-    ok(answer().await)
+    ok(json!({ "offered": false }))
 }
 
 /// `POST /api/services-menu/shortcut`: gives Open in nit nit's shortcut, unless another service
@@ -44,7 +41,7 @@ pub async fn use_shortcut() -> ApiResult {
         if let Err(e) = set {
             return Err(fail(409, e.to_string()));
         }
-        ok(answer().await)
+        status().await
     }
     #[cfg(not(target_os = "macos"))]
     Err(fail(404, "Open in nit is a Mac's"))

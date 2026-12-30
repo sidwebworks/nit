@@ -499,6 +499,9 @@ test("a file whose sides line up around its hunks is filled in from its text", a
   await review.loadReview();
   await review.hydrateFile(0);
   expect([store.get().files[0].isPartial, linesUp(store.get().files[0])]).toEqual([false, true]);
+  // Expanding a separator leaves the whole-file toggle off.
+  review.setSelection({ side: "additions", line: 5 }, { side: "additions", line: 4 });
+  expect(review.getSelection()).toEqual({ side: "additions", start: 4, end: 5 });
 });
 
 test("reading through 2,000 files keeps only the files around you filled in with their text", async () => {
@@ -521,11 +524,18 @@ test("reading through 2,000 files keeps only the files around you filled in with
       new: "one\ntwo\nnew\nthree\nfour\nsix\n",
     });
   await review.loadReview();
-  for (let i = 0; i < n; i++) await review.openFile(i);
+  for (let i = 0; i < n; i++) {
+    await review.openFile(i);
+    if (i % 100 === 0) await review.showWholeFile(store.get().files[i].name, true);
+  }
   await new Promise((done) => setTimeout(done, 0));
   const files = store.get().files;
   expect(files[n - 1].isPartial).toBe(false);
   expect(files.filter((f) => !f.isPartial).length).toBeLessThanOrEqual(5);
+  expect(files[100].isPartial).toBe(true);
+  await review.openFile(100);
+  expect(store.get().fullFiles.has(files[100].name)).toBe(true);
+  expect(store.get().files[100].isPartial).toBe(false);
 });
 
 test("a file left before its text is in is folded back once you move on", async () => {

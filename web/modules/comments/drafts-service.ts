@@ -1,6 +1,7 @@
 import { Data } from "effect";
 import { nanoid } from "nanoid";
 import { isCommentPosting } from "~/modules/pull-request/review-post-machine";
+import { diffLineAt } from "~/modules/review/lines";
 import { uncovering } from "~/modules/review/navigation-service";
 import { fileIndexOf } from "~/modules/review/patch-files";
 import { currentFileOf, type DraftsInFlight, type IReviewService } from "~/modules/review/review-service";
@@ -30,6 +31,7 @@ export type DraftsSlice = Pick<
   | "cursor"
   | "anchor"
   | "peek"
+  | "fullFiles"
   | "files"
   | "current"
   | "settingsOpen"
@@ -181,17 +183,36 @@ export class DraftsService extends Disposable implements IDraftsService {
     const file = currentFileOf(s);
     const selection = this._review.getSelection();
     if (!file || !selection) return;
+    // A separator expands only in the diff viewer. Keep the line visible when the draft redraws it.
+    if (
+      !file.isPartial &&
+      !s.fullFiles.has(file.name) &&
+      !diffLineAt(file, { side: selection.side, line: selection.end })
+    )
+      this._state.set({ fullFiles: new Set([...s.fullFiles, file.name]) });
     const existing = s.drafts.find(
       (d) =>
         d.path === file.name && d.side === selection.side && d.start === selection.start && d.end === selection.end,
     );
     if (existing) return this._state.set({ editing: existing.id, focused: existing.id });
     const draft = this._newDraft({ path: file.name, ...selection });
+    if (!file.isPartial) {
+      const lines = selection.side === "additions" ? file.additionLines : file.deletionLines;
+      draft.anchor = lines.slice(selection.start - 1, selection.end).map((line) => line.replace(/\n$/, ""));
+    }
     this._state.set((st) => ({ drafts: [...st.drafts, draft], editing: draft.id, focused: draft.id, anchor: null }));
+    if (!file.isPartial) return;
     this._review.getFileContents(file).then(
       (text) => {
         const source = (selection.side === "additions" ? text.new : text.old) ?? "";
-        const anchor = source.split("\n").slice(selection.start - 1, selection.end);
+        const anchor: string[] = [];
+        let from = 0;
+        for (let line = 1; line <= selection.end; line++) {
+          const next = source.indexOf("\n", from);
+          if (line >= selection.start) anchor.push(source.slice(from, next === -1 ? undefined : next));
+          if (next === -1) break;
+          from = next + 1;
+        }
         this._state.set((st) => ({ drafts: st.drafts.map((d) => (d.id === draft.id ? { ...d, anchor } : d)) }));
         const filled = this._find(draft.id);
         if (filled && hasContent(filled)) this._saver.persist(filled);

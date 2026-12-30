@@ -6,6 +6,14 @@ const total = lines(40);
 const changed = lines(40, (n) => (n === 20 ? "line 20 rounds to cents" : `line ${n}`));
 const threeAbove = lines(43, (n) => (n <= 3 ? `added ${n}` : n === 23 ? "line 20 rounds to cents" : `line ${n - 3}`));
 
+test("a comment opens on an unchanged line expanded above the patch", async ({ shop, page }) => {
+  await shop.open({ "total.ts": total }, { "total.ts": changed });
+  await page.locator("[data-expand-down]").first().click();
+  await newLine(page, 15, "number").click();
+  await page.keyboard.press("c");
+  await expect(page.getByRole("textbox", { name: "Comment" })).toBeFocused();
+});
+
 test("a GitHub comment moves down with its line when commits here add lines above it", async ({
   shop,
   github,
