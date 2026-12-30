@@ -250,9 +250,25 @@ function Shell({ state, buttons, children }: { state: RowState; buttons?: ReactN
 /** As tall as the row, so it is no harder to hit than the row was. */
 const OPEN = "group/open flex h-8.5 min-w-0 items-center text-left outline-none";
 
-/** What it is, then the few facts that tell it from the next: the title keeps its width before they do. */
-const Title = ({ isDim = false, facts, children }: { isDim?: boolean; facts: ReactNode[]; children: ReactNode }) => (
+/**
+ * What it is, then the few facts that tell it from the next: the title keeps its width before they do.
+ * Where the repository column is gone, its repository comes first.
+ */
+const Title = ({
+  isDim = false,
+  repo,
+  facts,
+  children,
+}: {
+  isDim?: boolean;
+  repo: string;
+  facts: ReactNode[];
+  children: ReactNode;
+}) => (
   <span className="flex min-w-0 items-baseline gap-2">
+    <span className="hidden max-w-[40%] shrink-0 truncate @max-xl/list:inline group-data-[one-repo]/list:hidden">
+      {repo}
+    </span>
     <span
       className={`min-w-0 truncate text-body decoration-ink-3 underline-offset-3 group-hover/open:underline ${isDim ? "text-ink-2" : "text-ink"}`}
     >
@@ -303,7 +319,7 @@ function ReviewRow({
           }}
           className={OPEN}
         >
-          <Title isDim={r.archived} facts={[r.pr ? `#${r.pr}` : null, against(r.base)]}>
+          <Title isDim={r.archived} repo={r.repo ?? r.folder} facts={[r.pr ? `#${r.pr}` : null, against(r.base)]}>
             {r.title ?? r.branch}
           </Title>
         </a>
@@ -353,6 +369,7 @@ function WaitingRow({
 }) {
   const title = (
     <Title
+      repo={pr.repo}
       facts={[
         `#${pr.number}`,
         pr.author,

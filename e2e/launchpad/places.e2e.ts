@@ -64,3 +64,14 @@ test("a repository you archive leaves every list, stays out after a reload, and 
   await expect(row).toBeVisible();
   await expect(place).toBeHidden();
 });
+
+test("in a phone's width a Launchpad row names its repository", async ({ shop, nit, page }) => {
+  const repo = shop.repo({ "a.ts": "a\n" }, { "a.ts": "b\n" });
+  await shop.review(repo);
+  const review = new URL(page.url()).pathname;
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.goto(nit.url);
+  // The repository column is gone at this width: the name is in the row's title.
+  const title = page.locator(`a[data-open][href$="${review}"]`);
+  await expect(title.getByText(repo.name, { exact: true })).toBeVisible();
+});
