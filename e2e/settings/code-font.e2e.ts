@@ -22,6 +22,12 @@ test("a font installed here colours the code, and Default puts the mono stack ba
     .poll(() => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--font-mono")))
     .toContain(label);
 
+  // Saved to config.toml, so a reload keeps it.
+  await page.reload();
+  await expect
+    .poll(() => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--font-mono")))
+    .toContain(label);
+
   await page.getByRole("button", { name: "Reset to default" }).click();
   await expect
     .poll(() => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--font-mono")))
