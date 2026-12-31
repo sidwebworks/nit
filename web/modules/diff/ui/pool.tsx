@@ -9,7 +9,7 @@ import {
 import DiffWorker from "@pierre/diffs/worker/worker.js?worker";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { ISuggestionService } from "~/modules/comments/suggestion-service";
-import { HIGHLIGHTER, loadHighlighting } from "~/modules/highlight/ui/CodeBlock";
+import { HIGHLIGHTER } from "~/modules/highlight/ui/CodeBlock";
 import { HIGHLIGHT_AT_ONCE, lineDiffOf, withTokenDiff } from "~/modules/review/lines";
 import { neighboursOf } from "~/modules/review/viewed-service";
 import { settledWithin } from "~/shared/lib/async";
@@ -93,12 +93,11 @@ function ThemeSync() {
   const { darkThemeName: dark, lightThemeName: light } = useTheme();
   const lineDiffType = useStore((s) => lineDiffOf(s.prefs.inlineChanges));
   useEffect(() => {
+    // `setRenderOptions` loads both themes and the shared highlighter on the main thread; the
+    // plain-diff path preloads it too. No separate eager preload, so the engine costs nothing
+    // until a diff actually draws.
     void pool?.setRenderOptions({ theme: { dark, light }, lineDiffType });
   }, [pool, dark, light, lineDiffType]);
-  // Another theme's colours load as it is picked, so a file is highlighted in them on its first paint.
-  useEffect(() => {
-    void loadHighlighting({ dark, light });
-  }, [dark, light]);
   return null;
 }
 
