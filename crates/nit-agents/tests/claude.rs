@@ -98,7 +98,7 @@ async fn a_read_only_turn_returns_the_structured_answer() {
     );
     assert!(args.contains("--model haiku"), "{args}");
     assert!(
-        args.contains("--disallowedTools Read(./.git/**),Edit(./.git/**),Edit(./.nit.local.toml),Read(./**/AGENTS.md),Read(./.claude/rules/**)"),
+        args.contains("--disallowedTools Read(./.git/**),Edit(./.git/**),Edit(./.nit/config.toml),Edit(./nit.toml),Read(./**/AGENTS.md),Read(./.claude/rules/**)"),
         "{args}"
     );
     assert!(args.contains("--append-system-prompt Be brief."), "{args}");
@@ -377,7 +377,7 @@ async fn nits_tools_are_the_only_mcp_server_and_need_no_asking() {
     );
     assert_eq!(
         after("--disallowedTools"),
-        "Read(./.git/**),Edit(./.git/**),Edit(./.nit.local.toml)"
+        "Read(./.git/**),Edit(./.git/**),Edit(./.nit/config.toml),Edit(./nit.toml)"
     );
 }
 

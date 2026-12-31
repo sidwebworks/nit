@@ -1,15 +1,20 @@
-//! What a repository tells nit about itself: `.nit/config.toml` at its root, kept in git so a
-//! team shares one answer. It says what the repository's files are (generated, tests, docs),
-//! in the same words as your own config.toml, and holds nothing nit runs.
+//! The repository's own settings file: `nit.toml` at its root, or `.nit/config.toml`. It says what
+//! the repository's files are (generated, tests, docs) in the same words as config.toml, and holds
+//! your per-repository commands and AI choices. A file git tracks may set file categories only:
+//! everything that runs code or sends it somewhere is ignored, so a pull request can't run a
+//! command or switch accounts on the reviewer's machine.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
 use nit_app::conf::settings::Files;
+use nit_app::term;
 
-/// The file, from the repository's root.
+/// `.nit/config.toml`, the file Settings creates when a repository has neither name.
 pub const FILE: &str = ".nit/config.toml";
+/// `nit.toml` at the repository's root: the same file by another name.
+pub const ROOT_FILE: &str = "nit.toml";
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]
@@ -19,11 +24,48 @@ pub struct Project {
     pub files: Files,
 }
 
+/// The repository's file: whichever of the two names exists. Both present means neither is read
+/// (the warning names them). Neither present means [`FILE`], the one Settings creates.
+#[must_use]
+pub fn repo_file(root: &Path) -> Option<PathBuf> {
+    let in_nit = root.join(FILE);
+    let at_root = root.join(ROOT_FILE);
+    match (in_nit.exists(), at_root.exists()) {
+        (true, true) => {
+            term::warn(&format!(
+                "ignoring both {ROOT_FILE} and {FILE} in {}: remove one",
+                term::tilde(root)
+            ));
+            None
+        }
+        (false, true) => Some(at_root),
+        // Neither, or only `.nit/config.toml`: the file Settings writes.
+        _ => Some(in_nit),
+    }
+}
+
+/// The name of the repository's file, for messages: [`FILE`] or [`ROOT_FILE`].
+#[must_use]
+pub fn name(root: &Path) -> &'static str {
+    if root.join(ROOT_FILE).exists() && !root.join(FILE).exists() {
+        ROOT_FILE
+    } else {
+        FILE
+    }
+}
+
+/// Whether git tracks the repository's file. A tracked file may not run commands or choose where
+/// code goes, so `[commands]` and the AI and language-server choices in it are ignored.
+#[must_use]
+pub fn tracked(root: &Path) -> bool {
+    crate::git::tracked(root, name(root))
+}
+
 /// The repository's own settings; none when it has no file, or one that isn't TOML.
 #[must_use]
 pub fn read(root: &Path) -> Project {
-    std::fs::read_to_string(root.join(FILE))
-        .ok()
+    repo_file(root)
+        .and_then(|file| std::fs::read_to_string(file).ok())
         .and_then(|text| toml::from_str(&text).ok())
         .unwrap_or_default()
 }
@@ -31,9 +73,11 @@ pub fn read(root: &Path) -> Project {
 /// Adds `path` to the repository's generated files, keeping whatever else the file says.
 ///
 /// # Errors
-/// With what to tell the reader, when the file can't be read as TOML or written.
+/// With what to tell the reader, when both names exist, the file can't be read as TOML or written.
 pub fn add_generated(root: &Path, path: &str) -> Result<(), String> {
-    let file = root.join(FILE);
+    let file = repo_file(root).ok_or_else(|| {
+        format!("both {ROOT_FILE} and {FILE} exist here: remove one, then try again")
+    })?;
     let text = std::fs::read_to_string(&file).unwrap_or_default();
     let mut doc: toml_edit::DocumentMut = text
         .parse()
@@ -50,10 +94,21 @@ pub fn add_generated(root: &Path, path: &str) -> Result<(), String> {
     if !list.iter().any(|v| v.as_str() == Some(&pattern)) {
         list.push(pattern);
     }
+    write_atomic(&file, &doc.to_string())
+}
+
+/// Writes through a temporary file and renames it, so a reader never sees half of it.
+fn write_atomic(file: &Path, text: &str) -> Result<(), String> {
     if let Some(dir) = file.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
-    std::fs::write(&file, doc.to_string()).map_err(|e| e.to_string())
+    let tmp = file.with_extension(format!("toml.{}.tmp", std::process::id()));
+    let out = std::fs::write(&tmp, text).and_then(|()| std::fs::rename(&tmp, file));
+    if let Err(e) = out {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e.to_string());
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -86,5 +141,20 @@ mod tests {
         let kinds = categorize(root, &paths, &Files::default()).await;
         assert_eq!(kinds.get(&paths[0]), Some(&FileCategory::Generated));
         assert_eq!(kinds.get(&paths[1]), None);
+    }
+
+    #[test]
+    fn nit_toml_at_the_root_is_read_too_and_both_names_mean_neither() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(root.join(ROOT_FILE), "[files]\ngenerated = [\"out/**\"]\n").unwrap();
+        assert_eq!(read(root).files.generated, ["out/**"]);
+        assert_eq!(name(root), ROOT_FILE);
+
+        // Both names: neither is read, so no generated files apply.
+        std::fs::create_dir_all(root.join(".nit")).unwrap();
+        std::fs::write(root.join(FILE), "[files]\ngenerated = [\"in-nit/**\"]\n").unwrap();
+        assert_eq!(read(root).files.generated, Vec::<String>::new());
+        assert!(add_generated(root, "x.ts").is_err());
     }
 }

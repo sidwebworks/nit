@@ -251,7 +251,7 @@ const BROKE: &str = "nit hit a problem of its own and stopped this. Details are 
 struct Slot {
     inner: Arc<Inner>,
     held: bool,
-    /// `.nit.local.toml` before an apply pass, put back here too when the pass broke.
+    /// The repository's file before an apply pass, put back here too when the pass broke.
     own_commands: Option<confine::OwnCommands>,
 }
 
@@ -722,7 +722,7 @@ impl Inner {
     fn keep(&self, own_commands: Option<confine::OwnCommands>) {
         if own_commands.is_some_and(|c| c.put_back(&self.root)) {
             self.emit(LiveEvent::Text {
-                text: "nit put .nit.local.toml back as it was: a pass doesn't change the commands nit runs.".into(),
+                text: "nit put the repository's file back as it was: a pass doesn't change the commands nit runs.".into(),
             });
         }
     }

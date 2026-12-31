@@ -1,4 +1,4 @@
-# Settings and .nit.toml
+# Settings and the repository's file
 
 Make nit look and work the way you like, for every review or for one repository.
 
@@ -6,7 +6,7 @@ Make nit look and work the way you like, for every review or for one repository.
 
 ## Where they're kept
 
-Your settings are in `~/.config/nit/config.toml`. You can edit it by hand: nit reads it again when Settings opens. A repository's `.nit.toml` overrides them for that repository.
+Your settings are in `~/.config/nit/config.toml`. You can edit it by hand: nit reads it again when Settings opens. A repository can override them with `nit.toml` at its root, or `.nit/config.toml`. A file git tracks may set file categories only: a pull request can't ship commands or AI choices that run on your machine.
 
 ## What's in it
 

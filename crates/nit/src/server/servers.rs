@@ -315,17 +315,12 @@ mod tests {
     #[test]
     fn choosing_one_of_nits_servers_starts_it_the_new_way_and_a_repository_chooses_none() {
         let dir = tempfile::tempdir().unwrap();
-        // What a branch could bring: its own choice and a server of its own.
-        std::fs::write(
-            dir.path().join(".nit.toml"),
-            "[languages.typescript]\nserver = \"evil\"\n\n[language-servers.evil]\ncommand = [\"/tmp/evil\"]\nextensions = { ts = \"typescript\" }\n",
-        )
-        .unwrap();
-        std::fs::copy(
-            dir.path().join(".nit.toml"),
-            dir.path().join(".nit.local.toml"),
-        )
-        .unwrap();
+        // What a branch could bring: its own choice and a server of its own. neither name of the
+        // repository's file is read for language servers.
+        std::fs::create_dir_all(dir.path().join(".nit")).unwrap();
+        let choose = "[languages.typescript]\nserver = \"evil\"\n\n[language-servers.evil]\ncommand = [\"/tmp/evil\"]\nextensions = { ts = \"typescript\" }\n";
+        std::fs::write(dir.path().join("nit.toml"), choose).unwrap();
+        std::fs::write(dir.path().join(".nit/config.toml"), choose).unwrap();
         let pool = Arc::default();
         let servers = Servers::new(&pool, dir.path());
         let ts = |all: &[Arc<Lsp>]| Arc::clone(find(all, "typescript").unwrap());

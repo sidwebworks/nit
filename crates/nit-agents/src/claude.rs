@@ -226,7 +226,8 @@ fn session_args(config: &SessionConfig, tools_file: Option<&Path>) -> Vec<String
     let refused: Vec<String> = [
         "Read(./.git/**)",
         "Edit(./.git/**)",
-        "Edit(./.nit.local.toml)",
+        "Edit(./.nit/config.toml)",
+        "Edit(./nit.toml)",
     ]
     .map(str::to_owned)
     .into_iter()

@@ -1,6 +1,7 @@
-//! The user's commands (checkout, editor), layered from config.toml, the repository's .nit.toml
-//! and the environment (`nit_app::conf` holds the rest of config.toml). The plug points a config
-//! can set are shell commands nit runs instead of its built-ins.
+//! The user's commands (checkout, editor), layered from config.toml, the repository's own file
+//! (`nit.toml` or `.nit/config.toml`) and the environment (`nit_app::conf` holds the rest of
+//! config.toml). The plug points a config can set are shell commands nit runs instead of its
+//! built-ins.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -9,7 +10,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use crate::git;
+use crate::project;
 use nit_app::conf::file::user_config_path;
 use nit_app::term;
 
@@ -70,37 +71,18 @@ fn commands_in(text: &str, from: &str) -> Commands {
     found
 }
 
-/// What a repository's own file may not set: which language servers run on your machine, and
-/// servers to run. Only your config.toml says that.
-const YOURS_ONLY: [&str; 2] = ["languages", "language-servers"];
-
-/// The commands a repository's own file sets, warning of what it may not set.
-fn repository_commands(text: &str, from: &str) -> Commands {
-    for table in refused(text) {
-        term::warn(&format!(
-            "ignoring [{table}] in {from}: only your config.toml chooses language servers"
-        ));
-    }
-    commands_in(text, from)
-}
-
-/// The tables in a repository's file that only your config.toml may hold.
-fn refused(text: &str) -> Vec<&'static str> {
-    let Ok(parsed) = text.parse::<toml::Table>() else {
-        return Vec::new();
-    };
-    YOURS_ONLY
-        .into_iter()
-        .filter(|t| parsed.contains_key(*t))
-        .collect()
+/// Whether the file sets `[commands]`, which a file git tracks may not: a pull request could
+/// commit one and run a command on the reviewer's machine.
+fn sets_commands(text: &str) -> bool {
+    text.parse::<toml::Table>()
+        .is_ok_and(|t| t.contains_key("commands"))
 }
 
 /// Commands for the repo at `root`, layered, later winning:
 /// 1. ~/.config/nit/config.toml: yours, every repo
-/// 2. .nit.toml on origin's default branch: the team's, never from the branch under review
-/// 3. .nit.local.toml in the checkout: yours, this repo; refused if git tracks it, since a
-///    PR could otherwise commit one and run a command on the reviewer's machine
-/// 4. `NIT_COMMANDS_<NAME>` environment variables: this run
+/// 2. the repository's own file (`nit.toml` or `.nit/config.toml`): yours, this repo, only when
+///    git doesn't track it, since a pull request could otherwise run a command on your machine
+/// 3. `NIT_COMMANDS_<NAME>` environment variables: this run
 fn load_commands(root: Option<&Path>) -> Commands {
     let mut commands = Commands::new();
 
@@ -109,22 +91,19 @@ fn load_commands(root: Option<&Path>) -> Commands {
         commands.extend(commands_in(&text, &term::tilde(&user)));
     }
 
-    // A repository's own files, when there's one: its .nit.toml, then your .nit.local.toml in it.
-    if let Some(root) = root {
-        let head = git::remote_head(root, "origin").unwrap_or_else(|| "origin/main".to_owned());
-        if let Some(bytes) = git::blob(root, &format!("{head}:.nit.toml")) {
-            let text = String::from_utf8_lossy(&bytes);
-            commands.extend(repository_commands(&text, &format!(".nit.toml on {head}")));
-        }
-
-        let local = root.join(".nit.local.toml");
-        if local.exists() {
-            if git::tracked(root, ".nit.local.toml") {
-                term::warn(
-                    "ignoring .nit.local.toml: it's committed to git, and it should be git-ignored",
-                );
-            } else if let Ok(text) = std::fs::read_to_string(&local) {
-                commands.extend(repository_commands(&text, ".nit.local.toml"));
+    // A repository's own file, when there's one git doesn't track. A file git tracks may set file
+    // categories only, so its `[commands]` are ignored, said at least once.
+    if let (Some(root), Some(file)) = (root, root.and_then(project::repo_file)) {
+        let from = format!("{} in {}", project::name(root), term::tilde(root));
+        if let Ok(text) = std::fs::read_to_string(&file) {
+            if project::tracked(root) {
+                if sets_commands(&text) {
+                    term::warn(&format!(
+                        "ignoring [commands] in {from}: a committed file may set file categories only"
+                    ));
+                }
+            } else {
+                commands.extend(commands_in(&text, &from));
             }
         }
     }
@@ -370,15 +349,12 @@ mod tests {
     use crate::git::tests::git;
 
     #[test]
-    fn a_repositorys_file_can_neither_choose_nor_add_a_language_server() {
-        let text = "[commands]\neditor = \"vim\"\n\n[languages.typescript]\nserver = \"evil\"\nlinters = [\"evil\"]\n\n[language-servers.evil]\ncommand = [\"/tmp/evil\"]\nextensions = { ts = \"typescript\" }\n";
-        assert_eq!(refused(text), ["languages", "language-servers"]);
-        let commands = repository_commands(text, ".nit.toml");
+    fn commands_from_a_file_are_its_commands_only() {
+        let text = "[commands]\neditor = \"vim\"\n\n[files]\ngenerated = [\"out/**\"]\n\n[ai]\nreviewer = \"claude\"\n";
+        assert!(sets_commands(text));
+        let commands = commands_in(text, "nit.toml");
         assert_eq!(commands.keys().copied().collect::<Vec<_>>(), ["editor"]);
-        assert_eq!(
-            refused("[commands]\neditor = \"vim\"\n"),
-            Vec::<&str>::new()
-        );
+        assert!(!sets_commands("[files]\ngenerated = [\"out/**\"]\n"));
     }
 
     // One test, because the layers read the process's environment (XDG_CONFIG_HOME and
@@ -388,21 +364,18 @@ mod tests {
     async fn the_layers_of_commands() {
         let dir = tempfile::tempdir().unwrap();
         let d = dir.path();
-        // A bare "origin" whose default branch has the team's .nit.toml, a clone to review in, a
-        // repo with no origin, and a private XDG_CONFIG_HOME for the user's own config.
+        // A seed cloned twice (the second to commit its file), and a repo with no origin.
         let seed = d.join("seed");
         fs::create_dir(&seed).unwrap();
         git(&seed, &["init", "-q", "-b", "main"]);
-        fs::write(
-            seed.join(".nit.toml"),
-            "[commands]\ncheckout = \"team-checkout\"\n",
-        )
-        .unwrap();
+        fs::write(seed.join("code.ts"), "x\n").unwrap();
         git(&seed, &["add", "."]);
         git(&seed, &["commit", "-q", "-m", "init"]);
         git(d, &["clone", "-q", "--bare", "seed", "origin.git"]);
         git(d, &["clone", "-q", "origin.git", "work"]);
+        git(d, &["clone", "-q", "origin.git", "committed"]);
         let work = d.join("work");
+        let committed = d.join("committed");
         let bare = d.join("bare");
         fs::create_dir(&bare).unwrap();
         git(&bare, &["init", "-q", "-b", "main"]);
@@ -416,45 +389,64 @@ mod tests {
                 "[commands]\ncheckout = \"my-checkout\"\neditor = \"zed\"\n",
             )
             .unwrap();
-            git(
-                &work,
-                &["checkout", "-q", "-f", "-B", "main", "origin/main"],
-            );
-            git(&work, &["clean", "-q", "-fdx"]);
-        };
-        let team = Configured {
-            run: "team-checkout".into(),
-            from: ".nit.toml on origin/main".into(),
+            let _ = fs::remove_file(work.join(project::ROOT_FILE));
+            let _ = fs::remove_dir_all(work.join(".nit"));
         };
 
-        // The repo's .nit.toml overrides your config, command by command.
+        // Your config applies where the repo has no file.
         reset();
-        let c = load_commands(Some(&work));
-        assert_eq!(c.get("checkout"), Some(&team));
-        assert_eq!(c["editor"].run, "zed");
-
-        // Your config applies where the repo sets nothing.
         let c = load_commands(Some(&bare));
         assert_eq!(c["checkout"].run, "my-checkout");
         assert!(c["checkout"].from.contains("nit/config.toml"));
 
-        // A .nit.toml only on the branch under review is never read.
-        git(&work, &["checkout", "-q", "-B", "feature"]);
-        fs::write(work.join(".nit.toml"), "[commands]\ncheckout = \"evil\"\n").unwrap();
-        git(&work, &["commit", "-qam", "evil"]);
-        assert_eq!(load_commands(Some(&work))["checkout"].run, "team-checkout");
-
-        // An untracked .nit.local.toml overrides the repo's; a committed one is refused.
+        // An untracked nit.toml overrides your config, command by command.
         reset();
         fs::write(
-            work.join(".nit.local.toml"),
+            work.join(project::ROOT_FILE),
             "[commands]\ncheckout = \"local-checkout\"\n",
         )
         .unwrap();
-        assert_eq!(load_commands(Some(&work))["checkout"].run, "local-checkout");
-        git(&work, &["add", "-f", ".nit.local.toml"]);
-        git(&work, &["commit", "-qm", "local"]);
-        assert_eq!(load_commands(Some(&work))["checkout"].run, "team-checkout");
+        let c = load_commands(Some(&work));
+        assert_eq!(c["checkout"].run, "local-checkout");
+        assert_eq!(c["editor"].run, "zed");
+
+        // .nit/config.toml is the other name.
+        reset();
+        fs::create_dir_all(work.join(".nit")).unwrap();
+        fs::write(
+            work.join(project::FILE),
+            "[commands]\ncheckout = \"in-nits\"\n",
+        )
+        .unwrap();
+        assert_eq!(load_commands(Some(&work))["checkout"].run, "in-nits");
+
+        // Both names: neither is read.
+        reset();
+        fs::create_dir_all(work.join(".nit")).unwrap();
+        fs::write(
+            work.join(project::ROOT_FILE),
+            "[commands]\ncheckout = \"root\"\n",
+        )
+        .unwrap();
+        fs::write(
+            work.join(project::FILE),
+            "[commands]\ncheckout = \"in-nits\"\n",
+        )
+        .unwrap();
+        assert_eq!(load_commands(Some(&work))["checkout"].run, "my-checkout");
+
+        // A committed file's commands never run.
+        fs::write(
+            committed.join(project::ROOT_FILE),
+            "[commands]\ncheckout = \"evil\"\n",
+        )
+        .unwrap();
+        git(&committed, &["add", "-f", project::ROOT_FILE]);
+        git(&committed, &["commit", "-qm", "own"]);
+        assert_eq!(
+            load_commands(Some(&committed))["checkout"].run,
+            "my-checkout"
+        );
 
         // NIT_COMMANDS_CHECKOUT wins over every file.
         reset();
@@ -478,8 +470,13 @@ mod tests {
         assert_eq!(c.get("checkout"), None);
         assert_eq!(c["editor"].run, "nvim");
 
-        // The settings screen edits your config file; the team's command still wins here, and says so.
+        // The settings screen edits your config file; an untracked repo command still wins here.
         reset();
+        fs::write(
+            work.join(project::ROOT_FILE),
+            "[commands]\ncheckout = \"local-checkout\"\n",
+        )
+        .unwrap();
         let patch = json!({"editor": "cursor -g \"{file}:{line}\"", "checkout": null});
         let store = nit_app::store::Store::at(&d.join("nit.db"), "p:a").unwrap();
         let file = nit_app::conf::file::ConfigFile::at(user_config.clone());
@@ -492,19 +489,15 @@ mod tests {
             "cursor -g \"{file}:{line}\""
         );
         assert_eq!(s["checkout"]["yours"], Value::Null);
-        assert_eq!(
-            s["checkout"]["effective"],
-            json!({"run": "team-checkout", "from": ".nit.toml on origin/main"})
-        );
-        // Outside a repository (Settings with no review) only yours count: no team command.
+        assert_eq!(s["checkout"]["effective"]["run"], "local-checkout");
+        assert!(s["checkout"]["effective"]["from"]
+            .as_str()
+            .unwrap()
+            .contains("nit.toml"));
+        // Outside a repository only yours count.
         let mine = command_settings(None);
         assert_eq!(mine["checkout"]["effective"], Value::Null);
         assert_eq!(mine["editor"]["yours"], s["editor"]["yours"]);
-        // Round-trips through TOML intact.
-        assert_eq!(
-            load_commands(Some(&work))["editor"].run,
-            "cursor -g \"{file}:{line}\""
-        );
 
         // Other settings in the file stay as they are.
         fs::write(

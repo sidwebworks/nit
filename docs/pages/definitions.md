@@ -51,7 +51,7 @@ server = "tsrs"     # answers definitions, hover and callers
 linters = ["oxc"]   # their problems show beside the server's
 ```
 
-With no `server`, nit chooses. A repository's `.nit.toml` can't choose a language's server, add one, or add linters.
+With no `server`, nit chooses. A repository can't choose a language's server, add one, or add linters in a file git tracks: only file categories may be committed.
 
 ### Linters
 
@@ -99,7 +99,7 @@ linters = ["oxc"]
 
 `command` is a program on your `PATH`, or its full path, and its arguments. The server runs in the checkout, so a relative path in the arguments is read from there and can run the branch's own file: use full paths. `extensions` gives each file extension its LSP language id. `name` is what nit calls the server, and `[language-servers.nix.initialization-options]` is sent to it as it starts.
 
-Save the file, then turn the server on like any other: there's nothing to restart. In a language nit doesn't read itself, only the server answers, and without an answer references list text matches. nit can't tell what a server you add runs, so an agent never starts one: you turn it on. A repository can't add one, whatever its `.nit.toml` says.
+Save the file, then turn the server on like any other: there's nothing to restart. In a language nit doesn't read itself, only the server answers, and without an answer references list text matches. nit can't tell what a server you add runs, so an agent never starts one: you turn it on. A repository can't add one in a file git tracks.
 
 ## Dependencies
 
