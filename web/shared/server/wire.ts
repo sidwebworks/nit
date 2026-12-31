@@ -115,6 +115,11 @@ export type AuthStatus = {
   loggedIn: boolean;
   method: string | null;
   /**
+   * Who is signed in, by the agent's own words (an email or an account name); `None` when the
+   * agent doesn't say. nit compares this to an account's `signed-in-as`.
+   */
+  account: string | null;
+  /**
    * An API key is saved in nit (your keychain). The key itself never leaves the server.
    */
   hasKey: boolean;

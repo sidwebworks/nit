@@ -12,7 +12,7 @@ use serde::de::IntoDeserializer;
 use serde::Deserialize;
 
 use super::auth::{claude_status, codex_status};
-use nit_app::conf::page::{account_home, prefs_now, prefs_now_for};
+use nit_app::conf::page::{account_home, prefs_now, prefs_now_for, AccountUse};
 use nit_app::conf::settings::{AccountAgent, RepoScope, Reviewer as Picked};
 use nit_app::keychain;
 use nit_app::types::{AiChoice, AiRuns, AiWay, Auth, JobKind, KeyProvider, Needs, Prefs};
@@ -268,6 +268,12 @@ pub async fn setup(kind: Option<JobKind>, repo: Option<&RepoScope>) -> Result<Se
         });
     }
     let (chosen, here) = weighed(&p, home.as_ref()).await;
+    if let Some(reason) = wrong_account(home.as_ref(), &here) {
+        return Err(Failed {
+            text: reason,
+            needs: None,
+        });
+    }
     let way = route(chosen, &here)?;
     let Here {
         anthropic_key,
@@ -301,20 +307,47 @@ pub async fn setup(kind: Option<JobKind>, repo: Option<&RepoScope>) -> Result<Se
 }
 
 /// The account folder for a Claude login, else `None` for the default.
-fn claude_dir(home: Option<&(AccountAgent, String)>) -> Option<String> {
-    home.filter(|(agent, folder)| *agent == AccountAgent::Claude && !folder.is_empty())
-        .map(|(_, folder)| folder.clone())
+fn claude_dir(home: Option<&AccountUse>) -> Option<String> {
+    home.filter(|a| a.agent == AccountAgent::Claude && !a.folder.is_empty())
+        .map(|a| a.folder.clone())
 }
 
 /// The account folder for a Codex login, else `None` for the default.
-fn codex_dir(home: Option<&(AccountAgent, String)>) -> Option<String> {
-    home.filter(|(agent, folder)| *agent == AccountAgent::Codex && !folder.is_empty())
-        .map(|(_, folder)| folder.clone())
+fn codex_dir(home: Option<&AccountUse>) -> Option<String> {
+    home.filter(|a| a.agent == AccountAgent::Codex && !a.folder.is_empty())
+        .map(|a| a.folder.clone())
+}
+
+/// Why `home`'s account can't run, when the folder is signed into an account other than the one
+/// it was set up for. `None` when the two match, or the agent doesn't say who is signed in.
+fn wrong_account(home: Option<&AccountUse>, here: &Here) -> Option<String> {
+    let expected = home?.signed_in_as.as_deref()?.trim();
+    if expected.is_empty() {
+        return None;
+    }
+    let signed_in_as = match home?.agent {
+        AccountAgent::Claude => &here.claude,
+        AccountAgent::Codex => &here.codex,
+    }
+    .account
+    .as_deref()?
+    .trim();
+    if signed_in_as.is_empty() || signed_in_as.eq_ignore_ascii_case(expected) {
+        None
+    } else {
+        let what = match home?.agent {
+            AccountAgent::Claude => "Claude Code",
+            AccountAgent::Codex => "Codex",
+        };
+        Some(format!(
+            "This repository's account is {what} signed in as {signed_in_as}, not {expected}. Sign {what} in to {expected}, or change the account in Settings → AI."
+        ))
+    }
 }
 
 /// What Settings → AI chose and what this machine has, as the router weighs them. Only the CLI
 /// that may run is asked about: `claude auth status` takes a second.
-async fn weighed(p: &Prefs, home: Option<&(AccountAgent, String)>) -> (Chosen, Here) {
+async fn weighed(p: &Prefs, home: Option<&AccountUse>) -> (Chosen, Here) {
     let mut here = Here::saved(p);
     let chosen = Chosen::of(p);
     match chosen {
@@ -350,7 +383,16 @@ pub async fn decided_for(repo: Option<&RepoScope>) -> AiRuns {
             },
         }
     } else {
-        let (chosen, here) = weighed(&p, account_home(repo).as_ref()).await;
+        let home = account_home(repo);
+        let (chosen, here) = weighed(&p, home.as_ref()).await;
+        if let Some(reason) = wrong_account(home.as_ref(), &here) {
+            return AiRuns {
+                runs: None,
+                provider: None,
+                why: reason,
+                chosen: picked(chosen, &here),
+            };
+        }
         let both = torn(chosen, &here);
         let (runs, why, provider) = match route(chosen, &here) {
             Ok(way) => {
@@ -437,10 +479,12 @@ fn torn(chosen: Chosen, here: &Here) -> bool {
 }
 
 /// A command-line agent as the router weighs it.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 struct Cli {
     installed: bool,
     signed_in: bool,
+    /// Who is signed in, by the agent's own words.
+    account: Option<String>,
 }
 
 impl Cli {
@@ -448,6 +492,7 @@ impl Cli {
         Self {
             installed: status.installed,
             signed_in: status.logged_in,
+            account: status.account.clone(),
         }
     }
 }
@@ -705,6 +750,7 @@ mod tests {
         Cli {
             installed,
             signed_in,
+            account: None,
         }
     }
 
@@ -951,5 +997,41 @@ mod tests {
             [("model".to_owned(), "deep".to_owned())]
         );
         assert_eq!(acp_choices_wanted("", ""), []);
+    }
+
+    #[test]
+    fn an_account_signed_into_someone_else_is_blocked() {
+        let work = AccountUse {
+            agent: AccountAgent::Claude,
+            folder: "/home/me/.claude-work".into(),
+            signed_in_as: Some("me@acme.com".into()),
+        };
+        let here = |signed_in_as: Option<&str>| Here {
+            claude: Cli {
+                installed: true,
+                signed_in: true,
+                account: signed_in_as.map(str::to_owned),
+            },
+            ..Here::default()
+        };
+        // The account it was signed in as, case-free: no block.
+        assert_eq!(wrong_account(Some(&work), &here(Some("me@acme.com"))), None);
+        assert_eq!(wrong_account(Some(&work), &here(Some("Me@ACME.com"))), None);
+        // Someone else: blocked, and the message names both.
+        let why = wrong_account(Some(&work), &here(Some("you@acme.com"))).unwrap();
+        assert!(
+            why.contains("you@acme.com") && why.contains("me@acme.com"),
+            "{why}"
+        );
+        // No expectation, or the agent doesn't say who: no block (can't verify).
+        let unset = AccountUse {
+            signed_in_as: None,
+            ..work.clone()
+        };
+        assert_eq!(
+            wrong_account(Some(&unset), &here(Some("you@acme.com"))),
+            None
+        );
+        assert_eq!(wrong_account(Some(&work), &here(None)), None);
     }
 }

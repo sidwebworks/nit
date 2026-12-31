@@ -530,6 +530,9 @@ pub struct AuthStatus {
     pub installed: bool,
     pub logged_in: bool,
     pub method: Option<String>,
+    /// Who is signed in, by the agent's own words (an email or an account name); `None` when the
+    /// agent doesn't say. nit compares this to an account's `signed-in-as`.
+    pub account: Option<String>,
     /// An API key is saved in nit (your keychain). The key itself never leaves the server.
     pub has_key: bool,
 }

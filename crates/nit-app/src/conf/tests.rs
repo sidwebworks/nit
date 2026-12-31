@@ -742,12 +742,16 @@ fn a_key_can_bind_a_plugin_command_but_not_a_missing_action() {
 #[test]
 fn an_account_names_an_agent_and_a_folder_and_a_repository_picks_it() {
     let loaded = read(
-        "[accounts.work]\nagent = \"claude\"\nfolder = \"~/.claude-work\"\n\n[repo.\"github.com/acme\".ai]\naccount = \"work\"\n",
+        "[accounts.work]\nagent = \"claude\"\nfolder = \"~/.claude-work\"\nsigned-in-as = \"me@acme.com\"\n\n[repo.\"github.com/acme\".ai]\naccount = \"work\"\n",
         &Loaded::default(),
     );
     assert!(loaded.problems.is_empty(), "{:?}", loaded.problems);
     assert_eq!(loaded.config.accounts["work"].agent, AccountAgent::Claude);
     assert_eq!(loaded.config.accounts["work"].folder, "~/.claude-work");
+    assert_eq!(
+        loaded.config.accounts["work"].signed_in_as.as_deref(),
+        Some("me@acme.com")
+    );
 
     // An exact origin picks it, and its agent is the reviewer.
     let scope = RepoScope {

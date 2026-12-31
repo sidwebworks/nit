@@ -40,14 +40,21 @@ pub async fn claude_status(home: Option<&str>) -> AuthStatus {
             installed: false,
             logged_in: false,
             method: None,
+            account: None,
             has_key,
         };
     };
     let status: Value = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
+    // Who, as `initialize` reports it (`account.email`); `auth status` keeps the same account table.
+    let account = status["account"]["email"]
+        .as_str()
+        .or_else(|| status["email"].as_str())
+        .map(str::to_owned);
     AuthStatus {
         installed: true,
         logged_in: status["loggedIn"] == true,
         method: status["authMethod"].as_str().map(str::to_owned),
+        account,
         has_key,
     }
 }
@@ -67,6 +74,7 @@ pub async fn codex_status(home: Option<&str>) -> AuthStatus {
             installed: false,
             logged_in: false,
             method: None,
+            account: None,
             has_key,
         };
     };
@@ -90,6 +98,7 @@ pub async fn codex_status(home: Option<&str>) -> AuthStatus {
         installed: true,
         logged_in,
         method,
+        account: None,
         has_key,
     }
 }

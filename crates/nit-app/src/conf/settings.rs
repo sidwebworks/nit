@@ -835,6 +835,12 @@ pub struct Account {
     /// The folder the agent's login is kept in, by full path or `~`; empty is its default.
     #[schemars(length(max = 500))]
     pub folder: String,
+    /// Who nit signed this account in as, by the agent's own words (an email or an account name).
+    /// A review that finds the folder signed into someone else is blocked, so it never reaches the
+    /// wrong account.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = 300))]
+    pub signed_in_as: Option<String>,
 }
 
 /// The servers you chose for one language.

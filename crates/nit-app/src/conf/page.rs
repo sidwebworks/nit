@@ -383,10 +383,18 @@ pub fn prefs_now_for(scope: Option<&RepoScope>) -> Prefs {
     prefs_for(&ConfigFile::shared().get().config, scope)
 }
 
-/// The account `scope` names and its login folder, `~` expanded and empty left empty (the agent's
-/// default). `None` when the scope names no account, or names one nit has no login for.
+/// The account `scope` names, resolved: its agent, its login folder (`~` expanded, empty left
+/// empty for the agent's default), and who nit signed it in as.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AccountUse {
+    pub agent: AccountAgent,
+    pub folder: String,
+    pub signed_in_as: Option<String>,
+}
+
+/// The account `scope` names; `None` when the scope names no account, or one nit has no login for.
 #[must_use]
-pub fn account_home(scope: Option<&RepoScope>) -> Option<(AccountAgent, String)> {
+pub fn account_home(scope: Option<&RepoScope>) -> Option<AccountUse> {
     let scope = scope?;
     let account = ConfigFile::shared().get();
     let (_, account) = account.config.account(scope)?;
@@ -400,7 +408,11 @@ pub fn account_home(scope: Option<&RepoScope>) -> Option<(AccountAgent, String)>
     } else {
         account.folder.clone()
     };
-    Some((account.agent, folder))
+    Some(AccountUse {
+        agent: account.agent,
+        folder,
+        signed_in_as: account.signed_in_as.clone(),
+    })
 }
 
 /// The page's `Prefs`, from the config.
