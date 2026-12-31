@@ -74,7 +74,21 @@ async fn answer(d: &Arc<Daemon>, request: &Request) -> Value {
             checkout,
         } => open_for_cli(d, cwd, arg.as_deref(), *pr, checkout.as_deref()).await,
         Request::About { id, behind } => about_for_cli(d, id, behind.as_deref()).await,
-        Request::Mcp { cwd, target } => tools_for_cli(d, cwd, target.as_deref()).await,
+        Request::Mcp {
+            cwd,
+            target,
+            base,
+            branch,
+        } => {
+            tools_for_cli(
+                d,
+                cwd,
+                target.as_deref(),
+                base.as_deref(),
+                branch.as_deref(),
+            )
+            .await
+        }
         Request::Reviews => json!(Reviews {
             reviews: d.open_reviews().iter().map(summary).collect(),
         }),
@@ -119,21 +133,39 @@ fn summary(o: &super::Open) -> ReviewSummary {
 /// is, for the agent. `target` names it as `nit <target>` would (a pull request by number or
 /// URL, in its own worktree and brought up to its head when that loses nothing, or a branch);
 /// `"open"` is the review a page has open in nit, of `cwd`'s repository first; none is `cwd`'s
-/// own branch.
-async fn tools_for_cli(d: &Arc<Daemon>, cwd: &Path, target: Option<&str>) -> Value {
+/// own branch, compared against `base` and required to have `branch` checked out when given.
+async fn tools_for_cli(
+    d: &Arc<Daemon>,
+    cwd: &Path,
+    target: Option<&str>,
+    base: Option<&str>,
+    branch: Option<&str>,
+) -> Value {
     let target = target.filter(|t| !t.trim().is_empty());
+    let base = base.map(str::trim).filter(|b| !b.is_empty());
+    let branch = branch.map(str::trim).filter(|b| !b.is_empty());
     let opened = async {
         if target == Some("open") {
+            if base.is_some() || branch.is_some() {
+                return Err(not_a_folder("open", base.is_some(), branch.is_some()));
+            }
             return shown_in_a_page(d, cwd).await;
+        }
+        if let Some(t) = target.filter(|_| base.is_some() || branch.is_some()) {
+            return Err(not_a_folder(t, base.is_some(), branch.is_some()));
         }
         let cwd = known_clone(cwd, target)
             .await
             .unwrap_or_else(|| cwd.to_owned());
-        let spec = match target {
-            Some(t) if nit_repo::checkout::parse_pr_arg(Some(t)).is_none() => {
-                branch_spec(&cwd, t).await?
+        let spec = if base.is_some() || branch.is_some() {
+            folder_spec(&cwd, base, branch).await?
+        } else {
+            match target {
+                Some(t) if nit_repo::checkout::parse_pr_arg(Some(t)).is_none() => {
+                    branch_spec(&cwd, t).await?
+                }
+                _ => resolve(&cwd, target, None, None, &unsaid).await?,
             }
-            _ => resolve(&cwd, target, None, None, &unsaid).await?,
         };
         d.open(spec).await
     }
@@ -154,6 +186,63 @@ async fn tools_for_cli(d: &Arc<Daemon>, cwd: &Path, target: Option<&str>) -> Val
         }
         Err(e) => json!({"error": error_json(&e)}),
     }
+}
+
+/// The refusal when `base` or `branch` is given with a target that isn't a folder.
+fn not_a_folder(target: &str, base: bool, branch: bool) -> anyhow::Error {
+    let (named, verb) = match (base, branch) {
+        (true, true) => ("base and branch", "apply"),
+        (true, false) => ("base", "applies"),
+        _ => ("branch", "applies"),
+    };
+    let (what, detail) = if target == "open" {
+        (
+            "not the review open in a page",
+            "The review open in nit keeps its own base and branch.".to_owned(),
+        )
+    } else {
+        (
+            "not a branch or pull request",
+            format!("{target} names a branch or pull request, which picks its own base."),
+        )
+    };
+    explained(
+        format!("{named} {verb} to a folder target, {what}"),
+        Some(detail),
+        "Name the folder as target, or leave out base and branch.",
+    )
+}
+
+/// A folder's checked-out branch against `base` (or the default), once `branch` is confirmed as
+/// the branch checked out. It never switches branches.
+async fn folder_spec(
+    cwd: &Path,
+    base: Option<&str>,
+    branch: Option<&str>,
+) -> anyhow::Result<super::spec::Spec> {
+    let root = nit_repo::git::repo_root(cwd).await;
+    if let (Some(wanted), Some(root)) = (branch, root.as_ref()) {
+        let actual = nit_repo::git::current_branch(root).await;
+        if actual != wanted {
+            return Err(explained(
+                "This folder is on another branch",
+                Some(format!(
+                    "{} is on {actual}, not {wanted}.",
+                    term::tilde(root)
+                )),
+                "Switch branches yourself, then ask again. nit didn't switch it.",
+            ));
+        }
+    }
+    let Some(root) = root else {
+        return Err(explained(
+            "This isn't a git repository",
+            Some(format!("{} isn't inside one.", term::tilde(cwd))),
+            "Run nit from inside the repository you want to review.",
+        ));
+    };
+    let base = nit_repo::git::resolve_base(&root, base).await?;
+    Ok(super::spec::Spec::of(root.clone(), root, base))
 }
 
 /// A branch an agent names, reviewed on its own against its base: the folder's own branch where
@@ -360,7 +449,7 @@ async fn notices(s: &AppState) -> Vec<(String, Vec<String>)> {
     };
     // What Settings → AI runs, asked of the one place that decides it: its words when it can't.
     let ai = async {
-        jobs::setup(Some(nit_app::types::JobKind::Ask))
+        jobs::setup(Some(nit_app::types::JobKind::Ask), Some(&s.repo_scope()))
             .await
             .err()
             .map(|why| (format!("{} AI is off: {why}", c::yellow("!")), Vec::new()))
@@ -418,6 +507,101 @@ mod tests {
         assert_eq!(
             github_notice(&signed_out),
             "! GitHub: Not signed in to GitHub."
+        );
+    }
+
+    fn git_in(dir: &Path, args: &[&str]) -> String {
+        let out = std::process::Command::new("git")
+            .current_dir(dir)
+            .args(["-c", "user.name=nit", "-c", "user.email=nit@localhost"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}: {out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    }
+
+    /// A repository on `feature/example` with `origin/main` and `origin/develop` behind it.
+    fn repo_on_a_branch() -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("worktree");
+        std::fs::create_dir(&repo).unwrap();
+        git_in(&repo, &["init", "-q", "-b", "main"]);
+        std::fs::write(repo.join("a.txt"), "base\n").unwrap();
+        git_in(&repo, &["add", "."]);
+        git_in(&repo, &["commit", "-qm", "base"]);
+        git_in(&repo, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        git_in(
+            &repo,
+            &["update-ref", "refs/remotes/origin/develop", "HEAD"],
+        );
+        git_in(&repo, &["checkout", "-qb", "feature/example"]);
+        std::fs::write(repo.join("a.txt"), "feature\n").unwrap();
+        git_in(&repo, &["commit", "-qam", "feature"]);
+        (dir, repo)
+    }
+
+    #[tokio::test]
+    async fn a_folder_review_uses_the_base_and_branch_it_was_given() {
+        let (_dir, repo) = repo_on_a_branch();
+        let spec = folder_spec(&repo, Some("origin/develop"), Some("feature/example"))
+            .await
+            .unwrap();
+        assert_eq!(spec.base, "origin/develop");
+        assert_eq!(
+            std::fs::canonicalize(&spec.root).unwrap(),
+            std::fs::canonicalize(&repo).unwrap()
+        );
+        assert_eq!((spec.pr, spec.title), (None, None));
+        // Without a base, the folder's default base is used.
+        let default = folder_spec(&repo, None, Some("feature/example"))
+            .await
+            .unwrap();
+        assert_eq!(default.base, "main");
+    }
+
+    #[tokio::test]
+    async fn a_folder_on_another_branch_is_refused_without_switching() {
+        let (_dir, repo) = repo_on_a_branch();
+        let err = folder_spec(&repo, Some("origin/develop"), Some("main"))
+            .await
+            .unwrap_err();
+        let e = NitError::of(&err);
+        assert_eq!(e.title, "This folder is on another branch");
+        let detail = e.detail.unwrap();
+        assert!(detail.contains("feature/example"), "{detail}");
+        assert!(detail.contains("main"), "{detail}");
+        assert_eq!(
+            nit_repo::git::current_branch(&repo).await,
+            "feature/example"
+        );
+        // A subfolder resolves to the same repository and branch.
+        let sub = repo.join("src");
+        std::fs::create_dir(&sub).unwrap();
+        let err = folder_spec(&sub, None, Some("main")).await.unwrap_err();
+        assert_eq!(NitError::of(&err).title, "This folder is on another branch");
+        assert_eq!(
+            nit_repo::git::current_branch(&repo).await,
+            "feature/example"
+        );
+    }
+
+    #[test]
+    fn base_and_branch_need_a_folder_target() {
+        let e = NitError::of(&not_a_folder("main", true, false));
+        assert_eq!(
+            e.title,
+            "base applies to a folder target, not a branch or pull request"
+        );
+        let e = NitError::of(&not_a_folder("open", false, true));
+        assert_eq!(
+            e.title,
+            "branch applies to a folder target, not the review open in a page"
+        );
+        let e = NitError::of(&not_a_folder("2223", true, true));
+        assert_eq!(
+            e.title,
+            "base and branch apply to a folder target, not a branch or pull request"
         );
     }
 }

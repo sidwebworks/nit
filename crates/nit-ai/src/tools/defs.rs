@@ -65,6 +65,12 @@ pub struct ReviewIn {
     /// "open" for the review shown in nit, or "here" for this folder's branch. Left out: the
     /// review the tools answer for now, this folder's branch at first.
     pub target: Option<String>,
+    /// Compare a folder's checked-out branch against this branch or commit (e.g. "origin/develop").
+    /// Only with a folder target or "here"; a branch or pull request picks its own base.
+    pub base: Option<String>,
+    /// The branch a folder must have checked out. Fails without switching branches when another
+    /// one is checked out. Only with a folder target or "here".
+    pub branch: Option<String>,
     #[serde(flatten)]
     pub options: Options,
 }
@@ -275,9 +281,9 @@ pub const DEFS: [Def; 13] = [
         tool: Tool::Review,
         name: "review",
         title: "Review a pull request or branch",
-        description: "Start a code review here, before git diff. For the checked-out branch (\"here\"), a pull request (number or URL) or a branch, one call returns the changed files, the description, and what a plain diff hides: migrations dated before the base's newest, restated SQL functions diffed against the definition they replace, specs and code that read a changed status or message, the repository's rules for the changed files, and failing CI. The other nit tools then answer for that change.",
+        description: "Start a code review here, before git diff. For the checked-out branch (\"here\" or a folder path), a pull request (number or URL) or a branch, one call returns the changed files, the description, and what a plain diff hides: migrations dated before the base's newest, restated SQL functions diffed against the definition they replace, specs and code that read a changed status or message, the repository's rules for the changed files, and failing CI. For a folder, base compares its branch against another branch or commit (e.g. \"origin/develop\") and branch checks the folder is on that branch without switching it. The other nit tools then answer for that change.",
         schema: schema::<ReviewIn>,
-        example: r#"{"target": "here"}"#,
+        example: r#"{"target": "/path/to/worktree", "base": "origin/develop", "branch": "feature/example"}"#,
         on: STANDING,
         open_world: true,
         read_only: true,

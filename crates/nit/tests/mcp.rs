@@ -31,6 +31,20 @@ fn fixture(root: &Path) {
     let auth = |body: &str| {
         format!("export function requirePermissions(user) {{\n  if (!user.ok) {{\n    throw new Response({body}, {{\n      status: 429,\n    }});\n  }}\n  return user;\n}}\n")
     };
+    let git = |args: &[&str]| {
+        let out = Command::new("git")
+            .args(["-c", "user.name=nit", "-c", "user.email=nit@localhost"])
+            .args(args)
+            .current_dir(root)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}: {out:?}");
+    };
+    git(&["init", "-q", "-b", "main"]);
+    // A commit before the base, so origin/develop has a different merge base than origin/main.
+    write("src/auth.ts", &auth("\"Old limit exceeded\""));
+    git(&["add", "."]);
+    git(&["commit", "-qm", "root"]);
     write("src/auth.ts", &auth("\"Rate limit exceeded\""));
     write(
         "src/routes/orders.ts",
@@ -53,19 +67,10 @@ fn fixture(root: &Path) {
         "node_modules/leftpad/index.js",
         "module.exports = function leftpad(text, width) {\n  if (width < 0) throw new RangeError(\"width\");\n  return String(text).padStart(width);\n};\n",
     );
-    let git = |args: &[&str]| {
-        let out = Command::new("git")
-            .args(["-c", "user.name=nit", "-c", "user.email=nit@localhost"])
-            .args(args)
-            .current_dir(root)
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "git {args:?}: {out:?}");
-    };
-    git(&["init", "-q", "-b", "main"]);
     git(&["add", "."]);
     git(&["commit", "-qm", "base"]);
     git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    git(&["update-ref", "refs/remotes/origin/develop", "HEAD~1"]);
     git(&["checkout", "-qb", "json-body"]);
     write(
         "src/auth.ts",
@@ -373,6 +378,97 @@ fn the_tools_answer_a_real_change_at_both_protocol_revisions() {
 
     at_2026_07_28(&daemon, repo.path());
     outside_a_repository();
+}
+
+/// The review tool can compare a folder with another base, check its branch without switching,
+/// keep the comparison across a reconnect, and clear it on a later call.
+#[test]
+fn a_folder_review_keeps_its_base_and_branch() {
+    let repo = tempfile::tempdir().unwrap();
+    fixture(repo.path());
+    let daemon = Daemon::new();
+    let mut agent = Mcp::start(&daemon, repo.path());
+    agent.ask(
+        "initialize",
+        json!({"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "test", "version": "0"}}),
+    );
+    let path = repo.path().to_str().unwrap();
+    let head = || {
+        let out = Command::new("git")
+            .args(["rev-parse", "--abbrev-ref", "HEAD"])
+            .current_dir(repo.path())
+            .output()
+            .unwrap();
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+
+    // A folder path with a base compares the checked-out branch against that base.
+    let (first, failed) = agent.call(
+        "review",
+        json!({"target": path, "base": "origin/develop", "branch": "json-body"}),
+    );
+    assert!(!failed, "{first}");
+    assert!(first.contains("json-body into origin/develop"), "{first}");
+    assert!(first.contains("package.json"), "{first}");
+
+    // A different branch is refused without switching, and leaves the comparison where it was.
+    let (wrong, failed) = agent.call(
+        "review",
+        json!({"target": path, "base": "origin/develop", "branch": "main"}),
+    );
+    assert!(failed, "{wrong}");
+    assert!(
+        wrong.contains("This folder is on another branch")
+            && wrong.contains("json-body")
+            && wrong.contains("main"),
+        "{wrong}"
+    );
+    assert_eq!(head(), "json-body");
+    let (still, failed) = agent.call("diff", json!({}));
+    assert!(!failed && still.contains("package.json"), "{still}");
+
+    // base with a branch target is refused, and leaves the comparison where it was.
+    let (refused, failed) = agent.call(
+        "review",
+        json!({"target": "main", "base": "origin/develop"}),
+    );
+    assert!(failed, "{refused}");
+    assert!(
+        refused.contains("base applies to a folder target, not a branch or pull request"),
+        "{refused}"
+    );
+    let (still, failed) = agent.call("diff", json!({}));
+    assert!(!failed && still.contains("package.json"), "{still}");
+
+    // After a reconnect, the same folder, base and branch come back.
+    daemon.command(&["stop"]).output().unwrap();
+    let (again, failed) = agent.call("diff", json!({}));
+    assert!(
+        !failed && again.contains("JSON.stringify") && again.contains("package.json"),
+        "{again}"
+    );
+
+    // Omitting base and branch on a later call clears them: the folder's own comparison.
+    let (cleared, failed) = agent.call("review", json!({"target": path}));
+    assert!(
+        !failed && cleared.contains("json-body into main"),
+        "{cleared}"
+    );
+    assert!(!cleared.contains("package.json"), "{cleared}");
+
+    // branch alone checks the folder's branch and uses the default base.
+    let (branch_only, failed) =
+        agent.call("review", json!({"target": path, "branch": "json-body"}));
+    assert!(
+        !failed && branch_only.contains("json-body into main"),
+        "{branch_only}"
+    );
+    let (wrong, failed) = agent.call("review", json!({"target": path, "branch": "main"}));
+    assert!(
+        failed && wrong.contains("This folder is on another branch"),
+        "{wrong}"
+    );
+    assert_eq!(head(), "json-body");
 }
 
 /// Started outside a repository, with nothing open: nit mcp answers these itself.

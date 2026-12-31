@@ -14,6 +14,8 @@ claude mcp add nit -- nit mcp
 
 Each tool does one job: `review`, `impact`, `diff`, `read`, `symbol`, `search`, `checks`, `source` and `execute`. Together they tell your agent what a change can break, which checks failed, the diff by syntax with reformatting set aside, and a dependency's own source at the version you use.
 
+With a folder or `"here"`, `review` takes an optional `base` to compare the checked-out branch against (for example `"origin/develop"`), and an optional `branch` that fails without switching when another branch is checked out.
+
 The `comment` tool leaves the agent's comments in nit as drafts, for you to keep or drop.
 
 ### Code mode

@@ -37,7 +37,7 @@ pub async fn mcp(repo: Option<PathBuf>) -> anyhow::Result<()> {
     let mut tools = None;
     // Why the folder's own review didn't open, said with every call until one is chosen.
     let mut why = String::new();
-    match tools_address(&folder, None).await {
+    match tools_address(&folder, None, None, None).await {
         Ok(served) => tools = Some(served),
         Err(e) => {
             // What failed, without the hint the CLI gives with it (run nit here): the call's
@@ -53,6 +53,8 @@ pub async fn mcp(repo: Option<PathBuf>) -> anyhow::Result<()> {
     let mut session = Session {
         folder,
         target: None,
+        base: None,
+        branch: None,
         tools,
         why,
         build: hello.build,
@@ -122,6 +124,10 @@ struct Session {
     folder: PathBuf,
     /// The review the agent chose; none is the folder's branch.
     target: Option<String>,
+    /// The folder comparison the agent chose: the base to diff against, and the branch the
+    /// folder must have checked out. Both only apply when `target` is none.
+    base: Option<String>,
+    branch: Option<String>,
     tools: Option<Tools>,
     /// Why the folder's own review didn't open, said with every call until one is chosen.
     why: String,
@@ -143,6 +149,8 @@ impl Session {
         let Self {
             folder,
             target,
+            base,
+            branch,
             tools,
             why,
             build,
@@ -156,7 +164,7 @@ impl Session {
                 "error": {"code": -32601, "message": "not supported: subscriptions/listen"}})));
         }
         let answer = if let Some(args) = review_call(&message) {
-            let said = choose(folder, target, tools, args).await;
+            let said = choose(folder, target, base, branch, tools, args).await;
             Some(
                 reviewed(
                     &message,
@@ -171,8 +179,10 @@ impl Session {
         } else {
             // No review yet: the one a page shows, once there is one.
             if tools.is_none() && message["method"] == "tools/call" {
-                if let Ok(open) = tools_address(folder, Some("open")).await {
+                if let Ok(open) = tools_address(folder, Some("open"), None, None).await {
                     *target = Some("open".to_owned());
+                    *base = None;
+                    *branch = None;
                     *tools = Some(open);
                 }
             }
@@ -184,7 +194,14 @@ impl Session {
                     // new address.
                     if answer.is_none() {
                         let (hello, _) = connect_or_start().await?;
-                        *tools = tools_address(folder, target.as_deref()).await.ok();
+                        *tools = tools_address(
+                            folder,
+                            target.as_deref(),
+                            base.as_deref(),
+                            branch.as_deref(),
+                        )
+                        .await
+                        .ok();
                         if hello.build != *build {
                             *build = hello.build;
                             notes.push(json!({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"}));
@@ -290,21 +307,32 @@ async fn first_turn(
     out
 }
 
+/// A string argument of the `review` tool, trimmed; empty is left out.
+fn argument(args: &Value, key: &str) -> Option<String> {
+    args[key]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+}
+
 /// Points the tools at the review `args.target` names (or says which they answer for now), and
 /// says what it is and what else is open in nit. A folder (`~/code/app`, `/abs/path`) is a
-/// repository to work in: its branch, and the pull requests and branches named after it. A
-/// review that won't open leaves the tools where they were.
+/// repository to work in: its branch, and the pull requests and branches named after it; `base`
+/// and `branch` compare its checked-out branch and check which branch is checked out. A review
+/// that won't open leaves the tools where they were.
 async fn choose(
     folder: &mut PathBuf,
     target: &mut Option<String>,
+    base: &mut Option<String>,
+    branch: &mut Option<String>,
     tools: &mut Option<Tools>,
     args: &Value,
 ) -> Result<String, String> {
-    let asked = args["target"]
-        .as_str()
-        .map(str::trim)
-        .filter(|t| !t.is_empty());
-    let (at, next) = match asked {
+    let asked = argument(args, "target");
+    let asked_base = argument(args, "base");
+    let asked_branch = argument(args, "branch");
+    let (at, next) = match asked.as_deref() {
         Some(t) if t.starts_with(['/', '~', '.']) => {
             let path = match t.strip_prefix('~') {
                 Some(rest) => home().join(rest.trim_start_matches('/')),
@@ -319,9 +347,33 @@ async fn choose(
         Some(t) => (folder.clone(), Some(t.trim_start_matches('#').to_owned())),
         None => (folder.clone(), target.clone()),
     };
-    let chosen = tools_address(&at, next.as_deref()).await.map_err(said)?;
+    if next.is_some() && (asked_base.is_some() || asked_branch.is_some()) {
+        let said = match (&asked_base, &asked_branch) {
+            (Some(_), Some(_)) => "base and branch apply",
+            (Some(_), None) => "base applies",
+            _ => "branch applies",
+        };
+        return Err(format!(
+            "{said} to a folder target, not a branch or pull request."
+        ));
+    }
+    let (next_base, next_branch) = if next.is_some() {
+        (None, None)
+    } else {
+        (asked_base, asked_branch)
+    };
+    let chosen = tools_address(
+        &at,
+        next.as_deref(),
+        next_base.as_deref(),
+        next_branch.as_deref(),
+    )
+    .await
+    .map_err(said)?;
     *folder = at;
     *target = next;
+    *base = next_base;
+    *branch = next_branch;
     let review = chosen.review.clone();
     *tools = Some(chosen);
     let others = answered::<Reviews>(&Request::Reviews)
@@ -464,12 +516,19 @@ fn review_text(review: &Described, others: &[ReviewSummary]) -> String {
     out
 }
 
-/// The standing tools of the review `target` names in `cwd` (none: `cwd`'s own branch), or the
-/// daemon's explained refusal.
-async fn tools_address(cwd: &Path, target: Option<&str>) -> Result<Tools, NitError> {
+/// The standing tools of the review `target` names in `cwd` (none: `cwd`'s own branch against
+/// `base`, and it must be on `branch` when given), or the daemon's explained refusal.
+async fn tools_address(
+    cwd: &Path,
+    target: Option<&str>,
+    base: Option<&str>,
+    branch: Option<&str>,
+) -> Result<Tools, NitError> {
     let asked = Request::Mcp {
         cwd: cwd.to_owned(),
         target: target.map(str::to_owned),
+        base: base.map(str::to_owned),
+        branch: branch.map(str::to_owned),
     };
     answered(&asked).await.map_err(|e| {
         e.downcast::<NitError>()

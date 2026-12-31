@@ -41,10 +41,16 @@ pub enum Request {
     },
     /// [`About`] the review `id`, just opened; `behind` is said first.
     About { id: String, behind: Option<String> },
-    /// [`Tools`]: those of the review `target` names, as `nit <target>` would, in `cwd`.
+    /// [`Tools`]: those of the review `target` names, as `nit <target>` would, in `cwd`. For a
+    /// folder (`target` none), `base` compares its branch against that branch or commit, and
+    /// `branch` says which branch it must have checked out.
     Mcp {
         cwd: PathBuf,
         target: Option<String>,
+        #[serde(default)]
+        base: Option<String>,
+        #[serde(default)]
+        branch: Option<String>,
     },
 }
 
