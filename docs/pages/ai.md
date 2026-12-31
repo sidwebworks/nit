@@ -42,7 +42,20 @@ Pick it in Settings → AI:
 
 The AI runs on your own plan or key, so nit adds no AI bill.
 
-The default `[ai]` choices can be overridden for one repository in `config.toml`, under `[repo."…".ai]`. A key can be an exact repository origin (`github.com/acme/shop`), a GitHub organization (`github.com/acme`), or a directory (`~/work`). An exact origin beats the deepest matching directory, which beats the organization. Linked worktrees follow their main repository, even when they live outside the directory. Each field set there overrides the same one in `[ai]`; a field left out uses `[ai]`'s value. Only `reviewer`, `sign-in`, `model`, `effort`, `provider` and `url` (and an ACP agent's `agent`, `command`, `model`, `effort`) override. An override is strict: when the chosen reviewer isn't signed in, AI is off for that repository rather than using another reviewer or account.
+The default `[ai]` choices can be overridden for one repository in `config.toml`, under `[repo."…".ai]`. A key can be an exact repository origin (`github.com/acme/shop`), a GitHub organization (`github.com/acme`), or a directory (`~/work`). An exact origin beats the deepest matching directory, which beats the organization. Linked worktrees follow their main repository, even when they live outside the directory. Each field set there overrides the same one in `[ai]`; a field left out uses `[ai]`'s value. Only `reviewer`, `sign-in`, `model`, `effort`, `provider` and `url` (an ACP agent's `agent`, `command`, `model`, `effort`; and an account `account`) override. An override is strict: when the chosen reviewer isn't signed in, AI is off for that repository rather than using another reviewer or account.
+
+## More than one account
+
+One machine can review with two logins of the same agent, such as a work and a personal Claude Code. Each is an account in `config.toml`: its agent and the folder that agent keeps its login in. Sign the other one in to its folder once, then name it per repository with `account`. nit runs a review under that account's login, so work code never reaches your personal account.
+
+```toml
+[accounts.work]
+agent = "claude"
+folder = "~/.claude-work"
+
+[repo."github.com/acme/shop".ai]
+account = "work"
+```
 
 ```toml
 [ai]

@@ -1,6 +1,7 @@
 import { Page } from "../../controls/layout";
 import { TrialLink } from "../../LicenseSettings";
 import { YourAgent } from "../Mcp";
+import { Accounts } from "./Accounts";
 import { Reviews } from "./Ai";
 import { PerRepository } from "./RepoAi";
 
@@ -16,6 +17,7 @@ export function AiMcp() {
       action={<TrialLink />}
     >
       <Reviews />
+      <Accounts />
       <PerRepository />
       <YourAgent />
     </Page>

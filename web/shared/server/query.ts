@@ -445,6 +445,12 @@ export const repoAiQuery = queryOptions({
   queryFn: api.repoAiList,
   ...LOADED,
 });
+/** The logins nit may run an agent under (`[accounts]`), for the Accounts list. */
+export const accountsQuery = queryOptions({
+  queryKey: ["accounts"],
+  queryFn: api.accounts,
+  ...LOADED,
+});
 /** The open review's repository and its effective AI, for "This review"; a review only. */
 export const repoAiNowQuery = (review: string | null) =>
   queryOptions({

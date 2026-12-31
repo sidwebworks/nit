@@ -22,6 +22,7 @@ pub(crate) fn declare(types: &mut Declarations) {
         .add::<super::settings::ProviderPreset>()
         .add::<super::settings::RepoAiEntry>()
         .add::<super::settings::RepoAiNow>()
+        .add::<super::settings::AccountEntry>()
         .add::<super::shape::ReviewMap>()
         .add::<super::intel::IntelStatus>()
         .add::<super::languages::LanguageServers>()

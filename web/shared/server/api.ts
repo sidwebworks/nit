@@ -24,6 +24,7 @@ import { events } from "./events";
 import type { GitHubAccount, GitHubState, ReviewEvent } from "./github";
 import type {
   AboutNit,
+  AccountEntry,
   AgentChoices,
   AiProviders,
   Asked,
@@ -490,6 +491,8 @@ export const api = {
   /** Writes one repository's override (empty `ai` removes it); answers with the list, as `repoAiList`. */
   saveRepoAi: (key: string, ai: RepoAi) =>
     request<{ repos: RepoAiEntry[] }>("PUT", `${at()}/settings/repo-ai`, { key, ai }),
+  /** The logins nit may run an agent under, for the Accounts list in AI & MCP. */
+  accounts: () => request<{ accounts: AccountEntry[] }>("GET", `${at()}/settings/accounts`),
   /** The open review's repository and its effective AI (`GET /settings/repo`), for a review only. */
   repoNow: (review?: string | null) => request<RepoAiNow>("GET", `${at(review)}/settings/repo`),
   compatibleKey: () => request<{ hasKey: boolean }>("GET", `${at()}/settings/compatible-key`),

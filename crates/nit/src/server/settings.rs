@@ -98,6 +98,7 @@ pub fn routes<S: Scope>() -> Router<S> {
             "/settings/repo-ai",
             get(repo_ai_list).put(save_repo_ai::<S>),
         )
+        .route("/settings/accounts", get(accounts_list))
         .merge(sign_in_routes())
 }
 
@@ -239,6 +240,32 @@ async fn repo_ai_list() -> ApiResult {
 pub struct RepoAiEntry {
     pub key: String,
     pub ai: nit_app::conf::settings::RepoAi,
+}
+
+/// One login nit may run an agent under (`/settings/accounts`).
+#[derive(Debug, serde::Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct AccountEntry {
+    pub name: String,
+    pub agent: nit_app::conf::settings::AccountAgent,
+    pub folder: String,
+}
+
+/// Every `[accounts]` entry, for the Accounts list in AI & MCP (`GET /settings/accounts`).
+async fn accounts_list() -> ApiResult {
+    let loaded = ConfigFile::shared().get();
+    let accounts: Vec<AccountEntry> = loaded
+        .config
+        .accounts
+        .iter()
+        .map(|(name, account)| AccountEntry {
+            name: name.clone(),
+            agent: account.agent,
+            folder: account.folder.clone(),
+        })
+        .collect();
+    ok(json!({ "accounts": accounts }))
 }
 
 #[derive(Deserialize)]

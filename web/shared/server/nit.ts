@@ -42,6 +42,21 @@ export type AboutNit = {
 };
 
 /**
+ * The agent an account holds a login for. Only the two command-line agents keep their login
+ * in a folder of their own, so only they can have more than one account on this machine.
+ */
+export type AccountAgent = "claude" | "codex";
+
+/**
+ * One login nit may run an agent under (`/settings/accounts`).
+ */
+export type AccountEntry = {
+  name: string;
+  agent: AccountAgent;
+  folder: string;
+};
+
+/**
  * Something an agent lets a session choose between (ACP's session config options): its
  * model, how hard it thinks. Only lists are read; a switch nit never shows is left as it is.
  */
