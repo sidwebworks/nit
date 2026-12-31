@@ -440,7 +440,7 @@ pub async fn checkout_pr(
         _ => None,
     };
     let Some(auth) = auth else {
-        let command = checkout_command(root, command);
+        let command = checkout_command(root, command).await;
         step.done("");
         return by_git(root, host, &remote.web(), pr_ref.number, command, say).await;
     };
@@ -449,7 +449,7 @@ pub async fn checkout_pr(
         origin: Origin::on_github(&remote, &auth),
         repo: format!("{}/{}", remote.owner, remote.name),
     };
-    let command = checkout_command(root, command);
+    let command = checkout_command(root, command).await;
     // The first time, its commits are on their way while GitHub is asked about it.
     let ahead = if command.is_none() && !is_fetched(root, pr_ref.number).await {
         let (root, origin, number) = (root.to_owned(), hub.origin.clone(), pr_ref.number);
@@ -613,7 +613,7 @@ pub async fn fetch_ahead(root: &Path, number: u64) {
         return;
     };
     if Host::of(&remote.host) != Host::GitHub
-        || checkout_command(root, None).is_some()
+        || checkout_command(root, None).await.is_some()
         || is_fetched(root, number).await
     {
         return;
@@ -966,17 +966,14 @@ async fn find_pr(api: &Api, repo: &str, number: u64) -> anyhow::Result<Pr> {
 
 /// The checkout command for this checkout: the one the asking run was given, else the one the
 /// config layers set (`config.rs`).
-fn checkout_command(root: &Path, given: Option<&str>) -> Option<config::Configured> {
-    let given = given.filter(|run| !run.trim().is_empty());
-    given.map_or_else(
-        || config::configured(root, "checkout"),
-        |run| {
-            Some(config::Configured {
-                run: run.to_owned(),
-                from: "NIT_COMMANDS_CHECKOUT".to_owned(),
-            })
-        },
-    )
+async fn checkout_command(root: &Path, given: Option<&str>) -> Option<config::Configured> {
+    if let Some(run) = given.filter(|run| !run.trim().is_empty()) {
+        return Some(config::Configured {
+            run: run.to_owned(),
+            from: "NIT_COMMANDS_CHECKOUT".to_owned(),
+        });
+    }
+    config::configured(root, "checkout").await
 }
 
 /// The user's own checkout command: the last line of its stdout is the directory, for nit (one
@@ -1522,12 +1519,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         std::fs::create_dir(root.join("tree")).unwrap();
-        let given = checkout_command(root, Some("echo tree")).unwrap();
+        let given = checkout_command(root, Some("echo tree")).await.unwrap();
         assert_eq!(given.from, "NIT_COMMANDS_CHECKOUT");
         let path = run_checkout_command(root, &given, &[]).await.unwrap();
         assert_eq!(path, root.join("tree"));
         // What the command said on its way to failing reaches whoever asked.
-        let fails = checkout_command(root, Some("echo no such pull request >&2; exit 3")).unwrap();
+        let fails = checkout_command(root, Some("echo no such pull request >&2; exit 3"))
+            .await
+            .unwrap();
         let why = run_checkout_command(root, &fails, &[]).await.unwrap_err();
         let detail = why.downcast_ref::<NitError>().unwrap().detail.clone();
         let detail = detail.unwrap();

@@ -200,8 +200,8 @@ pub async fn categorize(
     yours: &Files,
 ) -> BTreeMap<String, FileCategory> {
     let yours = Yours::new(yours);
-    // What the repository says of itself (`.nit/config.toml`): after yours, before the rest.
-    let project = Yours::new(&super::project::read(root).files);
+    // What the repository says of itself (`nit.toml` or `.nit/config.toml`): after yours, before the rest.
+    let project = Yours::new(&super::project::read(root).await.files);
     let mut out = BTreeMap::new();
     if paths.is_empty() {
         return out;

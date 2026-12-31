@@ -420,7 +420,7 @@ async fn save_github_token<S: Scope>(
 }
 
 async fn commands<S: Scope>(State(s): State<S>) -> ApiResult {
-    ok(config::command_settings(s.root()))
+    ok(config::command_settings(s.root()).await)
 }
 
 /// Saves your editor and checkout commands into config.toml, and answers with them as the
@@ -438,7 +438,7 @@ async fn save_commands<S: Scope>(State(s): State<S>, Json(body): Json<Value>) ->
     }
     config::save_user_commands(ConfigFile::shared(), s.store(), &patch)
         .map_err(|e| fail(400, e))?;
-    ok(config::command_settings(s.root()))
+    ok(config::command_settings(s.root()).await)
 }
 
 /// What Settings' other agent lets you choose (its models, how hard it thinks), asked of the

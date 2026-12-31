@@ -276,7 +276,7 @@ pub(super) async fn picture(State(s): State<Shared>, Query(query): Q) -> ApiResu
 /// the answer is the team's once that file is committed.
 pub(super) async fn generated_file(State(s): State<Shared>, Json(body): Json<Value>) -> ApiResult {
     let path = unmerged(&s, body["path"].as_str().unwrap_or_default()).await?;
-    s.own_write(async { nit_repo::project::add_generated(&s.root, &path.path) })
+    s.own_write(async { nit_repo::project::add_generated(&s.root, &path.path).await })
         .await
         .map_err(|why| fail(409, why))?;
     ok(json!({"ok": true, "file": nit_repo::project::FILE}))

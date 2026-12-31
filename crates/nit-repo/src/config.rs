@@ -83,7 +83,7 @@ fn sets_commands(text: &str) -> bool {
 /// 2. the repository's own file (`nit.toml` or `.nit/config.toml`): yours, this repo, only when
 ///    git doesn't track it, since a pull request could otherwise run a command on your machine
 /// 3. `NIT_COMMANDS_<NAME>` environment variables: this run
-fn load_commands(root: Option<&Path>) -> Commands {
+async fn load_commands(root: Option<&Path>) -> Commands {
     let mut commands = Commands::new();
 
     let user = user_config_path();
@@ -93,17 +93,19 @@ fn load_commands(root: Option<&Path>) -> Commands {
 
     // A repository's own file, when there's one git doesn't track. A file git tracks may set file
     // categories only, so its `[commands]` are ignored, said at least once.
-    if let (Some(root), Some(file)) = (root, root.and_then(project::repo_file)) {
-        let from = format!("{} in {}", project::name(root), term::tilde(root));
-        if let Ok(text) = std::fs::read_to_string(&file) {
-            if project::tracked(root) {
-                if sets_commands(&text) {
-                    term::warn(&format!(
-                        "ignoring [commands] in {from}: a committed file may set file categories only"
-                    ));
+    if let Some(root) = root {
+        if let Some(found) = project::find(root).await {
+            if let Ok(text) = std::fs::read_to_string(&found.path) {
+                let from = format!("{} in {}", found.name, term::tilde(&found.root));
+                if crate::git::tracked(&found.root, found.name) {
+                    if sets_commands(&text) {
+                        term::warn(&format!(
+                            "ignoring [commands] in {from}: a committed file may set file categories only"
+                        ));
+                    }
+                } else {
+                    commands.extend(commands_in(&text, &from));
                 }
-            } else {
-                commands.extend(commands_in(&text, &from));
             }
         }
     }
@@ -150,10 +152,10 @@ pub struct CommandSetting {
 
 /// [`CommandSettings`], yours (the user file) and the ones in effect in `root`.
 #[must_use]
-pub fn command_settings(root: Option<&Path>) -> Value {
+pub async fn command_settings(root: Option<&Path>) -> Value {
     let parsed = user_config().unwrap_or_default();
     let yours = parsed.get("commands").and_then(toml::Value::as_table);
-    let mut effective = load_commands(root);
+    let mut effective = load_commands(root).await;
     let mut one = |name: &str| CommandSetting {
         yours: (yours
             .and_then(|y| y.get(name))
@@ -290,7 +292,7 @@ fn default_editor(macos: bool, code: bool, file: &Path) -> Result<&'static str, 
 /// # Errors
 /// When the editor command fails, with a message for the page.
 pub async fn open_in_editor(root: &Path, file: &Path, line: u32) -> Result<String, String> {
-    let run = if let Some(c) = load_commands(Some(root)).remove("editor") {
+    let run = if let Some(c) = load_commands(Some(root)).await.remove("editor") {
         c.run
     } else {
         let code = nit_app::env::on_path("code").is_some();
@@ -332,8 +334,9 @@ pub async fn open_in_editor(root: &Path, file: &Path, line: u32) -> Result<Strin
 
 /// The command configured for `name` here and which layer set it, unfilled.
 #[must_use]
-pub fn configured(root: &Path, name: &str) -> Option<Configured> {
+pub async fn configured(root: &Path, name: &str) -> Option<Configured> {
     load_commands(Some(root))
+        .await
         .into_iter()
         .find(|(k, _)| *k == name)
         .map(|(_, c)| c)
@@ -395,7 +398,7 @@ mod tests {
 
         // Your config applies where the repo has no file.
         reset();
-        let c = load_commands(Some(&bare));
+        let c = load_commands(Some(&bare)).await;
         assert_eq!(c["checkout"].run, "my-checkout");
         assert!(c["checkout"].from.contains("nit/config.toml"));
 
@@ -406,7 +409,7 @@ mod tests {
             "[commands]\ncheckout = \"local-checkout\"\n",
         )
         .unwrap();
-        let c = load_commands(Some(&work));
+        let c = load_commands(Some(&work)).await;
         assert_eq!(c["checkout"].run, "local-checkout");
         assert_eq!(c["editor"].run, "zed");
 
@@ -418,7 +421,7 @@ mod tests {
             "[commands]\ncheckout = \"in-nits\"\n",
         )
         .unwrap();
-        assert_eq!(load_commands(Some(&work))["checkout"].run, "in-nits");
+        assert_eq!(load_commands(Some(&work)).await["checkout"].run, "in-nits");
 
         // Both names: neither is read.
         reset();
@@ -433,7 +436,10 @@ mod tests {
             "[commands]\ncheckout = \"in-nits\"\n",
         )
         .unwrap();
-        assert_eq!(load_commands(Some(&work))["checkout"].run, "my-checkout");
+        assert_eq!(
+            load_commands(Some(&work)).await["checkout"].run,
+            "my-checkout"
+        );
 
         // A committed file's commands never run.
         fs::write(
@@ -444,7 +450,7 @@ mod tests {
         git(&committed, &["add", "-f", project::ROOT_FILE]);
         git(&committed, &["commit", "-qm", "own"]);
         assert_eq!(
-            load_commands(Some(&committed))["checkout"].run,
+            load_commands(Some(&committed)).await["checkout"].run,
             "my-checkout"
         );
 
@@ -452,7 +458,7 @@ mod tests {
         reset();
         std::env::set_var("NIT_COMMANDS_CHECKOUT", "env-checkout");
         assert_eq!(
-            configured(&work, "checkout"),
+            configured(&work, "checkout").await,
             Some(Configured {
                 run: "env-checkout".into(),
                 from: "NIT_COMMANDS_CHECKOUT".into()
@@ -466,7 +472,7 @@ mod tests {
             "[commands]\ncheckout = 42\nfrobnicate = \"x\"\neditor = \"nvim\"\n",
         )
         .unwrap();
-        let c = load_commands(Some(&bare));
+        let c = load_commands(Some(&bare)).await;
         assert_eq!(c.get("checkout"), None);
         assert_eq!(c["editor"].run, "nvim");
 
@@ -481,7 +487,7 @@ mod tests {
         let store = nit_app::store::Store::at(&d.join("nit.db"), "p:a").unwrap();
         let file = nit_app::conf::file::ConfigFile::at(user_config.clone());
         save_user_commands(&file, &store, patch.as_object().unwrap()).unwrap();
-        let s = command_settings(Some(&work));
+        let s = command_settings(Some(&work)).await;
         assert_eq!(s["editable"], true);
         assert_eq!(s["editor"]["yours"], "cursor -g \"{file}:{line}\"");
         assert_eq!(
@@ -495,7 +501,7 @@ mod tests {
             .unwrap()
             .contains("nit.toml"));
         // Outside a repository only yours count.
-        let mine = command_settings(None);
+        let mine = command_settings(None).await;
         assert_eq!(mine["checkout"]["effective"], Value::Null);
         assert_eq!(mine["editor"]["yours"], s["editor"]["yours"]);
 
@@ -505,7 +511,7 @@ mod tests {
             "[commands]\neditor = \"zed\"\n[ai]\nnits = false # quiet\n",
         )
         .unwrap();
-        assert_eq!(command_settings(Some(&work))["editable"], true);
+        assert_eq!(command_settings(Some(&work)).await["editable"], true);
         save_user_commands(&file, &store, json!({"editor": "vim"}).as_object().unwrap()).unwrap();
         let text = fs::read_to_string(&user_config).unwrap();
         assert!(
@@ -514,7 +520,7 @@ mod tests {
         );
         // One that doesn't parse can't be written.
         fs::write(&user_config, "[commands\n").unwrap();
-        assert_eq!(command_settings(Some(&work))["editable"], false);
+        assert_eq!(command_settings(Some(&work)).await["editable"], false);
         assert!(
             save_user_commands(&file, &store, json!({"editor": "vim"}).as_object().unwrap())
                 .is_err()

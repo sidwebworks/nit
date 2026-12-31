@@ -24,13 +24,28 @@ pub struct Project {
     pub files: Files,
 }
 
-/// The repository's file: whichever of the two names exists. Both present means neither is read
-/// (the warning names them). Neither present means [`FILE`], the one Settings creates.
+/// The repository's file, found: its path, its name for messages, and the checkout it is in (the
+/// review's, or the main one it fell back to).
+#[derive(Debug)]
+pub struct RepoFile {
+    pub path: PathBuf,
+    pub name: &'static str,
+    pub root: PathBuf,
+}
+
+/// Whether both names exist in `root`.
+fn both(root: &Path) -> bool {
+    root.join(FILE).is_file() && root.join(ROOT_FILE).is_file()
+}
+
+/// The repository's file in `root` alone: whichever of the two names exists, or the file Settings
+/// creates when neither does. `None` when both exist, which nit refuses to read (the warning names
+/// them). Used where the checkout itself is what matters, never a fallback to another worktree.
 #[must_use]
 pub fn repo_file(root: &Path) -> Option<PathBuf> {
     let in_nit = root.join(FILE);
     let at_root = root.join(ROOT_FILE);
-    match (in_nit.exists(), at_root.exists()) {
+    match (in_nit.is_file(), at_root.is_file()) {
         (true, true) => {
             term::warn(&format!(
                 "ignoring both {ROOT_FILE} and {FILE} in {}: remove one",
@@ -44,28 +59,79 @@ pub fn repo_file(root: &Path) -> Option<PathBuf> {
     }
 }
 
-/// The name of the repository's file, for messages: [`FILE`] or [`ROOT_FILE`].
-#[must_use]
-pub fn name(root: &Path) -> &'static str {
-    if root.join(ROOT_FILE).exists() && !root.join(FILE).exists() {
-        ROOT_FILE
+/// The file to read: whichever of the two names exists in `root`, else the main checkout's when
+/// `root` is a linked worktree without one. `None` when both names exist somewhere nit looks, or
+/// no file exists anywhere.
+pub async fn find(root: &Path) -> Option<RepoFile> {
+    let in_nit = root.join(FILE).is_file();
+    let at_root = root.join(ROOT_FILE).is_file();
+    if in_nit && at_root {
+        term::warn(&format!(
+            "ignoring both {ROOT_FILE} and {FILE} in {}: remove one",
+            term::tilde(root)
+        ));
+        return None;
+    }
+    if in_nit {
+        return Some(RepoFile {
+            path: root.join(FILE),
+            name: FILE,
+            root: root.to_path_buf(),
+        });
+    }
+    if at_root {
+        return Some(RepoFile {
+            path: root.join(ROOT_FILE),
+            name: ROOT_FILE,
+            root: root.to_path_buf(),
+        });
+    }
+    // Neither here: a linked worktree reads the main checkout's.
+    let main = crate::git::main_root(root).await?;
+    if main == root {
+        return None;
+    }
+    let in_nit = main.join(FILE).is_file();
+    let at_root = main.join(ROOT_FILE).is_file();
+    if in_nit && at_root {
+        term::warn(&format!(
+            "ignoring both {ROOT_FILE} and {FILE} in {}: remove one",
+            term::tilde(&main)
+        ));
+        return None;
+    }
+    if in_nit {
+        Some(RepoFile {
+            path: main.join(FILE),
+            name: FILE,
+            root: main,
+        })
+    } else if at_root {
+        Some(RepoFile {
+            path: main.join(ROOT_FILE),
+            name: ROOT_FILE,
+            root: main,
+        })
     } else {
-        FILE
+        None
     }
 }
 
 /// Whether git tracks the repository's file. A tracked file may not run commands or choose where
 /// code goes, so `[commands]` and the AI and language-server choices in it are ignored.
-#[must_use]
-pub fn tracked(root: &Path) -> bool {
-    crate::git::tracked(root, name(root))
+pub async fn tracked(root: &Path) -> bool {
+    let Some(found) = find(root).await else {
+        return false;
+    };
+    crate::git::tracked(&found.root, found.name)
 }
 
 /// The repository's own settings; none when it has no file, or one that isn't TOML.
 #[must_use]
-pub fn read(root: &Path) -> Project {
-    repo_file(root)
-        .and_then(|file| std::fs::read_to_string(file).ok())
+pub async fn read(root: &Path) -> Project {
+    find(root)
+        .await
+        .and_then(|found| std::fs::read_to_string(&found.path).ok())
         .and_then(|text| toml::from_str(&text).ok())
         .unwrap_or_default()
 }
@@ -74,11 +140,30 @@ pub fn read(root: &Path) -> Project {
 ///
 /// # Errors
 /// With what to tell the reader, when both names exist, the file can't be read as TOML or written.
-pub fn add_generated(root: &Path, path: &str) -> Result<(), String> {
-    let file = repo_file(root).ok_or_else(|| {
-        format!("both {ROOT_FILE} and {FILE} exist here: remove one, then try again")
-    })?;
-    let text = std::fs::read_to_string(&file).unwrap_or_default();
+pub async fn add_generated(root: &Path, path: &str) -> Result<(), String> {
+    if let Some(found) = find(root).await {
+        return add_to(&found.path, path);
+    }
+    // No file anywhere, or both names somewhere. Refuse the conflict; else create in the main
+    // checkout, so a linked worktree and the main one share it.
+    if both(root) {
+        return Err(format!(
+            "both {ROOT_FILE} and {FILE} exist here: remove one, then try again"
+        ));
+    }
+    let main = crate::git::main_root(root)
+        .await
+        .unwrap_or_else(|| root.to_path_buf());
+    if main != root && both(&main) {
+        return Err(format!(
+            "both {ROOT_FILE} and {FILE} exist in the main checkout: remove one, then try again"
+        ));
+    }
+    add_to(&main.join(FILE), path)
+}
+
+fn add_to(file: &Path, path: &str) -> Result<(), String> {
+    let text = std::fs::read_to_string(file).unwrap_or_default();
     let mut doc: toml_edit::DocumentMut = text
         .parse()
         .map_err(|e| format!("{FILE} isn't TOML: {e}"))?;
@@ -94,7 +179,7 @@ pub fn add_generated(root: &Path, path: &str) -> Result<(), String> {
     if !list.iter().any(|v| v.as_str() == Some(&pattern)) {
         list.push(pattern);
     }
-    write_atomic(&file, &doc.to_string())
+    write_atomic(file, &doc.to_string())
 }
 
 /// Writes through a temporary file and renames it, so a reader never sees half of it.
@@ -130,12 +215,12 @@ mod tests {
         // Added twice is there once, beside what the file already said.
         std::fs::create_dir(root.join(".nit")).unwrap();
         std::fs::write(root.join(FILE), "# ours\n[files]\ntests = [\"e2e/**\"]\n").unwrap();
-        add_generated(root, &paths[0]).unwrap();
-        add_generated(root, &paths[0]).unwrap();
+        add_generated(root, &paths[0]).await.unwrap();
+        add_generated(root, &paths[0]).await.unwrap();
         let text = std::fs::read_to_string(root.join(FILE)).unwrap();
         assert!(text.starts_with("# ours\n"), "{text}");
-        assert_eq!(read(root).files.tests, ["e2e/**"]);
-        assert_eq!(read(root).files.generated.len(), 1);
+        assert_eq!(read(root).await.files.tests, ["e2e/**"]);
+        assert_eq!(read(root).await.files.generated.len(), 1);
 
         // Only that file, though its name has what a pattern would read as a set.
         let kinds = categorize(root, &paths, &Files::default()).await;
@@ -143,18 +228,62 @@ mod tests {
         assert_eq!(kinds.get(&paths[1]), None);
     }
 
-    #[test]
-    fn nit_toml_at_the_root_is_read_too_and_both_names_mean_neither() {
+    #[tokio::test]
+    async fn nit_toml_at_the_root_is_read_and_both_names_mean_neither() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         std::fs::write(root.join(ROOT_FILE), "[files]\ngenerated = [\"out/**\"]\n").unwrap();
-        assert_eq!(read(root).files.generated, ["out/**"]);
-        assert_eq!(name(root), ROOT_FILE);
+        assert_eq!(read(root).await.files.generated, ["out/**"]);
 
-        // Both names: neither is read, so no generated files apply.
+        // Both names: neither is read, so no generated files apply, and a write is refused.
         std::fs::create_dir_all(root.join(".nit")).unwrap();
         std::fs::write(root.join(FILE), "[files]\ngenerated = [\"in-nit/**\"]\n").unwrap();
-        assert_eq!(read(root).files.generated, Vec::<String>::new());
-        assert!(add_generated(root, "x.ts").is_err());
+        assert_eq!(read(root).await.files.generated, Vec::<String>::new());
+        assert!(add_generated(root, "x.ts").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_linked_worktree_reads_the_main_checkouts_file() {
+        use crate::git::tests::git;
+        let main = tempfile::tempdir().unwrap();
+        git(main.path(), &["init", "-q", "-b", "main"]);
+        std::fs::write(main.path().join("a"), "x\n").unwrap();
+        git(main.path(), &["add", "."]);
+        git(main.path(), &["commit", "-q", "-m", "init"]);
+        // The main checkout's own, untracked file.
+        std::fs::write(
+            main.path().join(ROOT_FILE),
+            "[files]\ngenerated = [\"out/**\"]\n",
+        )
+        .unwrap();
+
+        let wt = tempfile::tempdir().unwrap();
+        let linked = wt.path().join("w");
+        git(
+            main.path(),
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "other",
+                linked.to_str().unwrap(),
+            ],
+        );
+        assert!(
+            crate::git::main_root(&linked).await.is_some(),
+            "the worktree needs a git common dir"
+        );
+        let found = find(&linked).await.unwrap();
+        assert_eq!(
+            found.path,
+            main.path().canonicalize().unwrap().join(ROOT_FILE)
+        );
+        assert_eq!(found.name, ROOT_FILE);
+        assert_eq!(
+            read(&linked).await.files.generated,
+            ["out/**"],
+            "a worktree with no file reads the main checkout's"
+        );
     }
 }
