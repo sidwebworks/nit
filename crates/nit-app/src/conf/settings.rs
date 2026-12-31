@@ -155,6 +155,8 @@ pub struct Appearance {
     /// Code size in points.
     #[schemars(range(min = 10, max = 18))]
     pub code_size: f64,
+    /// The code font, by family name; empty is nit's mono stack.
+    pub code_font: String,
     /// Wrap long lines.
     pub wrap: bool,
     /// Open a review in focus mode: the code alone.
@@ -174,6 +176,7 @@ impl Default for Appearance {
             light_theme: "zinc-light".into(),
             dark_theme: "zinc-dark".into(),
             code_size: 12.5,
+            code_font: String::new(),
             wrap: false,
             focus: false,
             color_vision: ColorVision::Standard,

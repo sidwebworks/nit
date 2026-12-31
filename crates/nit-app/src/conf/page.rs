@@ -208,6 +208,7 @@ pub fn listing(file: &ConfigFile, repo: Option<&str>) -> Listing {
 /// Each field of the page's `Prefs` and the key it is.
 pub(super) const PREFS: &[(&str, &str)] = &[
     ("fontSize", "appearance.code-size"),
+    ("codeFont", "appearance.code-font"),
     ("wrap", "appearance.wrap"),
     ("focus", "appearance.focus"),
     ("colorVision", "appearance.color-vision"),
