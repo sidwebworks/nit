@@ -44,7 +44,6 @@ import {
   Page,
   PuzzlePiece,
   Search,
-  Settings,
   Sparks,
   WarningTriangle,
 } from "~/ui/icons";
@@ -63,7 +62,7 @@ import { PluginDrawer, Plugins } from "./Plugins";
 import { About } from "./pages/About";
 import { Appearance } from "./pages/Appearance";
 import { AiMcp } from "./pages/ai/AiMcp";
-import { Configuration } from "./pages/Configuration";
+import { Bindings } from "./pages/Bindings";
 import { Diff } from "./pages/Diff";
 import { Notifications } from "./pages/Notifications";
 import { ReviewStyle } from "./pages/review-style/ReviewStyle";
@@ -78,7 +77,7 @@ const PAGES = Object.entries({
   appearance: { group: "General", title: "Appearance", icon: <HalfMoon />, body: <Appearance /> },
   diff: { group: "General", title: "Diff", icon: <GitCompare />, body: <Diff /> },
   notifications: { group: "General", title: "Notifications", icon: <Bell />, body: <Notifications /> },
-  configuration: { group: "General", title: "Configuration", icon: <Settings />, body: <Configuration /> },
+  bindings: { group: "General", title: "Bindings", icon: <KeyCommand />, body: <Bindings /> },
   ai: { group: "Tools", title: "AI & MCP", icon: <Sparks />, body: <AiMcp /> },
   "review-style": { group: "Tools", title: "Review Style", icon: <MagicWand />, body: <ReviewStyle /> },
   languages: { group: "Tools", title: "Languages", icon: <Code />, body: <LanguageServers /> },

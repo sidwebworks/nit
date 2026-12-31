@@ -127,7 +127,7 @@ function Setup({
     >
       <header className="flex flex-wrap items-center gap-3 border-b border-line-soft bg-inset/45 px-4 py-3">
         <div className="min-w-0 flex-1">
-          <h3 className="text-body font-medium text-ink">Your coding agent</h3>
+          <h3 className="text-body font-medium text-ink">Connect using MCP</h3>
           <p className="mt-0.5 text-caption text-pretty text-ink-3">
             Connect the agent you code in, once. The tab only picks which agent these commands are for.
           </p>

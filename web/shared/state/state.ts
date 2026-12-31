@@ -23,7 +23,7 @@ const SETTINGS_PAGES = [
   "appearance",
   "diff",
   "notifications",
-  "configuration",
+  "bindings",
   "ai",
   "review-style",
   "languages",
@@ -41,8 +41,9 @@ const WITH_DRAWERS: ReadonlySet<SettingsPage> = new Set(["languages", "plugins"]
 const RENAMED: Record<string, SettingsPage> = {
   "language-servers": "languages",
   mcp: "ai",
-  repositories: "configuration",
-  commands: "configuration",
+  repositories: "bindings",
+  commands: "bindings",
+  configuration: "bindings",
   connections: "plugins",
   security: "plugins",
 };
