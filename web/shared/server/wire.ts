@@ -629,6 +629,10 @@ export type Prefs = {
    */
   fontSize: number;
   /**
+   * The code font, by family name; empty is nit's mono stack.
+   */
+  codeFont: string;
+  /**
    * Long lines wrap instead of scrolling sideways.
    */
   wrap: boolean;
@@ -1058,6 +1062,7 @@ export type Verdict = "CONFIRMED" | "PLAUSIBLE";
 
 export const DEFAULT_PREFS: Prefs = {
   "fontSize": 12.5,
+  "codeFont": "",
   "wrap": false,
   "focus": false,
   "colorVision": "standard",

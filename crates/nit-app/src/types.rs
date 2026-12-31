@@ -369,6 +369,8 @@ pub struct Prefs {
     /// Code size in the diff and files, px.
     #[serde(serialize_with = "js_number")]
     pub font_size: f64,
+    /// The code font, by family name; empty is nit's mono stack.
+    pub code_font: String,
     /// Long lines wrap instead of scrolling sideways.
     pub wrap: bool,
     /// A review opens in focus mode: the code alone.
@@ -478,6 +480,7 @@ impl Default for Prefs {
     fn default() -> Self {
         Self {
             font_size: 12.5,
+            code_font: String::new(),
             wrap: false,
             focus: false,
             color_vision: "standard".into(),

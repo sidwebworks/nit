@@ -1,7 +1,10 @@
 import type { ColorMode, ColorScheme, ThemeCatalog } from "@pierre/theming";
 import { roundFrom } from "~/shared/lib/words";
+import { installedFonts } from "~/shared/services/fonts";
+import { IPreferencesService } from "~/shared/services/preferences-service";
 import { IThemeService, themeNameFor, useTheme } from "~/shared/services/theme-service";
 import { useService } from "~/shared/state/service";
+import { useStore } from "~/shared/state/state";
 import { NavArrowLeft, NavArrowRight } from "~/ui/icons";
 import { Select } from "~/ui/Select";
 import { SETTINGS } from "../../settings-defs";
@@ -67,6 +70,31 @@ function ThemeRow({ scheme }: { scheme: ColorScheme }) {
   );
 }
 
+/** The code font, from the fonts on this machine; Default is nit's mono stack. */
+function CodeFontRow() {
+  const prefs = useService(IPreferencesService);
+  const codeFont = useStore((s) => s.prefs.codeFont);
+  const options = [{ value: "", label: "Default" }, ...installedFonts().map((f) => ({ value: f, label: f }))];
+  return (
+    <Row
+      label="Code font"
+      configKey="appearance.code-font"
+      find="font mono typeface family"
+      changed={codeFont !== ""}
+      onReset={() => prefs.updatePreferences({ codeFont: "" })}
+      wide
+    >
+      <Select
+        label="Code font"
+        value={codeFont}
+        options={options}
+        onChange={(v: string) => prefs.updatePreferences({ codeFont: v })}
+        width="w-64"
+      />
+    </Row>
+  );
+}
+
 export function Appearance() {
   const themes = useService(IThemeService);
   const t = useTheme();
@@ -91,6 +119,7 @@ export function Appearance() {
           <ThemeRow scheme="light" />
           <ThemeRow scheme="dark" />
           <Setting def={SETTINGS.fontSize} />
+          <CodeFontRow />
           <Example>
             <CodeSample />
           </Example>

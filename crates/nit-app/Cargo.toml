@@ -21,6 +21,7 @@ serde_json.workspace = true
 thiserror.workspace = true
 regex.workspace = true
 globset.workspace = true
+fontdb.workspace = true
 rusqlite.workspace = true
 reqwest.workspace = true
 keyring.workspace = true

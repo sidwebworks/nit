@@ -11,6 +11,7 @@ pub mod clone;
 pub mod conf;
 pub mod env;
 pub mod error;
+pub mod fonts;
 pub mod id;
 pub mod keychain;
 pub mod license;

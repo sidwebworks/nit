@@ -23,9 +23,10 @@ pub fn boot_script(store: &Store) -> String {
     let config = ConfigFile::shared().get().config.clone();
     let inline = |v: &Value| v.to_string().replace('<', "\\u003c");
     format!(
-        "window.nitTheme={};window.nitThemes={};window.nitLayout={};window.nitPrefs={};window.nitApp={};window.nitSystem={};{}",
+        "window.nitTheme={};window.nitThemes={};window.nitFonts={};window.nitLayout={};window.nitPrefs={};window.nitApp={};window.nitSystem={};{}",
         inline(&conf::page::theme(store.setting("theme"), &config)),
         inline(&json!(nit_app::themes::installed())),
+        inline(&json!(nit_app::fonts::installed())),
         inline(&conf::page::layout(store.setting("layout"), &config)),
         // Straight from the struct, so the fields keep the page's order.
         serde_json::to_string(&conf::page::prefs(&config))

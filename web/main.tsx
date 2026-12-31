@@ -104,9 +104,12 @@ pageLifetime.add(events);
 // Colour vision and less motion are marks on the page, as nit's boot script (theme-boot.js) set them.
 const systemMotion = matchMedia("(prefers-reduced-motion: reduce)");
 const applyLook = () => {
-  const { fontSize, colorVision, reduceMotion } = getState().prefs;
+  const { fontSize, codeFont, colorVision, reduceMotion } = getState().prefs;
   const root = document.documentElement;
   root.style.setProperty("--code-size", `${fontSize}px`);
+  // The chosen code font leads the mono stack; empty falls back to tokens.css's --font-mono.
+  if (codeFont) root.style.setProperty("--font-mono", `"${codeFont}", ui-monospace, "SF Mono", Menlo, monospace`);
+  else root.style.removeProperty("--font-mono");
   root.dataset["vision"] = colorVision;
   root.dataset["motion"] = reduceMotion || systemMotion.matches ? "less" : "full";
 };

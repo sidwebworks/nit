@@ -9,6 +9,7 @@ import type { EditorTheme, SavedTheme } from "./shared/services/theme-service";
 declare global {
   var nitTheme: SavedTheme | null | undefined;
   var nitThemes: EditorTheme[] | undefined;
+  var nitFonts: string[] | undefined;
   var nitLayout: Partial<SavedLayout> | null | undefined;
   var nitPrefs: Partial<Prefs> | null | undefined;
   var nitApp: string | null | undefined;
