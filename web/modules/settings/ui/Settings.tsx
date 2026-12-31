@@ -36,18 +36,16 @@ import {
   Book,
   Code,
   GitCompare,
-  GitPullRequest,
   HalfMoon,
   InfoCircle,
   KeyCommand,
   MagicWand,
   NavArrowLeft,
   Page,
-  PlugTypeA,
   PuzzlePiece,
   Search,
+  Settings,
   Sparks,
-  Terminal,
   WarningTriangle,
 } from "~/ui/icons";
 import { toHotkey } from "~/ui/keys";
@@ -64,12 +62,10 @@ import { Pro } from "./LicenseSettings";
 import { PluginDrawer, Plugins } from "./Plugins";
 import { About } from "./pages/About";
 import { Appearance } from "./pages/Appearance";
-import { Ai } from "./pages/ai/Ai";
-import { Commands } from "./pages/Commands";
+import { AiMcp } from "./pages/ai/AiMcp";
+import { Configuration } from "./pages/Configuration";
 import { Diff } from "./pages/Diff";
-import { Mcp } from "./pages/Mcp";
 import { Notifications } from "./pages/Notifications";
-import { RepoDrawer, Repositories } from "./pages/Repositories";
 import { ReviewStyle } from "./pages/review-style/ReviewStyle";
 
 type PageEntry = { group?: string; title: string; icon: ReactNode; body: ReactNode };
@@ -82,13 +78,11 @@ const PAGES = Object.entries({
   appearance: { group: "General", title: "Appearance", icon: <HalfMoon />, body: <Appearance /> },
   diff: { group: "General", title: "Diff", icon: <GitCompare />, body: <Diff /> },
   notifications: { group: "General", title: "Notifications", icon: <Bell />, body: <Notifications /> },
-  ai: { group: "Tools", title: "AI", icon: <Sparks />, body: <Ai /> },
+  configuration: { group: "General", title: "Configuration", icon: <Settings />, body: <Configuration /> },
+  ai: { group: "Tools", title: "AI & MCP", icon: <Sparks />, body: <AiMcp /> },
   "review-style": { group: "Tools", title: "Review Style", icon: <MagicWand />, body: <ReviewStyle /> },
-  mcp: { group: "Tools", title: "MCP", icon: <PlugTypeA />, body: <Mcp /> },
   languages: { group: "Tools", title: "Languages", icon: <Code />, body: <LanguageServers /> },
-  repositories: { group: "Tools", title: "Repositories", icon: <GitPullRequest />, body: <Repositories /> },
   plugins: { group: "Tools", title: "Plugins", icon: <PuzzlePiece />, body: <Plugins /> },
-  commands: { group: "Tools", title: "Commands", icon: <Terminal />, body: <Commands /> },
   about: { title: "About", icon: <InfoCircle />, body: <About /> },
   pro: { title: "nit Pro", icon: <BadgeCheck />, body: <Pro /> },
 } satisfies Record<SettingsPage, PageEntry>).map(([id, page]): PageEntry & { id: SettingsPage } => ({
@@ -485,7 +479,6 @@ export function SettingsDialog({
                 ) : null}
               </main>
               <LanguageDrawer id={page === "languages" ? drawer : null} />
-              <RepoDrawer id={page === "repositories" ? drawer : null} />
               <PluginDrawer name={page === "plugins" ? drawer : null} />
             </div>
           </div>

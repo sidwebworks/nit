@@ -88,13 +88,13 @@ function CommandRow({
   );
 }
 
-export function Commands() {
+export function Configuration() {
   const keybindings = useService(IKeybindingService);
   const { review } = useSettingsRepo();
   const q = useQuery(commandsQuery(review));
   const s: CommandSettings | undefined = q.data;
   return (
-    <Page title="Commands" about="Your keys, and the commands nit runs for you.">
+    <Page title="Configuration" about="Your keys, the commands nit runs for you, and where they're saved.">
       <Section>
         <Card>
           <Row label="Keyboard shortcuts" action="shortcuts" find="keys hotkeys bindings rebind keyboard">

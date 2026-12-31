@@ -22,7 +22,6 @@ pub(crate) fn declare(types: &mut Declarations) {
         .add::<super::settings::ProviderPreset>()
         .add::<super::settings::RepoAiEntry>()
         .add::<super::settings::RepoAiNow>()
-        .add::<super::settings::RepoEntry>()
         .add::<super::shape::ReviewMap>()
         .add::<super::intel::IntelStatus>()
         .add::<super::languages::LanguageServers>()
@@ -39,6 +38,5 @@ pub(crate) fn declare(types: &mut Declarations) {
         .add::<super::search::Removed>()
         .add::<super::drafts::Revert>()
         .add::<nit_ai::learned::Learned>()
-        .add::<super::context::Context>()
         .add::<nit_ai::tools::execute::Executed>();
 }

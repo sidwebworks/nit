@@ -6,12 +6,9 @@ import { useService } from "~/shared/state/service";
 import { useStore } from "~/shared/state/state";
 import { Button, IconButton } from "~/ui/Button";
 import { Copy } from "~/ui/icons";
-import { Select } from "~/ui/Select";
 import { Tooltip } from "~/ui/Tooltip";
-import { Card, Find, Page, Row, Section } from "../controls/layout";
+import { Card, Find, Row, Section } from "../controls/layout";
 import { ConfigSwitch } from "../controls/Setting";
-import { TrialLink } from "../LicenseSettings";
-import { ContextStore } from "./ContextStore";
 
 /** A command in a field: a click copies it. */
 export function CopyCommand({ command }: { command: string }) {
@@ -34,22 +31,19 @@ export function CopyCommand({ command }: { command: string }) {
 const isNotOff = (value: unknown) => value !== false;
 
 /**
- * `nit mcp`: nit's code tools for an agent of your own. The setup is its own panel of steps, not
- * settings rows; the switches below are what those tools may do.
+ * nit's code tools for an agent of your own, and what those tools may do. The setup is its own
+ * panel of steps, not settings rows; the switches below are what those tools may do. This doesn't
+ * change how nit itself reviews.
  */
-export function Mcp() {
+export function YourAgent() {
   const prefs = useStore((s) => s.prefs);
   const [agent, setAgent] = useState(() => suggestedMcpAgent(prefs));
   const picked = MCP_AGENTS.find((a) => a.value === agent) ?? MCP_AGENTS[0];
   if (!picked) return null;
   return (
-    <Page
-      title="MCP"
-      about="nit's code tools for your own coding agent. They only read. Part of nit Pro."
-      action={<TrialLink />}
-    >
+    <>
       <Setup agent={agent} setAgent={setAgent} picked={picked} />
-      <Section title="The agent may">
+      <Section title="What nit's tools may do" about="In nit's own reviews and in the agent you run.">
         <Card>
           <ConfigSwitch
             on={isNotOff}
@@ -72,7 +66,7 @@ export function Mcp() {
             configKey="ai.code-mode"
             label="Run a program over the tools"
             doc="Code mode: one call in place of many, and only what it returns in the agent's context."
-            more="The agent writes JavaScript or TypeScript that calls the tools that read, in a sandbox with no files, network or timers: at most 60 calls, 4 at once, within 2 minutes. Each program is kept below, with what it called."
+            more="The agent writes JavaScript or TypeScript that calls the tools that read, in a sandbox with no files, network or timers: at most 60 calls, 4 at once, within 2 minutes."
             find="code mode execute program script javascript typescript sandbox psychoscript"
           />
           <Row
@@ -85,8 +79,29 @@ export function Mcp() {
           </Row>
         </Card>
       </Section>
-      <ContextStore />
-    </Page>
+    </>
+  );
+}
+
+/** The agent the setup shows, as tabs: a tab is the agent you run, not a choice nit saves. */
+function AgentTabs({ agent, setAgent }: { agent: string; setAgent: (agent: string) => void }) {
+  return (
+    <div role="tablist" aria-label="Your agent" className="flex flex-wrap gap-1">
+      {MCP_AGENTS.map((a) => (
+        <button
+          key={a.value}
+          type="button"
+          role="tab"
+          aria-selected={a.value === agent}
+          onClick={() => setAgent(a.value)}
+          className={`rounded-control px-2 py-1 text-caption font-medium outline-none focus-visible:shadow-focus-field ${
+            a.value === agent ? "bg-selected text-ink" : "text-ink-3 hover:bg-hover hover:text-ink-2"
+          }`}
+        >
+          {a.label}
+        </button>
+      ))}
+    </div>
   );
 }
 
@@ -108,17 +123,19 @@ function Setup({
     <section
       data-row
       aria-label="Connect your agent"
-      className="mt-6 overflow-hidden rounded-card bg-surface shadow-hairline-b inset-ring inset-ring-line-soft"
+      className="mt-5 overflow-hidden rounded-card bg-surface shadow-hairline-b inset-ring inset-ring-line-soft"
     >
       <header className="flex flex-wrap items-center gap-3 border-b border-line-soft bg-inset/45 px-4 py-3">
         <div className="min-w-0 flex-1">
-          <h3 className="text-body font-medium text-ink">Connect your agent</h3>
+          <h3 className="text-body font-medium text-ink">Your coding agent</h3>
           <p className="mt-0.5 text-caption text-pretty text-ink-3">
-            Two steps, once. Then ask your agent to work through a review's comments.
+            Connect the agent you code in, once. The tab only picks which agent these commands are for.
           </p>
         </div>
-        <Select label="Your agent" value={agent} options={MCP_AGENTS} onChange={setAgent} />
       </header>
+      <div className="border-b border-line-soft px-4 py-2">
+        <AgentTabs agent={agent} setAgent={setAgent} />
+      </div>
       <ol className="divide-y divide-line-soft">
         <SetupStep
           number={1}

@@ -54,7 +54,7 @@ export function AgentDesk() {
           left={left}
           onSetup={() => {
             setOpen(false);
-            openSettings("mcp");
+            openSettings("ai");
           }}
         />
       </StatusPopup>

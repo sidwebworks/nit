@@ -445,12 +445,6 @@ export const repoAiQuery = queryOptions({
   queryFn: api.repoAiList,
   ...LOADED,
 });
-/** Every `[repo."…"]` entry, for Settings → Repositories. */
-export const repoEntriesQuery = queryOptions({
-  queryKey: ["repo-entries"],
-  queryFn: api.repoEntries,
-  ...LOADED,
-});
 /** The open review's repository and its effective AI, for "This review"; a review only. */
 export const repoAiNowQuery = (review: string | null) =>
   queryOptions({
@@ -520,10 +514,6 @@ export const servicesMenuQuery = queryOptions({
 /** What co-review has learned in `review`'s repository. */
 export const learnedQuery = (review: string | null) =>
   queryOptions({ queryKey: ["learned", review ?? ""], queryFn: () => api.learned(review), ...LOADED });
-
-/** What the context store keeps in `review`'s repository. */
-export const contextQuery = (review: string | null) =>
-  queryOptions({ queryKey: ["context", review ?? ""], queryFn: () => api.context(review), ...LOADED });
 
 /** Your plugins, with their commands and their state, for Settings → Plugins: asked through `review`. */
 export const pluginsQuery = (review: string | null) =>

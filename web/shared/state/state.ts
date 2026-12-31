@@ -23,13 +23,11 @@ const SETTINGS_PAGES = [
   "appearance",
   "diff",
   "notifications",
+  "configuration",
   "ai",
   "review-style",
-  "mcp",
   "languages",
-  "repositories",
   "plugins",
-  "commands",
   "about",
   "pro",
 ] as const;
@@ -37,11 +35,14 @@ const SETTINGS_PAGES = [
 export type SettingsPage = (typeof SETTINGS_PAGES)[number];
 /** Pages under another, as the address writes them: `languages/typescript`. */
 const SUB_PAGE = "/";
-/** The pages whose rows open a drawer over them: a language's, a plugin's, a repository's. */
-const WITH_DRAWERS: ReadonlySet<SettingsPage> = new Set(["languages", "plugins", "repositories"]);
+/** The pages whose rows open a drawer over them: a language's, a plugin's. */
+const WITH_DRAWERS: ReadonlySet<SettingsPage> = new Set(["languages", "plugins"]);
 /** What a page was called before it was renamed, or folded into a plugin drawer. */
 const RENAMED: Record<string, SettingsPage> = {
   "language-servers": "languages",
+  mcp: "ai",
+  repositories: "configuration",
+  commands: "configuration",
   connections: "plugins",
   security: "plugins",
 };

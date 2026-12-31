@@ -373,16 +373,6 @@ export type Conflicts = {
 };
 
 /**
- * What Settings shows of the context store: how many answers are kept and their size, and the
- * programs agents ran, newest first.
- */
-export type Context = {
-  answers: number;
-  bytes: number;
-  programs: Array<Executed & { at: number }>;
-};
-
-/**
  * `code.definition`: a name on a line, or a column to read the identifier from (⌘-click on a
  * token).
  */
@@ -1520,15 +1510,6 @@ export type RepoCodex = {
    * How hard it thinks, over `ai.codex.effort`.
    */
   effort: CodexEffort | null;
-};
-
-/**
- * One `[repo."…"]` entry, as the index lists it (`/settings/repo-entries`).
- */
-export type RepoEntry = {
-  key: string;
-  languageServers: Array<string>;
-  ai: RepoAi;
 };
 
 /**

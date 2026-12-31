@@ -32,7 +32,6 @@ import type {
   ConfigSetting,
   ConflictFile,
   Conflicts,
-  Context,
   Definitions,
   FileOwners,
   FilePeople,
@@ -57,7 +56,6 @@ import type {
   RepoAi,
   RepoAiEntry,
   RepoAiNow,
-  RepoEntry,
   ReviewMap,
   Scanners,
   ServerCheck,
@@ -418,11 +416,6 @@ export const api = {
   /** Forgets what co-review learned: the dismissals of one group of findings, or everything. */
   forgetLearned: (review?: string | null, group: FindingGroup | null = null) =>
     request<{ ok: true }>("DELETE", group ? `${at(review)}/learned/dismissals?${q(group)}` : `${at(review)}/learned`),
-  /** What the context store keeps in this repository: the agents' tool answers, and the programs they ran. */
-  context: (review?: string | null) => request<Context>("GET", `${at(review)}/context`),
-  /** Forgets the kept answers, or the programs agents ran. */
-  forgetContext: (review: string | null, what: "answers" | "programs") =>
-    request<{ ok: true }>("DELETE", `${at(review)}/context/${what}`),
   asks: () => request<AskThread[]>("GET", `${at()}/asks`),
   deleteAsk: (id: string) => request<{ ok: true }>("DELETE", `${at()}/asks/${named(id)}`),
   auth: () => request<AuthStatus>("GET", `${at()}/auth`),
@@ -497,8 +490,6 @@ export const api = {
   /** Writes one repository's override (empty `ai` removes it); answers with the list, as `repoAiList`. */
   saveRepoAi: (key: string, ai: RepoAi) =>
     request<{ repos: RepoAiEntry[] }>("PUT", `${at()}/settings/repo-ai`, { key, ai }),
-  /** Every `[repo."…"]` entry, empty or not, under Settings → Repositories. */
-  repoEntries: () => request<{ repos: RepoEntry[] }>("GET", `${at()}/settings/repo-entries`),
   /** The open review's repository and its effective AI (`GET /settings/repo`), for a review only. */
   repoNow: (review?: string | null) => request<RepoAiNow>("GET", `${at(review)}/settings/repo`),
   compatibleKey: () => request<{ hasKey: boolean }>("GET", `${at()}/settings/compatible-key`),

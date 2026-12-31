@@ -98,8 +98,6 @@ pub fn routes<S: Scope>() -> Router<S> {
             "/settings/repo-ai",
             get(repo_ai_list).put(save_repo_ai::<S>),
         )
-        // Every `[repo."…"]` entry, as Settings → Repositories indexes them.
-        .route("/settings/repo-entries", get(repo_entries))
         .merge(sign_in_routes())
 }
 
@@ -234,38 +232,12 @@ async fn repo_ai_list() -> ApiResult {
     ok(json!({ "repos": repos }))
 }
 
-/// Every `[repo."…"]` entry, empty or not, in sorted key order (`GET /settings/repo-entries`).
-async fn repo_entries() -> ApiResult {
-    let loaded = ConfigFile::shared().get();
-    let repos: Vec<RepoEntry> = loaded
-        .config
-        .repo
-        .iter()
-        .map(|(key, r)| RepoEntry {
-            key: key.clone(),
-            language_servers: r.language_servers.clone(),
-            ai: r.ai.clone(),
-        })
-        .collect();
-    ok(json!({ "repos": repos }))
-}
-
 /// One repository's AI override (`/settings/repo-ai`).
 #[derive(Debug, serde::Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct RepoAiEntry {
     pub key: String,
-    pub ai: nit_app::conf::settings::RepoAi,
-}
-
-/// One `[repo."…"]` entry, as the index lists it (`/settings/repo-entries`).
-#[derive(Debug, serde::Serialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[serde(rename_all = "camelCase")]
-pub struct RepoEntry {
-    pub key: String,
-    pub language_servers: Vec<String>,
     pub ai: nit_app::conf::settings::RepoAi,
 }
 

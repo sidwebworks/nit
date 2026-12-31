@@ -159,10 +159,10 @@ test("opening a panel adds an entry, another Settings page another, and closing 
     "replace /r/abc/?file=a.ts",
     "push /r/abc/?file=a.ts&panel=settings&page=appearance",
   ]);
-  store.set({ settingsPage: "mcp" });
+  store.set({ settingsPage: "ai" });
   expect(entries.at(-1)).toEqual({
     state: { depth: 2, under: 0, from: "/r/abc/?file=a.ts" },
-    url: "push /r/abc/?file=a.ts&panel=settings&page=mcp",
+    url: "push /r/abc/?file=a.ts&panel=settings&page=ai",
   });
   store.set({ settingsOpen: false });
   expect(entries.at(-1)?.url).toBe("go -2");

@@ -114,8 +114,6 @@ where
         .route("/github/threads/{id}/resolved", put(github::github_resolve))
         .route("/learned", get(learned::learned).delete(learned::forget))
         .route("/learned/dismissals", delete(learned::forget_dismissals))
-        .route("/context", get(context::context))
-        .route("/context/{what}", delete(context::forget))
         .route("/asks", get(drafts::asks))
         .route("/asks/{id}", delete(drafts::delete_ask))
         .route("/open-in-editor", post(settings::open_in_editor))
