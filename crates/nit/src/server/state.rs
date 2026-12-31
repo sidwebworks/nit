@@ -7,12 +7,13 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use serde_json::{json, Value};
+use serde_json::Value;
 use tokio::sync::broadcast;
 
 use super::api::{fail, internal, q, ApiError};
 use super::servers::{Lineup, Servers};
 use nit_ai::jobs::Agent;
+use nit_app::conf::settings::RepoScope;
 use nit_app::conf::{self, file::ConfigFile};
 use nit_app::store::Store;
 use nit_app::sync::lock;
@@ -119,6 +120,9 @@ pub struct AppState {
     /// The servers an agent's question started for this review, off for the repository
     /// (`intel::for_agent`): they answer like one turned on, until the review closes.
     pub agent_intel: Mutex<BTreeSet<String>>,
+    /// Why each server on by default doesn't start here on its own, as last looked at
+    /// ([`AppState::held_back`]): a server's program doesn't move between questions.
+    held: Mutex<HashMap<String, (Instant, Option<String>)>>,
     pub github: github::GitHub,
     pub agent: Agent,
     /// What every open page hears, as JSON lines.
@@ -129,6 +133,10 @@ pub struct AppState {
     pub port: u16,
     /// The repository as config.toml names it in `[repo."…"]`: its origin, or its path.
     pub repo: String,
+    /// The origin remote's key (`host/owner/name`, lowercase), when the repository has one.
+    pub origin: Option<String>,
+    /// The repository's main worktree folder; `root` may be a linked worktree.
+    pub main_root: PathBuf,
     /// Your plugins, shared by every review.
     pub plugins: Arc<nit_plugins::Plugins>,
     /// What this review tells the nit that holds it.
@@ -196,6 +204,10 @@ pub struct Opened {
     /// `project:branch`.
     pub review: String,
     pub repo: String,
+    /// The origin remote's key (`host/owner/name`, lowercase), when the repository has one.
+    pub origin: Option<String>,
+    /// The repository's main worktree folder; `root` may be a linked worktree.
+    pub main_root: PathBuf,
     pub port: u16,
     pub plugins: Arc<nit_plugins::Plugins>,
     pub nit: Arc<crate::notes::Nit>,
@@ -225,6 +237,8 @@ impl AppState {
             branch,
             review,
             repo,
+            origin,
+            main_root,
             port,
             plugins,
             nit,
@@ -246,6 +260,7 @@ impl AppState {
             events,
             intel,
             agent_intel: Mutex::new(BTreeSet::new()),
+            held: Mutex::new(HashMap::new()),
             root,
             base,
             branch,
@@ -257,6 +272,8 @@ impl AppState {
             live,
             port,
             repo,
+            origin,
+            main_root,
             plugins,
             nit,
             security: super::security::Scans::default(),
@@ -436,6 +453,15 @@ impl AppState {
         self.publish(&now);
     }
 
+    /// Which repository this review belongs to, for per-repository config such as the reviewer.
+    #[must_use]
+    pub fn repo_scope(&self) -> RepoScope {
+        RepoScope {
+            origin: self.origin.clone(),
+            main: self.main_root.clone(),
+        }
+    }
+
     /// The repository's id: what the language servers turned on for it are kept under.
     fn project(&self) -> &str {
         self.review.split_once(':').map_or(&self.review, |(p, _)| p)
@@ -445,32 +471,51 @@ impl AppState {
         format!("intel:{}", self.project())
     }
 
-    /// The language servers turned on for this repository, from config.toml's `[repo."…"]`.
-    /// Every review starts in syntax mode: tree-sitter answers until the reviewer turns a server
-    /// on, and the choice is kept.
-    #[must_use]
-    pub fn intel_on(&self) -> Vec<String> {
-        ConfigFile::shared()
-            .get()
-            .config
+    /// The language servers on for this repository: those it turned on in config.toml's
+    /// `[repo."…"]`, and those on by default (`[languages.<id>] on`) that it didn't turn off and
+    /// that run nothing of the branch's here ([`AppState::held_back`]). With neither, tree-sitter
+    /// answers.
+    pub async fn intel_on(&self) -> Vec<String> {
+        let config = ConfigFile::shared().get();
+        let config = &config.config;
+        let mut on = config
             .repo
             .get(&self.repo)
-            .cloned()
-            .map_or_else(Vec::new, |r| r.language_servers)
-    }
-
-    /// The servers that answer for this review: those turned on for the repository, and those
-    /// an agent's question started.
-    #[must_use]
-    pub fn intel_live(&self) -> Vec<String> {
-        let mut on = self.intel_on();
-        on.extend(lock(&self.agent_intel).iter().cloned());
+            .map_or_else(Vec::new, |r| r.language_servers.clone());
+        for id in config.default_servers() {
+            let chosen = config.repo_server(&self.repo, &id);
+            if chosen.is_none() && !on.contains(&id) && self.held_back(&id).await.is_none() {
+                on.push(id);
+            }
+        }
         on
     }
 
-    /// The config key for this repository's language servers.
-    fn intel_config_key(&self) -> String {
-        conf::schema::dotted(&["repo".into(), self.repo.clone(), "language-servers".into()])
+    /// Why server `id`, on by default, doesn't start here unless the repository turns it on:
+    /// [`nit_lsp::Lsp::held_back`], looked at again after half a minute. A server nit doesn't
+    /// have is held back too.
+    pub async fn held_back(&self, id: &str) -> Option<String> {
+        const FOR: Duration = Duration::from_secs(30);
+        if let Some((at, why)) = lock(&self.held).get(id) {
+            if at.elapsed() < FOR {
+                return why.clone();
+            }
+        }
+        let server = self.intel.now().into_iter().find(|l| l.id() == id);
+        let why = match server {
+            Some(server) => server.held_back().await,
+            None => Some(format!("nit has no language server \"{id}\".")),
+        };
+        lock(&self.held).insert(id.to_owned(), (Instant::now(), why.clone()));
+        why
+    }
+
+    /// The servers that answer for this review: those on for the repository, and those an
+    /// agent's question started.
+    pub async fn intel_live(&self) -> Vec<String> {
+        let mut on = self.intel_on().await;
+        on.extend(lock(&self.agent_intel).iter().cloned());
+        on
     }
 
     /// Moves this repository's language servers from nit's database into config.toml, once.
@@ -483,24 +528,20 @@ impl AppState {
         );
     }
 
-    /// Turns the language server `id` on or off for this repository; off stops it.
+    /// Turns the language server `id` on or off for this repository, or back to its language's
+    /// default for `None`. One that ends up off stops.
     ///
     /// # Errors
     /// When config.toml can't be written.
-    pub async fn set_intel(&self, id: &str, on: bool) -> Result<(), String> {
-        let mut enabled = self.intel_on();
-        enabled.retain(|e| e != id);
-        if on {
-            enabled.push(id.to_owned());
-        }
-        let key = self.intel_config_key();
-        let value = if enabled.is_empty() {
-            Value::Null
-        } else {
-            json!(enabled)
-        };
-        ConfigFile::shared().set(&self.store, &key, &value)?;
-        if !on {
+    pub async fn set_intel(&self, id: &str, on: Option<bool>) -> Result<(), String> {
+        let file = ConfigFile::shared();
+        let changes = conf::languages::for_repo(&file.get().config, &self.repo, id, on);
+        let pairs: Vec<(&str, Value)> = changes
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.clone()))
+            .collect();
+        conf::page::set_all(file, &self.store, &pairs)?;
+        if !self.intel_on().await.iter().any(|e| e == id) {
             // Turned off by the reviewer: an agent doesn't start it again for this review.
             lock(&self.agent_intel).retain(|i| *i != id);
             for server in self.intel.now().iter().filter(|l| l.id() == id) {
@@ -515,7 +556,7 @@ impl AppState {
     /// there. `None` means nit's own reading answers. A file of no language of nit's has any of
     /// yours that is on, serves it and isn't a linter: the first that can.
     pub async fn server_for(&self, path: &str) -> Option<Arc<nit_lsp::Lsp>> {
-        let on = self.intel_live();
+        let on = self.intel_live().await;
         let is_on = |l: &nit_lsp::Lsp| on.iter().any(|id| id == l.id());
         let lineup = Lineup::of(&ConfigFile::shared().get().config);
         let answers = lineup.answers(path);
@@ -535,7 +576,7 @@ impl AppState {
     /// Your servers that check `path` beside the one that answers (`[languages.<id>] linters`),
     /// those on for this repository and there. They answer nothing but problems.
     pub async fn linters_for(&self, path: &str) -> Vec<Arc<nit_lsp::Lsp>> {
-        let on = self.intel_live();
+        let on = self.intel_live().await;
         let linters = Lineup::of(&ConfigFile::shared().get().config).linters(path);
         let mut out = Vec::new();
         for l in self.intel.now() {
@@ -678,6 +719,10 @@ pub async fn for_tests(root: &std::path::Path, data: &std::path::Path) -> Shared
     let store = Arc::new(Store::at(&data.join("nit.db"), "p:b").unwrap());
     let (live, _) = broadcast::channel(16);
     let license = nit_app::license::License::unlocked_for_tests(Arc::clone(&store));
+    let origin = git::origin(root).await.map(|r| r.key());
+    let main_root = git::main_root(root)
+        .await
+        .unwrap_or_else(|| root.to_owned());
     let opened = Opened {
         id: "test".into(),
         root: root.to_owned(),
@@ -685,6 +730,8 @@ pub async fn for_tests(root: &std::path::Path, data: &std::path::Path) -> Shared
         branch: branch.clone(),
         review: "p:b".into(),
         repo: root.display().to_string(),
+        origin,
+        main_root,
         port: 0,
         plugins: nit_plugins::Plugins::new(
             data.join("plugins"),

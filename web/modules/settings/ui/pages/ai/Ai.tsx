@@ -8,6 +8,7 @@ import { SETTINGS } from "../../../settings-defs";
 import { Segmented } from "../../controls/fields";
 import { Card, Page, Row, Section } from "../../controls/layout";
 import { ApiKey } from "./ApiKey";
+import { PerRepository } from "./RepoAi";
 import { Subscription, WAYS } from "./Subscription";
 
 export function Ai() {
@@ -71,6 +72,7 @@ export function Ai() {
           )}
         </Card>
       </Section>
+      <PerRepository />
     </Page>
   );
 }

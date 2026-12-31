@@ -515,6 +515,8 @@ impl Daemon {
             || root.display().to_string(),
             |r| format!("{}/{}/{}", r.host, r.owner, r.name).to_lowercase(),
         );
+        let origin = remote.as_ref().map(git::Remote::key);
+        let main_root = git::main_root(&root).await.unwrap_or_else(|| root.clone());
         let opened = server::Opened {
             id: spec.id.clone(),
             root: root.clone(),
@@ -522,6 +524,8 @@ impl Daemon {
             branch,
             review: key,
             repo,
+            origin,
+            main_root,
             port: self.port,
             plugins: Arc::clone(&self.plugins),
             nit: self.nit(),

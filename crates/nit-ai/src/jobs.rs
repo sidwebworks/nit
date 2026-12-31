@@ -19,7 +19,7 @@ mod setup;
 pub use auth::{claude_status, codex_status};
 pub use confine::confine;
 pub use job::{Finish, JobRequest, Part, ReviewDone};
-pub use setup::{decided, setup, Failed, Reviewer, RunsOn, Setup};
+pub use setup::{decided, decided_for, setup, Failed, Reviewer, RunsOn, Setup};
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};

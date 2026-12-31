@@ -1,7 +1,7 @@
 // Written by `cargo test -p nit nit_ts` from crates/nit/src: change the Rust, never this file.
 import type { Impact, Rating } from "./code";
 import type { Blame, Branch, Commit, CommitSize, ConflictChecks, ConflictOperation, ConflictSide, ConflictVersion, FileExperts, LineAuthors, LockfileChanges, Made, MergeConflict, PackagesProblem, Remade, StagedFile, Suggestions, UnmergedKind } from "./repo";
-import type { FileCategory, FileContents, ReviewData, ScannerSource, SecurityScan, Side } from "./wire";
+import type { AiRuns, FileCategory, FileContents, ReviewData, Reviewer, ScannerSource, SecurityScan, Side } from "./wire";
 
 /**
  * `GET /api/v1/about`: this nit, a newer release if one is out, and whether it starts at login.
@@ -84,7 +84,7 @@ export type AnsweredFile = {
   path: string;
   provider: string | null;
   /**
-   * The language it is in, by its id in Settings → Language servers: nit's (`typescript`),
+   * The language it is in, by its id in Settings → Languages: nit's (`typescript`),
    * or yours that serves it.
    */
   language: string | null;
@@ -149,6 +149,8 @@ export type Checked = {
  */
 export type ChecksInput = { paths?: Array<string> };
 
+export type ClaudeEffort = "default" | "low" | "medium" | "high" | "xhigh" | "max";
+
 /**
  * What a page says.
  */
@@ -184,6 +186,8 @@ export type ClientFrame =
     drafts: Array<string>;
   }
   | { "type": "ping" };
+
+export type CodexEffort = "default" | "low" | "medium" | "high" | "xhigh";
 
 /**
  * The identifier at a column of a line.
@@ -673,19 +677,28 @@ export type KnownServer = {
  */
 export type Language = {
   /**
-   * nit's id for it (`typescript`), or your server's for a language nit has none for.
+   * nit's id for it (`typescript`), or your server's for a language only yours serve.
    */
   id: string;
   name: string;
+  kind: LanguageKind;
   /**
    * Its files' extensions, each with its LSP language id: what a server you add for it
    * starts with.
    */
   files: { [key in string]: string };
   /**
+   * What nit reads of it without a server.
+   */
+  reads: Reads;
+  /**
    * This repository has code in it, the review touches it, or its server is on.
    */
   inUse: boolean;
+  /**
+   * Where its server starts.
+   */
+  starts: Starts;
   /**
    * What nit picks for it, in words; none for a language only yours serve.
    */
@@ -709,6 +722,11 @@ export type Language = {
    */
   linters: Array<Linter>;
 };
+
+/**
+ * Where a language's server comes from.
+ */
+export type LanguageKind = "nit" | "yours" | "no-server";
 
 /**
  * `GET /api/language-servers`: every language nit has a server for, then each of yours that
@@ -1134,6 +1152,15 @@ export type PluginInfo = {
   problems: Array<string>;
   commands: Array<PluginCommand>;
   /**
+   * The defaults each `nit.options { key = value }` declares, for editing in Settings.
+   */
+  options: Record<string, unknown>;
+  /**
+   * The values saved for its options in config.toml ([plugins.<name>.options]), filled by the
+   * server; defaults stay in `options`.
+   */
+  values: Record<string, unknown>;
+  /**
    * What the plugin adds: commands, checks, forges or scanners.
    */
   kinds: Array<PluginKind>;
@@ -1241,6 +1268,11 @@ export type Problem = {
 };
 
 /**
+ * Whose API nit's own engine calls. `auto`: the first one saved, in this order.
+ */
+export type Provider = "auto" | "anthropic" | "openai" | "compatible";
+
+/**
  * A compatible provider preset from models.dev.
  */
 export type ProviderPreset = {
@@ -1270,6 +1302,20 @@ export type ReadProgress = {
   viewed: number;
   lines: number;
   linesViewed: number;
+};
+
+/**
+ * What nit reads of a language on its own, without a server.
+ */
+export type Reads = {
+  /**
+   * Its outline, definitions and references.
+   */
+  definitions: boolean;
+  /**
+   * A diff of its files by their syntax.
+   */
+  syntaxDiff: boolean;
 };
 
 /**
@@ -1366,6 +1412,146 @@ export type RemovedMatch = {
   line: number;
   text: string;
   ranges: Array<[number, number]>;
+};
+
+/**
+ * `[ai.acp]` overrides for a repository; each field is optional and over the same one in
+ * `[ai.acp]`.
+ */
+export type RepoAcp = {
+  /**
+   * The agent by name, over `ai.acp.agent`.
+   */
+  agent: string | null;
+  /**
+   * The command that starts it, over `ai.acp.command`.
+   */
+  command: string | null;
+  /**
+   * Its model, over `ai.acp.model`.
+   */
+  model: string | null;
+  /**
+   * How hard it thinks, over `ai.acp.effort`.
+   */
+  effort: string | null;
+};
+
+/**
+ * The `[ai]` choices one repository overrides, under `[repo."…".ai]`. Every field is an
+ * override: a field left out uses the value in `[ai]`, and an override that sets nothing takes
+ * part in no rule (see [`Config::ai_for`]).
+ */
+export type RepoAi = {
+  /**
+   * Which agent reviews, over `ai.reviewer`.
+   */
+  reviewer: Reviewer | null;
+  /**
+   * Claude Code's choices, over `[ai.claude]`.
+   */
+  claude: RepoClaude | null;
+  /**
+   * Codex's choices, over `[ai.codex]`.
+   */
+  codex: RepoCodex | null;
+  /**
+   * nit's own engine's choices, over `[ai.nit]`.
+   */
+  nit: RepoNit | null;
+  /**
+   * Another ACP agent's choices, over `[ai.acp]`.
+   */
+  acp: RepoAcp | null;
+};
+
+/**
+ * One repository's AI override (`/settings/repo-ai`).
+ */
+export type RepoAiEntry = {
+  key: string;
+  ai: RepoAi;
+};
+
+/**
+ * One review's repository and its effective AI (`/api/settings/repo`).
+ */
+export type RepoAiNow = {
+  repo: string;
+  origin: string | null;
+  organization: string | null;
+  folder: string | null;
+  effective: AiRuns;
+};
+
+/**
+ * `[ai.claude]` overrides for a repository; each field is optional and over the same one in
+ * `[ai.claude]`.
+ */
+export type RepoClaude = {
+  /**
+   * How Claude signs in, over `ai.claude.sign-in`.
+   */
+  "sign-in": SignIn | null;
+  /**
+   * The model, over `ai.claude.model`.
+   */
+  model: string | null;
+  /**
+   * How hard it thinks, over `ai.claude.effort`.
+   */
+  effort: ClaudeEffort | null;
+};
+
+/**
+ * `[ai.codex]` overrides for a repository; each field is optional and over the same one in
+ * `[ai.codex]`.
+ */
+export type RepoCodex = {
+  /**
+   * How Codex signs in, over `ai.codex.sign-in`.
+   */
+  "sign-in": SignIn | null;
+  /**
+   * The model, over `ai.codex.model`.
+   */
+  model: string | null;
+  /**
+   * How hard it thinks, over `ai.codex.effort`.
+   */
+  effort: CodexEffort | null;
+};
+
+/**
+ * One `[repo."…"]` entry, as the index lists it (`/settings/repo-entries`).
+ */
+export type RepoEntry = {
+  key: string;
+  languageServers: Array<string>;
+  ai: RepoAi;
+};
+
+/**
+ * `[ai.nit]` overrides for a repository; each field is optional and over the same one in
+ * `[ai.nit]`.
+ */
+export type RepoNit = {
+  /**
+   * Whose API nit's engine calls, over `ai.nit.provider`.
+   */
+  provider: Provider | null;
+  /**
+   * The model, over `ai.nit.model`.
+   */
+  model: string | null;
+  /**
+   * The model server's address, over `ai.nit.url`.
+   */
+  url: string | null;
+  /**
+   * How hard it thinks, over `ai.nit.effort`.
+   */
+  effort: ClaudeEffort | null;
 };
 
 /**
@@ -1521,6 +1707,26 @@ export type ShaInput = { sha: string };
 export type SidesInput = {
   path: string;
   prev?: string;
+};
+
+export type SignIn = "account" | "api-key";
+
+/**
+ * Where a language's server starts: in every repository, and in this one over that.
+ */
+export type Starts = {
+  /**
+   * In every repository that doesn't turn it off (`[languages.<id>] on`).
+   */
+  everywhere: boolean;
+  /**
+   * This repository's choice, over every repository's: on, off, or none.
+   */
+  here: boolean | null;
+  /**
+   * Why, on everywhere, it doesn't start in this repository on its own.
+   */
+  held: string | null;
 };
 
 /**

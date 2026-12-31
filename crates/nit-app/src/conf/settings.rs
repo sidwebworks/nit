@@ -2,6 +2,7 @@
 //! nowhere else: the schema, the checks and the page's list all come from these types.
 
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
 use globset::{Glob, GlobBuilder};
 use schemars::JsonSchema;
@@ -138,8 +139,35 @@ pub struct Config {
     pub languages: BTreeMap<String, Language>,
     /// Your plugins, by the name of their folder in `plugins` beside this file.
     pub plugins: BTreeMap<String, Plugin>,
-    /// Per repository, by its origin (host/owner/name) or, without one, its path.
+    /// Per repository, by its origin (host/owner/name), its organization (host/owner), or its
+    /// folder path (`~/work`). See [`Config::ai_for`] for how keys are chosen.
     pub repo: BTreeMap<String, Repo>,
+}
+
+/// Which repository a review belongs to: its origin (`host/owner/name`, lowercase) when it has
+/// one, and its main worktree folder (never a linked worktree).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RepoScope {
+    pub origin: Option<String>,
+    pub main: PathBuf,
+}
+
+fn is_dir_key(key: &str) -> bool {
+    key.starts_with('/') || key == "~" || key.starts_with("~/")
+}
+
+fn expanded(key: &str) -> PathBuf {
+    if key == "~" {
+        crate::store::home()
+    } else if let Some(rest) = key.strip_prefix("~/") {
+        crate::store::home().join(rest)
+    } else {
+        PathBuf::from(key)
+    }
+}
+
+fn canonical(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -645,8 +673,143 @@ pub struct Files {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case", default)]
 pub struct Repo {
-    /// The language servers that answer for this repository; none means nit's own reading.
+    /// The language servers turned on for this repository, whatever their language's default.
     pub language_servers: Vec<String>,
+    /// The language servers turned off for this repository, over their language's `on` in
+    /// `[languages]`.
+    pub language_servers_off: Vec<String>,
+    /// AI choices that override [`Config::ai`] for this repository; see [`RepoAi`].
+    #[serde(default, skip_serializing_if = "RepoAi::is_empty")]
+    pub ai: RepoAi,
+}
+
+/// The `[ai]` choices one repository overrides, under `[repo."…".ai]`. Every field is an
+/// override: a field left out uses the value in `[ai]`, and an override that sets nothing takes
+/// part in no rule (see [`Config::ai_for`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(any(test, feature = "testing"), derive(ts_rs::TS))]
+#[serde(rename_all = "kebab-case", default)]
+pub struct RepoAi {
+    /// Which agent reviews, over `ai.reviewer`.
+    pub reviewer: Option<Reviewer>,
+    /// Claude Code's choices, over `[ai.claude]`.
+    pub claude: Option<RepoClaude>,
+    /// Codex's choices, over `[ai.codex]`.
+    pub codex: Option<RepoCodex>,
+    /// nit's own engine's choices, over `[ai.nit]`.
+    pub nit: Option<RepoNit>,
+    /// Another ACP agent's choices, over `[ai.acp]`.
+    pub acp: Option<RepoAcp>,
+}
+
+impl RepoAi {
+    /// Whether nothing here overrides anything: every field and every per-reviewer table is unset.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.reviewer.is_none()
+            && self.claude.as_ref().is_none_or(RepoClaude::is_empty)
+            && self.codex.as_ref().is_none_or(RepoCodex::is_empty)
+            && self.nit.as_ref().is_none_or(RepoNit::is_empty)
+            && self.acp.as_ref().is_none_or(RepoAcp::is_empty)
+    }
+}
+
+/// `[ai.claude]` overrides for a repository; each field is optional and over the same one in
+/// `[ai.claude]`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(any(test, feature = "testing"), derive(ts_rs::TS))]
+#[serde(rename_all = "kebab-case", default)]
+pub struct RepoClaude {
+    /// How Claude signs in, over `ai.claude.sign-in`.
+    pub sign_in: Option<SignIn>,
+    /// The model, over `ai.claude.model`.
+    pub model: Option<String>,
+    /// How hard it thinks, over `ai.claude.effort`.
+    pub effort: Option<ClaudeEffort>,
+}
+
+impl RepoClaude {
+    /// Whether no field is set.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.sign_in.is_none() && self.model.is_none() && self.effort.is_none()
+    }
+}
+
+/// `[ai.codex]` overrides for a repository; each field is optional and over the same one in
+/// `[ai.codex]`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(any(test, feature = "testing"), derive(ts_rs::TS))]
+#[serde(rename_all = "kebab-case", default)]
+pub struct RepoCodex {
+    /// How Codex signs in, over `ai.codex.sign-in`.
+    pub sign_in: Option<SignIn>,
+    /// The model, over `ai.codex.model`.
+    pub model: Option<String>,
+    /// How hard it thinks, over `ai.codex.effort`.
+    pub effort: Option<CodexEffort>,
+}
+
+impl RepoCodex {
+    /// Whether no field is set.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.sign_in.is_none() && self.model.is_none() && self.effort.is_none()
+    }
+}
+
+/// `[ai.nit]` overrides for a repository; each field is optional and over the same one in
+/// `[ai.nit]`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(any(test, feature = "testing"), derive(ts_rs::TS))]
+#[serde(rename_all = "kebab-case", default)]
+pub struct RepoNit {
+    /// Whose API nit's engine calls, over `ai.nit.provider`.
+    pub provider: Option<Provider>,
+    /// The model, over `ai.nit.model`.
+    pub model: Option<String>,
+    /// The model server's address, over `ai.nit.url`.
+    pub url: Option<String>,
+    /// How hard it thinks, over `ai.nit.effort`.
+    pub effort: Option<ClaudeEffort>,
+}
+
+impl RepoNit {
+    /// Whether no field is set.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.provider.is_none()
+            && self.model.is_none()
+            && self.url.is_none()
+            && self.effort.is_none()
+    }
+}
+
+/// `[ai.acp]` overrides for a repository; each field is optional and over the same one in
+/// `[ai.acp]`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(any(test, feature = "testing"), derive(ts_rs::TS))]
+#[serde(rename_all = "kebab-case", default)]
+pub struct RepoAcp {
+    /// The agent by name, over `ai.acp.agent`.
+    pub agent: Option<String>,
+    /// The command that starts it, over `ai.acp.command`.
+    pub command: Option<String>,
+    /// Its model, over `ai.acp.model`.
+    pub model: Option<String>,
+    /// How hard it thinks, over `ai.acp.effort`.
+    pub effort: Option<String>,
+}
+
+impl RepoAcp {
+    /// Whether no field is set.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.agent.is_none()
+            && self.command.is_none()
+            && self.model.is_none()
+            && self.effort.is_none()
+    }
 }
 
 /// The servers you chose for one language.
@@ -659,6 +822,10 @@ pub struct Language {
     /// Your `[language-servers]` that check its files beside the server: their problems show
     /// with the server's. They answer nothing else.
     pub linters: Vec<String>,
+    /// Its server starts in every repository without being turned on there, unless the
+    /// repository turns it off (`[repo."…"] language-servers-off`). It starts only where it runs
+    /// none of the branch's own code; a repository that turns it on starts it regardless.
+    pub on: bool,
 }
 
 /// A language server nit doesn't know. Like nit's own, it answers once you turn it on for a
@@ -690,6 +857,79 @@ impl Config {
     pub fn declared_servers(&self) -> Vec<nit_lsp::Declared> {
         let declared = self.language_servers.iter();
         declared.filter_map(|(id, s)| s.declared(id).ok()).collect()
+    }
+
+    /// The servers on by default in every repository (`[languages.<id>] on`), by the id each
+    /// runs as: the language's own (`rust`), or yours when it is the one chosen for it.
+    #[must_use]
+    pub fn default_servers(&self) -> Vec<String> {
+        self.languages
+            .iter()
+            .filter(|(_, l)| l.on)
+            .map(|(id, l)| {
+                if self.language_servers.contains_key(&l.server) {
+                    l.server.clone()
+                } else {
+                    id.clone()
+                }
+            })
+            .collect()
+    }
+
+    /// What repository `repo` chose for `server`: on, off, or `None` for its language's default.
+    #[must_use]
+    pub fn repo_server(&self, repo: &str, server: &str) -> Option<bool> {
+        let entry = self.repo.get(repo)?;
+        if entry.language_servers.iter().any(|s| s == server) {
+            Some(true)
+        } else if entry.language_servers_off.iter().any(|s| s == server) {
+            Some(false)
+        } else {
+            None
+        }
+    }
+
+    /// The AI override set for `scope` in `[repo."…".ai]`, if any. Keys match an exact origin
+    /// (`github.com/acme/shop`), an organization (`github.com/acme`, the origin's host/owner), or
+    /// a folder (`~/work` or an absolute path), which matches the main worktree and anything
+    /// inside it. An exact origin beats the deepest matching folder, which beats the
+    /// organization; entries whose `ai` sets nothing take part in no rule, so a lower one can win.
+    #[must_use]
+    pub fn ai_for(&self, scope: &RepoScope) -> Option<&RepoAi> {
+        let origin = scope.origin.as_deref().map(str::to_lowercase);
+        if let Some(origin) = origin.as_deref() {
+            let exact = self.repo.iter().find_map(|(key, entry)| {
+                (!is_dir_key(key) && key.eq_ignore_ascii_case(origin) && !entry.ai.is_empty())
+                    .then_some(&entry.ai)
+            });
+            if exact.is_some() {
+                return exact;
+            }
+        }
+        let main = canonical(&scope.main);
+        let folder = self
+            .repo
+            .iter()
+            .filter_map(|(key, entry)| {
+                if !is_dir_key(key) || entry.ai.is_empty() {
+                    return None;
+                }
+                let dir = canonical(&expanded(key));
+                main.starts_with(&dir)
+                    .then(|| (dir.components().count(), &entry.ai))
+            })
+            .max_by_key(|(depth, _)| *depth)
+            .map(|(_, ai)| ai);
+        if folder.is_some() {
+            return folder;
+        }
+        origin.as_deref().and_then(|origin| {
+            let organization = origin.rsplit_once('/').map(|(org, _)| org)?;
+            self.repo.iter().find_map(|(key, entry)| {
+                (!is_dir_key(key) && key.eq_ignore_ascii_case(organization) && !entry.ai.is_empty())
+                    .then_some(&entry.ai)
+            })
+        })
     }
 }
 

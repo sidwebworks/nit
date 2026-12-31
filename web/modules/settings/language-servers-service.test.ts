@@ -17,8 +17,11 @@ import {
 const typescript = (over: Partial<Language> = {}): Language => ({
   id: "typescript",
   name: "TypeScript, JavaScript",
+  kind: "nit",
   files: { ts: "typescript", tsx: "typescriptreact", js: "javascript" },
+  reads: { definitions: true, syntaxDiff: true },
   inUse: true,
+  starts: { everywhere: false, here: null, held: null },
   nitsChoice: "The project's TypeScript 7 tsc, else typescript-language-server, else tsrs.",
   chosen: null,
   servers: [
@@ -103,15 +106,22 @@ test("a change asks the page again, and a refusal says nit's reason", async () =
     saveServer: () => saved,
     removeServer: () => Effect.fail(new Unsure({ asked: "POST x", cause: new Error("down") })),
     lintWith: () => saved,
+    startEverywhere: (language, on) => {
+      asked.push([language, on]);
+      return saved;
+    },
   };
   const service = new LanguageServersService(server, async () => refreshed++);
   await service.choose("typescript", "tsrs", null);
   expect(refreshed).toBe(1);
-  await expect(service.choose("typescript", "gone", "r1")).rejects.toThrow('There\'s no server "gone"');
+  await service.startEverywhere("go", true, null);
   expect(refreshed).toBe(2);
+  await expect(service.choose("typescript", "gone", "r1")).rejects.toThrow('There\'s no server "gone"');
+  expect(refreshed).toBe(3);
   await expect(service.remove("tsgo", null)).rejects.toThrow(NO_ANSWER);
   expect(asked).toEqual([
     ["typescript", "tsrs"],
+    ["go", true],
     ["typescript", "gone"],
   ]);
 });

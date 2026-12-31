@@ -1,6 +1,6 @@
 import { chmodSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, fileRow, newLine, test } from "../test.ts";
+import { expect, fileRow, forThisRepository, newLine, test } from "../test.ts";
 
 // A stand-in server for .nix files, which nit has no grammar for: it knows `greet`, and nothing else.
 const SERVER = `
@@ -66,7 +66,8 @@ test("a server added in config.toml answers for a language nit doesn't read, and
   );
   try {
     const repo = await shop.open(base, feat);
-    await page.goto(`${nit.url}/settings?page=language-servers`);
+    await page.goto(`${nit.url}/settings?page=languages`);
+    await forThisRepository(page);
     const on = page.getByRole("switch", { name: /^Nix server for this repository/ });
     await on.click();
     await expect(on).toBeChecked();

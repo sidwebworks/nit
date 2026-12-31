@@ -5,12 +5,12 @@ use serde_json::{json, Value};
 use super::file::{read, ConfigFile, Loaded};
 use super::migrate;
 use super::page::{
-    entries, prefs, prefs_over, prefs_patch, set_all, theme, Source, ValueType, PREFS,
+    entries, prefs, prefs_for, prefs_over, prefs_patch, set_all, theme, Source, ValueType, PREFS,
 };
 use super::schema::{dotted, extra, fixed_leaves, is_key, schema, schema_at, undotted, ACTIONS};
-use super::settings::{Config, Inline, Layout, Mode, SignIn};
+use super::settings::{Config, Inline, Layout, Mode, RepoScope, Reviewer, SignIn};
 use crate::store::Store;
-use crate::types::Auth;
+use crate::types::{Auth, KeyProvider};
 
 fn store(dir: &Path) -> Store {
     Store::at(&dir.join("nit.db"), "p:a").unwrap()
@@ -80,6 +80,29 @@ fn a_setting_is_listed_with_its_bounds_and_where_its_value_is_from() {
 }
 
 #[test]
+fn a_repo_key_that_is_meant_to_be_a_folder_but_isnt_is_reported() {
+    let missing = r#"[repo."~/does-not-exist-anywhere"]
+ai = { reviewer = "claude" }
+"#;
+    let loaded = read(missing, &Loaded::default());
+    assert!(
+        loaded
+            .problems
+            .iter()
+            .any(|p| p.key.contains("does-not-exist-anywhere")
+                && p.message.contains("isn't a folder")),
+        "{:?}",
+        loaded.problems
+    );
+    // A key that isn't a folder path (an organization or origin) isn't checked.
+    let org = r#"[repo."github.com/acme"]
+ai = { reviewer = "claude" }
+"#;
+    let loaded = read(org, &Loaded::default());
+    assert!(loaded.problems.is_empty(), "{:?}", loaded.problems);
+}
+
+#[test]
 fn the_defaults_round_trip_through_toml() {
     let c = Config::default();
     let text = toml::to_string(&c).unwrap();
@@ -144,7 +167,7 @@ fn keys_and_language_servers_are_checked() {
     assert_eq!(ok.config.keys["search"].len(), 3);
     assert_eq!(ok.config.repo["github.com/a/b"].language_servers, ["rust"]);
     let bad = read(
-        "[keys]\nno-such-action = [\"h\"]\nsearch = [\"Hyper+j\"]\n\n[repo.x]\nlanguage-servers = [\"cobol\", \"rust\"]\n",
+        "[keys]\nno-such-action = [\"h\"]\nsearch = [\"Hyper+j\"]\n\n[repo.x]\nlanguage-servers = [\"cobol\", \"rust\"]\nlanguage-servers-off = [\"fortran\"]\n",
         &Loaded::default(),
     );
     let keys: Vec<&str> = bad.problems.iter().map(|p| p.key.as_str()).collect();
@@ -153,7 +176,8 @@ fn keys_and_language_servers_are_checked() {
         [
             "keys.no-such-action",
             "keys.search",
-            "repo.x.language-servers"
+            "repo.x.language-servers",
+            "repo.x.language-servers-off"
         ]
     );
     assert!(bad.config.keys.is_empty());
@@ -308,6 +332,151 @@ fn the_pages_prefs_are_a_view_of_the_config() {
     let t = theme(json!({"mode": "dark", "vars": {"a": 1}}), &c);
     assert_eq!(t["mode"], "system", "the config wins");
     assert_eq!(t["vars"]["a"], 1, "the colours stay");
+}
+
+fn scope(origin: Option<&str>, main: &Path) -> RepoScope {
+    RepoScope {
+        origin: origin.map(str::to_owned),
+        main: main.to_owned(),
+    }
+}
+
+#[test]
+fn a_repo_ai_prefers_exact_origin_then_deepest_folder_then_organization() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let work = root.join("work");
+    let acme = work.join("acme");
+    let shop = acme.join("shop");
+    std::fs::create_dir_all(&shop).unwrap();
+    let text = format!(
+        "[ai]\nreviewer = \"nit\"\n\n[repo.\"github.com/acme\".ai]\nreviewer = \"codex\"\n\n[repo.\"github.com/acme/shop\".ai]\nreviewer = \"claude\"\n\n[repo.\"{}\".ai]\nreviewer = \"acp\"\n\n[repo.\"{}\".ai]\nreviewer = \"nit\"\n",
+        work.display(),
+        acme.display(),
+    );
+    let loaded = read(&text, &Loaded::default());
+    assert!(loaded.problems.is_empty(), "{:?}", loaded.problems);
+    let config = loaded.config;
+    assert_eq!(config.ai.reviewer, Reviewer::Nit);
+    let reviewer = |origin, path| {
+        config
+            .ai_for(&scope(origin, path))
+            .and_then(|ai| ai.reviewer)
+    };
+    // Exact origin beats the matching folders and organization.
+    assert_eq!(
+        reviewer(Some("github.com/acme/shop"), &shop),
+        Some(Reviewer::Claude)
+    );
+    // The deepest folder beats a shallower one and the organization.
+    assert_eq!(
+        reviewer(Some("github.com/acme/other"), &shop),
+        Some(Reviewer::Nit)
+    );
+    assert_eq!(
+        reviewer(Some("github.com/acme/other"), &acme),
+        Some(Reviewer::Nit)
+    );
+    // A folder beats the organization, and matches without an origin too.
+    assert_eq!(
+        reviewer(Some("github.com/acme/other"), &work),
+        Some(Reviewer::Acp)
+    );
+    assert_eq!(reviewer(None, &work), Some(Reviewer::Acp));
+    // Only the organization matches the main checkout.
+    let outside = tempfile::tempdir().unwrap();
+    assert_eq!(
+        reviewer(Some("github.com/acme/other"), outside.path()),
+        Some(Reviewer::Codex)
+    );
+    // No key matches.
+    assert_eq!(
+        reviewer(Some("github.com/other/repo"), outside.path()),
+        None
+    );
+}
+
+#[test]
+fn a_linked_worktree_outside_the_folder_follows_its_main_checkout() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let work = root.join("work");
+    let main = work.join("acme/shop");
+    std::fs::create_dir_all(&main).unwrap();
+    let text = format!(
+        "[repo.\"{}\"]\nlanguage-servers = [\"rust\"]\n\n[repo.\"{}\".ai]\nreviewer = \"claude\"\n",
+        work.display(),
+        work.display(),
+    );
+    let loaded = read(&text, &Loaded::default());
+    assert!(loaded.problems.is_empty(), "{:?}", loaded.problems);
+    // The review's checkout is a linked worktree elsewhere; the scope carries the main checkout.
+    let linked = root.join("review-wt");
+    std::fs::create_dir_all(&linked).unwrap();
+    assert_eq!(
+        loaded
+            .config
+            .ai_for(&scope(None, &main))
+            .and_then(|ai| ai.reviewer),
+        Some(Reviewer::Claude)
+    );
+    assert_eq!(
+        loaded
+            .config
+            .ai_for(&scope(None, &linked))
+            .and_then(|ai| ai.reviewer),
+        None
+    );
+}
+
+#[test]
+fn a_repo_ai_override_sets_prefs_reviewer() {
+    let loaded = read(
+        "[ai]\nreviewer = \"auto\"\n\n[repo.\"github.com/acme\".ai]\nreviewer = \"claude\"\n\n[repo.\"github.com/elsewhere\"]\nlanguage-servers = [\"rust\"]\n",
+        &Loaded::default(),
+    );
+    assert!(loaded.problems.is_empty(), "{:?}", loaded.problems);
+    let config = loaded.config;
+    let acme = scope(Some("github.com/acme/shop"), Path::new("/nowhere"));
+    assert_eq!(prefs_for(&config, Some(&acme)).reviewer, Reviewer::Claude);
+    assert_eq!(prefs_for(&config, None).reviewer, Reviewer::Auto);
+    let other = scope(Some("github.com/other/shop"), Path::new("/nowhere"));
+    assert_eq!(prefs_for(&config, Some(&other)).reviewer, Reviewer::Auto);
+}
+
+/// Every field of a `[repo."…".ai]` override is laid over the global `[ai]`, and an empty `ai`
+/// table for one repository blocks nothing for the next.
+#[test]
+fn a_repo_ai_override_overlays_every_choice_and_an_empty_one_is_ignored() {
+    let loaded = read(
+        "[ai]\nreviewer = \"auto\"\n[ai.claude]\nmodel = \"sonnet\"\neffort = \"medium\"\n[ai.nit]\nprovider = \"anthropic\"\nmodel = \"opus\"\nurl = \"\"\n[ai.codex]\nsign-in = \"account\"\nmodel = \"gpt-4o\"\neffort = \"medium\"\n[ai.acp]\nagent = \"opencode\"\n\n[repo.\"github.com/acme\"]\nlanguage-servers = [\"rust\"]\n[repo.\"github.com/acme\".ai]\nreviewer = \"claude\"\n[repo.\"github.com/acme\".ai.claude]\nsign-in = \"api-key\"\nmodel = \"opus\"\neffort = \"high\"\n[repo.\"github.com/acme\".ai.nit]\nprovider = \"openai\"\nmodel = \"gpt-4o\"\nurl = \"http://localhost:11434/v1\"\neffort = \"low\"\n[repo.\"github.com/acme\".ai.codex]\nsign-in = \"api-key\"\nmodel = \"gpt-5\"\neffort = \"high\"\n[repo.\"github.com/acme\".ai.acp]\nagent = \"antigravity-acp\"\ncommand = \"my-agent --acp\"\nmodel = \"deep\"\neffort = \"high\"\n\n[repo.\"github.com/other\".ai]\n",
+        &Loaded::default(),
+    );
+    assert!(loaded.problems.is_empty(), "{:?}", loaded.problems);
+    let config = loaded.config;
+
+    let acme = scope(Some("github.com/acme/shop"), Path::new("/nowhere"));
+    let p = prefs_for(&config, Some(&acme));
+    assert_eq!(p.reviewer, Reviewer::Claude);
+    assert_eq!(p.auth, Auth::ApiKey);
+    assert_eq!(p.model, "opus");
+    assert_eq!(p.effort, "high");
+    assert_eq!(p.nit_provider, Some(KeyProvider::Openai));
+    assert_eq!(p.nit_model, "gpt-4o");
+    assert_eq!(p.nit_url, "http://localhost:11434/v1");
+    assert_eq!(p.nit_effort, "low");
+    assert_eq!(p.codex_auth, Auth::ApiKey);
+    assert_eq!(p.codex_model, "gpt-5");
+    assert_eq!(p.codex_effort, "high");
+    assert_eq!(p.acp_agent, "antigravity-acp");
+    assert_eq!(p.acp_command, "my-agent --acp");
+    assert_eq!(p.acp_model, "deep");
+    assert_eq!(p.acp_effort, "high");
+
+    // An empty `ai` table for the organization matches nothing, so the global `auto` stands.
+    let other = scope(Some("github.com/other/shop"), Path::new("/nowhere"));
+    assert_eq!(config.ai_for(&other), None);
+    assert_eq!(prefs_for(&config, Some(&other)).reviewer, Reviewer::Auto);
 }
 
 /// A value the page can't take falls back to its default alone: the other settings keep theirs.

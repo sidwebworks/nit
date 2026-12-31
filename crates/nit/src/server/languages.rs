@@ -1,8 +1,9 @@
-//! Settings → Language servers: each language's server (nit's choice, another nit knows, or one
-//! of yours), its linters, and your own servers. Everything here is yours, in config.toml: a
-//! repository decides only which are on for it (`intel.rs`).
+//! Settings → Languages: every language nit reads, each one's server (nit's choice, another nit
+//! knows, or one of yours), whether it starts in every repository, its linters, and your own
+//! servers. Everything here is yours, in config.toml: a repository decides only which are on or
+//! off for it, over the default (`intel.rs`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -52,6 +53,10 @@ pub(super) fn writes<S: Scope>() -> Router<S> {
             "/language-servers/languages/{language}/linters/{id}",
             put(lint::<S>),
         )
+        .route(
+            "/language-servers/languages/{language}/default",
+            put(start_everywhere::<S>),
+        )
 }
 
 /// `GET /api/language-servers`: every language nit has a server for, then each of yours that
@@ -63,19 +68,37 @@ pub(crate) struct LanguageServers {
     yours: Vec<YourServer>,
 }
 
+/// Where a language's server comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "LanguageKind"))]
+pub(crate) enum Kind {
+    /// nit knows servers for it (`servers`).
+    Nit,
+    /// Only a server of yours serves it: the language is its own, by your server's id.
+    Yours,
+    /// No server serves it: nit's own reading and its syntax diff are all there is.
+    NoServer,
+}
+
 /// One language and the servers it has.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub(crate) struct Language {
-    /// nit's id for it (`typescript`), or your server's for a language nit has none for.
+    /// nit's id for it (`typescript`), or your server's for a language only yours serve.
     id: String,
     name: String,
+    kind: Kind,
     /// Its files' extensions, each with its LSP language id: what a server you add for it
     /// starts with.
     files: BTreeMap<String, String>,
+    /// What nit reads of it without a server.
+    reads: Reads,
     /// This repository has code in it, the review touches it, or its server is on.
     in_use: bool,
+    /// Where its server starts.
+    starts: Starts,
     /// What nit picks for it, in words; none for a language only yours serve.
     nits_choice: Option<String>,
     /// The server you chose: one of `servers`, or of yours. None is nit's choice.
@@ -88,6 +111,78 @@ pub(crate) struct Language {
     problem: Option<String>,
     /// Your servers that check its files beside the server.
     linters: Vec<Linter>,
+}
+
+/// What nit reads of a language on its own, without a server.
+#[derive(Debug, Clone, Copy, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub(crate) struct Reads {
+    /// Its outline, definitions and references.
+    definitions: bool,
+    /// A diff of its files by their syntax.
+    syntax_diff: bool,
+}
+
+impl Reads {
+    /// What nit reads of a language with these extensions: any of them is enough.
+    fn of(extensions: &[String]) -> Self {
+        let each = extensions.iter().map(|e| nit_core::reads(e));
+        each.fold(Self::default(), |a, b| Self {
+            definitions: a.definitions || b.definitions,
+            syntax_diff: a.syntax_diff || b.syntax_diff,
+        })
+    }
+}
+
+/// Where a language's server starts: in every repository, and in this one over that.
+#[derive(Debug, Clone, Default, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub(crate) struct Starts {
+    /// In every repository that doesn't turn it off (`[languages.<id>] on`).
+    everywhere: bool,
+    /// This repository's choice, over every repository's: on, off, or none.
+    here: Option<bool>,
+    /// Why, on everywhere, it doesn't start in this repository on its own.
+    held: Option<String>,
+}
+
+impl Starts {
+    /// Where `server`, the one answering for a language, starts: `everywhere` as you chose.
+    async fn of(config: &Config, review: Option<&Shared>, server: &str, everywhere: bool) -> Self {
+        let here = review.and_then(|s| config.repo_server(&s.repo, server));
+        let held = match review {
+            Some(s) if everywhere && here.is_none() => s.held_back(server).await,
+            _ => None,
+        };
+        Self {
+            everywhere,
+            here,
+            held,
+        }
+    }
+}
+
+impl Language {
+    /// A language with nothing but its files: no server, none chosen, nothing in use.
+    fn bare(id: &str, name: &str, kind: Kind, files: BTreeMap<String, String>) -> Self {
+        let extensions: Vec<String> = files.keys().cloned().collect();
+        Self {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            kind,
+            reads: Reads::of(&extensions),
+            files,
+            in_use: false,
+            starts: Starts::default(),
+            nits_choice: None,
+            chosen: None,
+            servers: Vec::new(),
+            answering: None,
+            problem: None,
+            linters: Vec::new(),
+        }
+    }
 }
 
 /// A server nit knows for a language.
@@ -143,14 +238,13 @@ pub(crate) struct Saved {
 
 /// Every language with a server, as `review`'s repository has them; with none, as you chose them.
 async fn listing(config: &Config, review: Option<&Shared>) -> LanguageServers {
-    let on = review.map_or_else(Vec::new, |s| s.intel_live());
-    let own = match review {
-        Some(s) => own_extensions(s).await,
-        None => Arc::default(),
-    };
-    let changed = match review {
-        Some(s) => s.changed_paths().await,
-        None => Vec::new(),
+    let (on, own, changed) = match review {
+        Some(s) => (
+            s.intel_live().await,
+            own_extensions(s).await,
+            s.changed_paths().await,
+        ),
+        None => (Vec::new(), Arc::default(), Vec::new()),
     };
     let problem = review.and_then(|s| packages::problem(&s.root, &changed));
     let servers = review.map_or_else(Vec::new, |s| s.intel.now());
@@ -197,7 +291,7 @@ async fn listing(config: &Config, review: Option<&Shared>) -> LanguageServers {
             Some(c) if !adapter.candidates.iter().any(|k| k.id == c) => c.clone(),
             _ => adapter.id.to_owned(),
         };
-        let (answering, problem) = state(answers, &extensions).await;
+        let (answering, problem) = state(answers.clone(), &extensions).await;
         let mut linters = Vec::new();
         for id in chosen_here.map_or_else(Vec::new, |c| c.linters.clone()) {
             let (server, problem) = state(id.clone(), &extensions).await;
@@ -210,17 +304,17 @@ async fn listing(config: &Config, review: Option<&Shared>) -> LanguageServers {
         // With no repository, what is on your PATH.
         let root = review.map_or_else(|| PathBuf::from("/"), |s| s.root.clone());
         let servers = known_servers(adapter.candidates, root).await;
+        let everywhere = chosen_here.is_some_and(|c| c.on);
         out.push(Language {
             in_use: in_use(&extensions) || answering.as_ref().is_some_and(IntelProvider::is_on),
-            id: adapter.id.to_owned(),
-            name: adapter.name.to_owned(),
-            files,
+            starts: Starts::of(config, review, &answers, everywhere).await,
             nits_choice: Some(adapter.choice.to_owned()),
             chosen,
             servers,
             answering,
             problem,
             linters,
+            ..Language::bare(adapter.id, adapter.name, Kind::Nit, files)
         });
     }
     for (id, server) in languages_of_their_own(config) {
@@ -228,21 +322,44 @@ async fn listing(config: &Config, review: Option<&Shared>) -> LanguageServers {
         let (answering, problem) = state(id.clone(), &extensions).await;
         out.push(Language {
             in_use: in_use(&extensions) || answering.as_ref().is_some_and(IntelProvider::is_on),
-            name: named(&id, server),
-            files: server.extensions.clone(),
-            nits_choice: None,
+            starts: Starts::of(config, review, &id, false).await,
             chosen: Some(id.clone()),
-            servers: Vec::new(),
             answering,
             problem,
-            linters: Vec::new(),
-            id,
+            ..Language::bare(
+                &id,
+                &named(&id, server),
+                Kind::Yours,
+                server.extensions.clone(),
+            )
         });
     }
+    let unserved = no_server(&out, &in_use);
+    out.extend(unserved);
     LanguageServers {
         languages: out,
         yours: yours(config),
     }
+}
+
+/// Every language nit reads with no server, unless one `listed` serves its files.
+fn no_server(listed: &[Language], in_use: &dyn Fn(&[String]) -> bool) -> Vec<Language> {
+    let served: BTreeSet<&String> = listed.iter().flat_map(|l| l.files.keys()).collect();
+    let is_served = |e: &str| served.iter().any(|s| s.as_str() == e);
+    nit_core::UNSERVED
+        .iter()
+        .filter(|l| !l.extensions.iter().any(|(e, _)| is_served(e)))
+        .map(|l| {
+            let files = l.extensions.iter();
+            let files = files.map(|(e, id)| ((*e).to_owned(), (*id).to_owned()));
+            let language = Language::bare(l.id, l.name, Kind::NoServer, files.collect());
+            let extensions: Vec<String> = language.files.keys().cloned().collect();
+            Language {
+                in_use: in_use(&extensions),
+                ..language
+            }
+        })
+        .collect()
 }
 
 /// The servers nit knows for a language, each found or not for the checkout at `root`.
@@ -472,6 +589,25 @@ async fn remove<S: Scope>(State(s): State<S>, Path(id): Path<String>) -> ApiResu
 }
 
 #[derive(Deserialize)]
+struct Everywhere {
+    on: bool,
+}
+
+/// `PUT /language-servers/languages/{language}/default`: the server chosen for one of nit's
+/// languages starts in every repository, or only where one turns it on. A repository that
+/// turned it off keeps it off.
+async fn start_everywhere<S: Scope>(
+    State(s): State<S>,
+    Path(language): Path<String>,
+    Json(body): Json<Everywhere>,
+) -> ApiResult {
+    if !nit_lsp::adapters().iter().any(|a| a.id == language) {
+        return Err(fail(400, format!("nit has no language \"{language}\"")));
+    }
+    write(&s, &languages::start_everywhere(&language, body.on))
+}
+
+#[derive(Deserialize)]
 struct Linting {
     on: bool,
 }
@@ -555,5 +691,51 @@ mod tests {
         let ids: Vec<_> = listed.languages.iter().map(|l| l.id.as_str()).collect();
         assert!(ids.contains(&"nix") && !ids.contains(&"oxc") && !ids.contains(&"tsgo"));
         assert_eq!(listed.yours.len(), 3);
+        // Your nixd serves Nix, so nit's Nix with no server isn't listed beside it.
+        let nix: Vec<_> = listed
+            .languages
+            .iter()
+            .filter(|l| l.files.contains_key("nix"))
+            .collect();
+        assert_eq!(nix.len(), 1);
+        assert_eq!(nix[0].kind, Kind::Yours);
+    }
+
+    #[tokio::test]
+    async fn every_language_nit_reads_is_listed_with_what_nit_does_for_it() {
+        let listed = listing(&config("[languages.go]\non = true\n"), None).await;
+        let by_id = |id: &str| listed.languages.iter().find(|l| l.id == id).unwrap();
+        let sql = by_id("sql");
+        assert_eq!(sql.kind, Kind::NoServer);
+        assert!(sql.reads.definitions && sql.reads.syntax_diff && sql.answering.is_none());
+        let yaml = by_id("yaml");
+        assert!(!yaml.reads.definitions && yaml.reads.syntax_diff);
+        assert!(by_id("go").starts.everywhere && !by_id("rust").starts.everywhere);
+        assert!(
+            by_id("rust").reads.definitions,
+            "a language with a server is read without it too"
+        );
+
+        // Each grammar nit has reads some language listed: none is left out of the page.
+        let exts: Vec<String> = listed
+            .languages
+            .iter()
+            .flat_map(|l| l.files.keys().cloned())
+            .collect();
+        let at = |ext: &String| format!("x.{ext}");
+        for lang in nit_core::Lang::ALL {
+            assert!(
+                exts.iter()
+                    .any(|e| nit_core::Lang::from_path(&at(e)) == Some(lang)),
+                "{lang:?}"
+            );
+        }
+        for lang in nit_core::DiffLang::all_langs() {
+            assert!(
+                exts.iter()
+                    .any(|e| nit_core::diff_language(&at(e)) == Some(*lang)),
+                "{lang:?}"
+            );
+        }
     }
 }

@@ -54,6 +54,10 @@ import type {
   PluginLog,
   References,
   RemovedMatch,
+  RepoAi,
+  RepoAiEntry,
+  RepoAiNow,
+  RepoEntry,
   ReviewMap,
   Scanners,
   ServerCheck,
@@ -488,6 +492,15 @@ export const api = {
   reveal: (path: string) => request<{ ok: true }>("POST", `${at()}/reveal`, { path }),
   /** How AI runs now (`runs`), or null with `why` saying what is missing. */
   aiRuns: () => request<AiRuns>("GET", `${at()}/ai/runs`),
+  /** Every `[repo."…".ai]` override that sets something, under Settings → AI → Per repository. */
+  repoAiList: () => request<{ repos: RepoAiEntry[] }>("GET", `${at()}/settings/repo-ai`),
+  /** Writes one repository's override (empty `ai` removes it); answers with the list, as `repoAiList`. */
+  saveRepoAi: (key: string, ai: RepoAi) =>
+    request<{ repos: RepoAiEntry[] }>("PUT", `${at()}/settings/repo-ai`, { key, ai }),
+  /** Every `[repo."…"]` entry, empty or not, under Settings → Repositories. */
+  repoEntries: () => request<{ repos: RepoEntry[] }>("GET", `${at()}/settings/repo-entries`),
+  /** The open review's repository and its effective AI (`GET /settings/repo`), for a review only. */
+  repoNow: (review?: string | null) => request<RepoAiNow>("GET", `${at(review)}/settings/repo`),
   compatibleKey: () => request<{ hasKey: boolean }>("GET", `${at()}/settings/compatible-key`),
   saveCompatibleKey: (key: string | null) =>
     request<{ hasKey: boolean }>("PUT", `${at()}/settings/compatible-key`, { key }),
@@ -655,7 +668,8 @@ export const api = {
   /** `all`: every server nit has, not only this repository's languages (Settings). */
   intelStatus: (path?: string, all?: boolean, review?: string | null) =>
     request<IntelStatus>("GET", `${at(review)}/intel/status?${q({ path, all: all ? 1 : undefined })}`),
-  intelSwitch: (id: string, on: boolean, review?: string | null) =>
+  /** On or off for `review`'s repository; null puts it back to its language's default. */
+  intelSwitch: (id: string, on: boolean | null, review?: string | null) =>
     request<{ enabled: string[] }>("PUT", `${at(review)}/intel/servers/${named(id)}/enabled`, { on }),
   /** Starts installing a server on this machine, with nit's own command for it; `intelStatus` says how it goes. */
   intelInstall: (id: string, review?: string | null) =>
@@ -684,6 +698,12 @@ export const api = {
   /** Your server gone, and every place that named it. */
   removeServer: (id: string, review: string | null) =>
     change({ method: "DELETE", url: `${at(review)}/language-servers/servers/${named(id)}` }, LanguageServersSaved),
+  /** `language`'s server starts in every repository that doesn't turn it off, or only where one turns it on. */
+  startEverywhere: (language: string, on: boolean, review: string | null) =>
+    change(
+      { method: "PUT", url: `${at(review)}/language-servers/languages/${named(language)}/default`, body: { on } },
+      LanguageServersSaved,
+    ),
   /** One of yours checks `language`'s files beside its server, or stops. */
   lintWith: (language: string, id: string, on: boolean, review: string | null) =>
     change(

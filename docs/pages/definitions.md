@@ -16,11 +16,32 @@ nit reads the code itself, so this works with no index and no configuration in t
 
 ## Language servers
 
-For types on hover, implementations and callers, turn on a language server: click the language's name at the right of the bottom bar to open it in Settings, and turn its server on there. If it isn't installed, the button beside it shows the command, and running it installs the server and turns it on for the repository. Then `key:type-definition` goes to a type's definition, `key:implementations` finds implementations and `key:callers` finds callers. Settings → Language servers lists every language, this repository's first.
+For types on hover, implementations and callers, turn on a language server: click the language's name at the right of the bottom bar to open it in Settings, and turn its server on there. If it isn't installed, the button beside it shows the command, and running it installs the server and turns it on for the repository. Then `key:type-definition` goes to a type's definition, `key:implementations` finds implementations and `key:callers` finds callers.
+
+Settings → Languages lists every language nit reads in one table, with its files, its server if it has one, and how it is doing. Without a server, SQL, Shell and CSS get nit's own definitions; Kotlin, Swift, YAML, JSON, HTML, Markdown and the rest get a syntax diff. Picking a repository at the top lists its languages first.
+
+### On in every repository
+
+A server is off until you turn it on. With **For: Every repository** picked at the top, a language's switch starts its server in every repository, so you don't turn it on in each. It writes `on = true` under the language:
+
+```toml
+[languages.go]
+on = true
+```
+
+A server that would run the branch's own code (rust-analyzer runs build scripts, Solargraph runs Bundler, a program inside the checkout) never starts on its own like this, so its switch stays off. Turn it on in the repository you trust.
+
+Pick a repository at the top, or open a language's drawer, to choose for that repository alone: **Default** follows every repository, **On** and **Off** override it. The tile's undo button puts it back to the default. The page writes the same lines you can write yourself:
+
+```toml
+[repo."github.com/acme/shop"]
+language-servers = ["rust"]        # on here
+language-servers-off = ["go"]      # off here, though on everywhere
+```
 
 ### Choosing a language's server
 
-In Settings → Language servers, each language is a tile showing how its server is doing; a click opens it in a drawer, with its **Server**. nit's choice is the default: for TypeScript, the project's TypeScript 7 `tsc`, else `typescript-language-server`, else `tsrs`. You can choose another server nit knows for the language, or one of your own (**Add your own…**). The one you choose answers instead of nit's, once it's on for the repository. **Back to nit's choice** puts it back. If the server you chose isn't installed or can't start, the drawer says why, and nit's own reading answers meanwhile.
+In Settings → Languages, each language is a tile showing how its server is doing; a click opens it in a drawer, with its **Server**. nit's choice is the default: for TypeScript, the project's TypeScript 7 `tsc`, else `typescript-language-server`, else `tsrs`. You can choose another server nit knows for the language, or one of your own (**Add your own…**). The one you choose answers instead of nit's, once it's on for the repository. **Back to nit's choice** puts it back. If the server you chose isn't installed or can't start, the drawer says why, and nit's own reading answers meanwhile.
 
 The choice is yours, for every repository, in `~/.config/nit/config.toml`. The page writes the same lines you can write yourself:
 
@@ -57,7 +78,7 @@ Supported means every case in nit's conformance suite passes: definitions throug
 
 ## Another language server
 
-Any other language server that speaks LSP over stdin and stdout works too. In a language's drawer, **Add your own…** asks for its name, its command, the file types it reads (filled in from the language) and, if it needs them, its initialization options. nit says what's wrong with it before you save. Edit and Remove are beside it once it's saved. For a language nit has no server for, like Nix, the **Add a server** tile at the end of the page asks the same, and once saved the language has a tile of its own. Or add it to `~/.config/nit/config.toml` under a name you choose:
+Any other language server that speaks LSP over stdin and stdout works too. In a language's drawer, **Add your own…** asks for its name, its command, the file types it reads (filled in from the language) and, if it needs them, its initialization options. nit says what's wrong with it before you save. Edit and Remove are beside it once it's saved. For a language nit reads with no server, like Nix or Kotlin, its drawer has **Add a server**, with its file types filled in; for one nit doesn't list, the **Add a server** tile asks the same. Once saved, the language has a tile of its own. Or add it to `~/.config/nit/config.toml` under a name you choose:
 
 ```toml
 [language-servers.nix]

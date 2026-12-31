@@ -554,6 +554,22 @@ pub async fn origin(root: &Path) -> Option<Remote> {
     parse_remote(&url)
 }
 
+/// The repository's main worktree folder, even from a linked worktree elsewhere. `None` when git
+/// can't say.
+pub async fn main_root(root: &Path) -> Option<PathBuf> {
+    let common = stdout(
+        root,
+        ["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    )
+    .await?;
+    let common = String::from_utf8(common).ok()?;
+    let common = common.trim();
+    if common.is_empty() {
+        return None;
+    }
+    Path::new(common).parent().map(Path::to_path_buf)
+}
+
 /// What a host runs, which decides how it writes its addresses and where it keeps a pull request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Host {
@@ -1791,6 +1807,39 @@ pub(crate) mod tests {
         let none = tempfile::tempdir().unwrap();
         assert_eq!(super::head(none.path()).await, "");
         assert_eq!(blob(none.path(), "HEAD:a.txt"), None);
+    }
+
+    #[tokio::test]
+    async fn main_root_of_a_linked_worktree_is_the_main_checkout() {
+        let dir = repo();
+        let main = dir.path().canonicalize().unwrap();
+        let wt = tempfile::tempdir().unwrap();
+        let linked = wt.path().join("w");
+        git(
+            dir.path(),
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "other",
+                linked.to_str().unwrap(),
+            ],
+        );
+        assert_eq!(
+            super::main_root(&linked)
+                .await
+                .map(|p| p.canonicalize().unwrap()),
+            Some(main.clone())
+        );
+        assert_eq!(
+            super::main_root(dir.path())
+                .await
+                .map(|p| p.canonicalize().unwrap()),
+            Some(main)
+        );
+        let none = tempfile::tempdir().unwrap();
+        assert_eq!(super::main_root(none.path()).await, None);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

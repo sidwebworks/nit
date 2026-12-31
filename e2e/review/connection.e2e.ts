@@ -44,8 +44,8 @@ test("while nit isn't answering, a card at the bottom centre of every screen say
   await back();
 
   // Drawn first: a page that can't load at all for nit being gone says so in place of its card.
-  await page.goto(`${nit.url}/settings?page=language-servers`);
-  await expect(page.getByRole("heading", { level: 2, name: "Language servers" })).toBeVisible();
+  await page.goto(`${nit.url}/settings?page=languages`);
+  await expect(page.getByRole("heading", { level: 2, name: "Languages" })).toBeVisible();
   await gone();
   await back();
 });

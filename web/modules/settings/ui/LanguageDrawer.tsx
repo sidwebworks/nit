@@ -2,12 +2,12 @@ import { useActor } from "@xstate/react";
 import { type ReactNode, useState } from "react";
 import { createAsyncLogic } from "xstate";
 import { stateOf } from "~/modules/symbols/ui/IntelStatus";
-import type { ReadProviders } from "~/modules/symbols/ui/server-controls";
+import { type ReadProviders, useServerSwitch } from "~/modules/symbols/ui/server-controls";
 import { reasonOf } from "~/shared/server/answers";
 import type { IntelProvider, Language, Linter, YourServer } from "~/shared/server/nit";
 import { useService } from "~/shared/state/service";
 import { Button, IconButton } from "~/ui/Button";
-import { EditPencil, Plus, Trash, Undo, Xmark } from "~/ui/icons";
+import { Check, EditPencil, Plus, Trash, Undo, Xmark } from "~/ui/icons";
 import { SidePanel, SidePanelBody } from "~/ui/SidePanel";
 import { useConfirm, useWork } from "~/ui/use-work";
 import { languageDrawerMachine, type Purpose, type Save } from "../language-drawer-machine";
@@ -21,10 +21,12 @@ import {
   type ServerChoice,
 } from "../language-servers-service";
 import { Unread } from "./controls/CheckAgain";
-import { Pending, Section, useSettingsRepo } from "./controls/layout";
+import { Segmented } from "./controls/fields";
+import { Pending, Row, Section, useSettingsRepo } from "./controls/layout";
 import { AddTile } from "./controls/tiles";
 import {
   chosenName,
+  EverywhereSwitch,
   healthOf,
   LanguageMark,
   nameOf,
@@ -38,9 +40,11 @@ import {
 import { ServerForm } from "./ServerForm";
 
 /**
- * One language, in a drawer over Settings → Language servers: the server that answers for it
- * (nit's choice, another nit knows, or one of yours), and your servers that lint its files beside
- * it. What you choose is yours, in config.toml; each repository still turns a server on or off.
+ * One language, in a drawer over Settings → Languages: the server that answers for it
+ * (nit's choice, another nit knows, or one of yours), where it starts, and your servers that lint
+ * its files beside it. What you choose is yours, in config.toml: a server starts in every
+ * repository or only where one turns it on, and each repository can turn it on or off over that.
+ * A language with no server says what nit reads of it, and adds one.
  */
 export function LanguageDrawer({ id }: { id: string | null }) {
   const { review } = useSettingsRepo();
@@ -89,7 +93,7 @@ function LanguageBody({ id }: { id: string }) {
   if (q.isError)
     return (
       <Section>
-        <Unread label="Language servers" find="lsp language server" onCheck={() => void q.refetch()} />
+        <Unread label="Languages" find="lsp language server" onCheck={() => void q.refetch()} />
       </Section>
     );
   if (!q.data)
@@ -106,6 +110,8 @@ function LanguageBody({ id }: { id: string }) {
         </p>
       </Section>
     );
+
+  if (language.kind === "no-server") return <NoServer language={language} review={review} />;
 
   const { purpose, was, error } = now.context;
   if (now.matches("writing") || now.matches("saving")) {
@@ -130,6 +136,7 @@ function LanguageBody({ id }: { id: string }) {
   return (
     <>
       <ServerSection language={language} yours={yours} review={review} read={read} onAdd={add} onEdit={edit} />
+      <StartsSection language={language} review={review} read={read} />
       {language.nitsChoice !== null ? (
         <LintersSection
           language={language}
@@ -143,6 +150,127 @@ function LanguageBody({ id }: { id: string }) {
           onEdit={edit}
         />
       ) : null}
+    </>
+  );
+}
+
+/**
+ * Where the language's server starts: in every repository, unless one turns it off (nit's
+ * languages only); and this repository's own choice over that.
+ */
+function StartsSection({ language, review, read }: { language: Language; review: string | null; read: ReadProviders }) {
+  const server = language.answering;
+  const caution = server?.caution ?? null;
+  const isNever = caution !== null && !language.starts.everywhere;
+  return (
+    <Section title="Starts in" about="Where nit starts the server when a question needs it">
+      {language.kind === "nit" ? (
+        <Row
+          label="Every repository"
+          doc={
+            isNever
+              ? `Only where you turn it on: ${caution}`
+              : "Unless a repository turns it off. Where it would run the branch's own code, only once you turn it on there."
+          }
+        >
+          <EverywhereSwitch language={language} caution={caution} />
+        </Row>
+      ) : null}
+      {review && server ? <HereRow language={language} server={server} review={review} read={read} /> : null}
+    </Section>
+  );
+}
+
+/** This repository's choice of the server over the default: the default, on, or off. */
+function HereRow({
+  language,
+  server,
+  review,
+  read,
+}: {
+  language: Language;
+  server: IntelProvider;
+  review: string;
+  read: ReadProviders;
+}) {
+  const { flip, isSwitching } = useServerSwitch(server, read, review);
+  const value = language.starts.here === null ? "default" : language.starts.here ? "on" : "off";
+  const fallback = language.kind === "nit" && language.starts.everywhere ? "On" : "Off";
+  const doc = language.starts.held
+    ? `Not started here on its own: ${language.starts.held}`
+    : language.starts.here === null
+      ? `As every repository: ${fallback.toLowerCase()}.`
+      : "Its own choice, over every repository's.";
+  return (
+    <Row label="This repository" doc={doc}>
+      <Segmented
+        label={`${nameOf(language)} server in this repository`}
+        value={value}
+        options={[
+          { value: "default", label: `Default (${fallback})` },
+          { value: "on", label: "On" },
+          { value: "off", label: "Off" },
+        ]}
+        onChange={(v) => {
+          if (!isSwitching) flip(v === "default" ? null : v === "on");
+        }}
+      />
+    </Row>
+  );
+}
+
+/**
+ * A language no server serves: what nit reads of it on its own, and a server of yours added for
+ * it. Saved, the server is a language of its own, and the drawer opens on it.
+ */
+function NoServer({ language, review }: { language: Language; review: string | null }) {
+  const service = useService(ILanguageServersService);
+  const saving = useWork();
+  const [isAdding, setAdding] = useState(false);
+  if (isAdding)
+    return (
+      <ServerForm
+        language={null}
+        initial={newForm(language)}
+        was={null}
+        purpose="server"
+        error={saving.error ? reasonOf(saving.error) : null}
+        isSaving={saving.isWorking}
+        review={review}
+        onSave={(s) => saving.start(() => service.save(s, review).then(() => openLanguage(s.entry.id)))}
+        onCancel={() => setAdding(false)}
+      />
+    );
+  const yes = (on: boolean) =>
+    on ? (
+      <span className="flex items-center gap-1 text-caption text-ink-2">
+        <Check aria-hidden width={14} height={14} />
+        Yes
+      </span>
+    ) : (
+      <span className="text-caption text-ink-3">No</span>
+    );
+  return (
+    <>
+      <Section title="What nit reads" about="With no server">
+        <Row
+          label="Outline, definitions and references"
+          doc={language.reads.definitions ? "From nit's own reading of its files." : "Search finds its names as text."}
+        >
+          {yes(language.reads.definitions)}
+        </Row>
+        <Row label="Syntax diff" doc="Changes compared by the code's structure, beside the line diff.">
+          {yes(language.reads.syntaxDiff)}
+        </Row>
+        <Row label="Types on hover, implementations and callers" doc="These need a language server.">
+          {yes(false)}
+        </Row>
+      </Section>
+      <Section title="Server" about="nit knows none for it">
+        <div data-row className="flex flex-col">
+          <AddTile label="Add a server" hint="One you run, from its command" onClick={() => setAdding(true)} />
+        </div>
+      </Section>
     </>
   );
 }
@@ -219,7 +347,7 @@ function ServerSection({
   );
 }
 
-/** The server answering for the language now: how it is doing, and its switch or its install. */
+/** The server answering for the language now: how it is doing, and its install. Starts in turns it on or off. */
 function AnsweringTile({
   language,
   yours,
@@ -243,7 +371,7 @@ function AnsweringTile({
       {...healthOf(server)}
       state={stateOf(server)}
       detail={server.program ? [server.program, server.version].filter(Boolean).join(" ") : null}
-      controls={<ServerControls s={s} />}
+      controls={<ServerControls s={s} toggle={false} />}
     >
       <ServerUnder s={s} />
     </ServerTile>

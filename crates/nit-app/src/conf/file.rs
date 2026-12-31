@@ -217,15 +217,44 @@ fn wrong_servers(config: &Config) -> Vec<(Vec<String>, String)> {
         }
     }
     for (repo, settings) in &config.repo {
-        let ids = settings.language_servers.iter();
-        for id in ids.filter(|id| !known.contains(&id.as_str())) {
+        let lists = [
+            ("language-servers", &settings.language_servers),
+            ("language-servers-off", &settings.language_servers_off),
+        ];
+        for (key, ids) in lists {
+            for id in ids.iter().filter(|id| !known.contains(&id.as_str())) {
+                wrong.push((
+                    vec!["repo".into(), repo.clone(), key.into()],
+                    format!("no language server \"{id}\" (known: {})", known.join(", ")),
+                ));
+            }
+        }
+        // An override key written as a folder must be a folder: a typo'd `~/work` would match
+        // nothing and the reviewer would silently stay the default.
+        if should_be_a_folder(repo) && !expanded_repo(repo).is_dir() {
             wrong.push((
-                vec!["repo".into(), repo.clone(), "language-servers".into()],
-                format!("no language server \"{id}\" (known: {})", known.join(", ")),
+                vec!["repo".into(), repo.clone()],
+                format!("\"{repo}\" isn't a folder, so it matches no repository"),
             ));
         }
     }
     wrong
+}
+
+/// Whether a `[repo."…"]` key reads as a folder to match repositories under.
+fn should_be_a_folder(key: &str) -> bool {
+    key == "~" || key.starts_with("~/") || key.starts_with('/')
+}
+
+/// A folder key with `~` as the home directory.
+fn expanded_repo(key: &str) -> PathBuf {
+    if key == "~" {
+        crate::store::home()
+    } else if let Some(rest) = key.strip_prefix("~/") {
+        crate::store::home().join(rest)
+    } else {
+        PathBuf::from(key)
+    }
 }
 
 // ---------- the file

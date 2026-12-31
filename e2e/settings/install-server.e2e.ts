@@ -1,6 +1,6 @@
 import { chmodSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, test } from "../test.ts";
+import { expect, forThisRepository, test } from "../test.ts";
 
 test("a language server that isn't installed shows its command, installs and is turned on, or says why it didn't", async ({
   shop,
@@ -16,7 +16,8 @@ test("a language server that isn't installed shows its command, installs and is 
   const command = "go install golang.org/x/tools/gopls@latest";
   try {
     program("go", 'echo "go: no internet" >&2\nexit 1');
-    await page.goto(`${nit.url}/settings?page=language-servers`);
+    await page.goto(`${nit.url}/settings?page=languages`);
+    await forThisRepository(page);
     const install = page.getByRole("button", { name: "Install the Go server" });
     await install.click();
     await expect(page.getByText(command)).toBeVisible();

@@ -40,8 +40,9 @@ export function Page({
 }) {
   return (
     <div data-page className="mx-auto max-w-216 px-6 pt-10 pb-4 [&:not(:has([data-row]))]:hidden">
-      <header className="flex items-center gap-4">
-        <div className="min-w-0 flex-1">
+      {/* An action too wide to sit beside the words goes under them, so they keep their width. */}
+      <header className="flex flex-wrap items-center gap-x-4 gap-y-3">
+        <div className="min-w-64 flex-1">
           <div className="flex items-center gap-2.5">
             {mark}
             <h2 className="text-display font-semibold text-ink">{title}</h2>

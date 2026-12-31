@@ -5,8 +5,8 @@ import type { Language, YourServer } from "~/shared/server/nit";
 import { createServiceId } from "~/shared/state/service";
 
 /**
- * Settings → Language servers: which server answers for a language, the linters beside it, and
- * your own servers. Each change is written to your config.toml by nit's server
+ * Settings → Languages: which server answers for a language, whether it starts in every
+ * repository, the linters beside it, and your own servers. Each change is written to your config.toml by nit's server
  * (`crates/nit/src/server/languages.rs`), and the page asks again once it is.
  */
 export interface ILanguageServersService {
@@ -18,11 +18,16 @@ export interface ILanguageServersService {
   remove(id: string, review: string | null): Promise<void>;
   /** One of yours checks `language`'s files beside its server, or stops. */
   lint(language: string, id: string, on: boolean, review: string | null): Promise<void>;
+  /** `language`'s server starts in every repository that doesn't turn it off, or only where one turns it on. */
+  startEverywhere(language: string, on: boolean, review: string | null): Promise<void>;
 }
 
 export const ILanguageServersService = createServiceId<ILanguageServersService>("languageServersService");
 
-export type LanguageServersApi = Pick<typeof api, "chooseServer" | "saveServer" | "removeServer" | "lintWith">;
+export type LanguageServersApi = Pick<
+  typeof api,
+  "chooseServer" | "saveServer" | "removeServer" | "lintWith" | "startEverywhere"
+>;
 
 /** Said when nit's answer never came: it may have written the change. */
 export const NO_ANSWER = "nit didn't answer, so this may have been saved. Look at the page again before you try again.";
@@ -48,6 +53,10 @@ export class LanguageServersService implements ILanguageServersService {
 
   lint(language: string, id: string, on: boolean, review: string | null) {
     return this.run(this.api.lintWith(language, id, on, review));
+  }
+
+  startEverywhere(language: string, on: boolean, review: string | null) {
+    return this.run(this.api.startEverywhere(language, on, review));
   }
 
   /** Settles once the change is written and the page has asked again; fails with why it wasn't. */

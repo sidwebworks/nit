@@ -42,4 +42,24 @@ Pick it in Settings → AI:
 
 The AI runs on your own plan or key, so nit adds no AI bill.
 
+The default `[ai]` choices can be overridden for one repository in `config.toml`, under `[repo."…".ai]`. A key can be an exact repository origin (`github.com/acme/shop`), a GitHub organization (`github.com/acme`), or a directory (`~/work`). An exact origin beats the deepest matching directory, which beats the organization. Linked worktrees follow their main repository, even when they live outside the directory. Each field set there overrides the same one in `[ai]`; a field left out uses `[ai]`'s value. Only `reviewer`, `sign-in`, `model`, `effort`, `provider` and `url` (and an ACP agent's `agent`, `command`, `model`, `effort`) override. An override is strict: when the chosen reviewer isn't signed in, AI is off for that repository rather than using another reviewer or account.
+
+```toml
+[ai]
+reviewer = "auto"
+
+[repo."github.com/acme".ai]
+reviewer = "codex"
+
+[repo."github.com/acme/shop".ai]
+reviewer = "claude"
+[repo."github.com/acme/shop".ai.claude]
+model = "opus"
+effort = "high"
+
+[repo."~/work/client".ai.nit]
+provider = "anthropic"
+model = "opus"
+```
+
 Provider presets and model lists fall back to the [models.dev](https://models.dev) catalog when no key is saved or the provider can't list its models. A provider's own list and an agent's own list take priority.

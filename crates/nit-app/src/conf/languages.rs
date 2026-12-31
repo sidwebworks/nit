@@ -1,4 +1,4 @@
-//! What Settings → Language servers writes into config.toml: a language's server, its linters,
+//! What Settings → Languages writes into config.toml: a language's server, its linters,
 //! and your own servers. Each is a list of keys to set ([`super::page::set_all`] writes them as
 //! one change), the same keys you would write by hand.
 
@@ -72,6 +72,39 @@ pub fn choose(language: &str, server: Option<&str>) -> Changes {
         key(&["languages", language, "server"]),
         server.map_or(Value::Null, |s| json!(s)),
     )]
+}
+
+/// `language`'s server starts in every repository by default, or only where one turns it on.
+#[must_use]
+pub fn start_everywhere(language: &str, on: bool) -> Changes {
+    vec![(
+        key(&["languages", language, "on"]),
+        if on { json!(true) } else { Value::Null },
+    )]
+}
+
+/// Repository `repo`'s choice for `server`: on, off, or `None` for its language's default.
+#[must_use]
+pub fn for_repo(config: &Config, repo: &str, server: &str, on: Option<bool>) -> Changes {
+    let entry = config.repo.get(repo);
+    let now = |list: fn(&super::settings::Repo) -> &Vec<String>| {
+        entry.map_or_else(Vec::new, |r| list(r).clone())
+    };
+    let (mut ons, mut offs) = (
+        now(|r| &r.language_servers),
+        now(|r| &r.language_servers_off),
+    );
+    ons.retain(|s| s != server);
+    offs.retain(|s| s != server);
+    match on {
+        Some(true) => ons.push(server.to_owned()),
+        Some(false) => offs.push(server.to_owned()),
+        None => {}
+    }
+    vec![
+        (key(&["repo", repo, "language-servers"]), list(&ons)),
+        (key(&["repo", repo, "language-servers-off"]), list(&offs)),
+    ]
 }
 
 /// Your server `linter` checks `language`'s files, or no longer does.
@@ -164,11 +197,14 @@ fn renamed(config: &Config, old: &str, new: Option<&str>) -> Changes {
         }
     }
     for (repo, settings) in &config.repo {
-        if settings.language_servers.iter().any(|l| l == old) {
-            changes.push((
-                key(&["repo", repo, "language-servers"]),
-                list(&swap(&settings.language_servers)),
-            ));
+        let lists = [
+            ("language-servers", &settings.language_servers),
+            ("language-servers-off", &settings.language_servers_off),
+        ];
+        for (field, ids) in lists {
+            if ids.iter().any(|l| l == old) {
+                changes.push((key(&["repo", repo, field]), list(&swap(ids))));
+            }
         }
     }
     changes
@@ -242,6 +278,73 @@ mod tests {
             std::fs::read_to_string(f.path()).unwrap(),
             "[languages.typescript] # mine\nserver = \"typescript-language-server\" # fast\n"
         );
+    }
+
+    #[test]
+    fn a_default_starts_a_server_everywhere_and_a_repository_turns_it_on_off_or_back() {
+        let mine = "[diff]\nlayout = \"unified\"\n";
+        let (_dir, st, f) = setup(mine);
+        write(&f, &st, &start_everywhere("rust", true));
+        let now = f.get();
+        assert!(now.problems.is_empty(), "{:?}", now.problems);
+        assert_eq!(now.config.default_servers(), ["rust"]);
+        assert_eq!(now.config.repo_server("x", "rust"), None);
+
+        write(&f, &st, &for_repo(&now.config, "x", "rust", Some(false)));
+        let now = f.get();
+        assert_eq!(now.config.repo_server("x", "rust"), Some(false));
+        assert_eq!(now.config.repo["x"].language_servers, Vec::<String>::new());
+
+        // On moves it from one list to the other; the default puts it in neither.
+        write(&f, &st, &for_repo(&now.config, "x", "rust", Some(true)));
+        let now = f.get();
+        assert_eq!(now.config.repo_server("x", "rust"), Some(true));
+        assert_eq!(
+            now.config.repo["x"].language_servers_off,
+            Vec::<String>::new()
+        );
+        write(&f, &st, &for_repo(&now.config, "x", "rust", None));
+        write(&f, &st, &start_everywhere("rust", false));
+        assert_eq!(std::fs::read_to_string(f.path()).unwrap(), mine);
+    }
+
+    #[test]
+    fn a_default_runs_as_the_server_chosen_for_its_language() {
+        let (_dir, st, f) = setup("");
+        let tsgo = entry("tsgo", &["tsgo", "--lsp"], &[("ts", "typescript")]);
+        write(&f, &st, &save(&f.get().config, &tsgo, None).unwrap());
+        write(&f, &st, &choose("typescript", Some("tsgo")));
+        write(&f, &st, &start_everywhere("typescript", true));
+        write(&f, &st, &choose("go", Some("gopls")));
+        write(&f, &st, &start_everywhere("go", true));
+        let now = f.get();
+        assert!(now.problems.is_empty(), "{:?}", now.problems);
+        // One of nit's runs as its language; one of yours as itself.
+        assert_eq!(now.config.default_servers(), ["go", "tsgo"]);
+    }
+
+    #[test]
+    fn a_server_renamed_or_removed_leaves_the_repositories_that_turned_it_off() {
+        let (_dir, st, f) = setup("");
+        let oxc = entry("oxc", &["oxc_language_server"], &[("ts", "typescript")]);
+        write(&f, &st, &save(&f.get().config, &oxc, None).unwrap());
+        write(&f, &st, &for_repo(&f.get().config, "x", "oxc", Some(false)));
+        let mut renamed = oxc.clone();
+        renamed.id = "oxlint".into();
+        write(
+            &f,
+            &st,
+            &save(&f.get().config, &renamed, Some("oxc")).unwrap(),
+        );
+        assert_eq!(f.get().config.repo["x"].language_servers_off, ["oxlint"]);
+        write(&f, &st, &remove(&f.get().config, "oxlint"));
+        assert!(f
+            .get()
+            .config
+            .repo
+            .get("x")
+            .is_none_or(|r| r.language_servers_off.is_empty()));
+        assert!(f.get().problems.is_empty(), "{:?}", f.get().problems);
     }
 
     #[test]

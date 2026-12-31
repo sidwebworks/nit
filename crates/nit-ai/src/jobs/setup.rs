@@ -12,8 +12,8 @@ use serde::de::IntoDeserializer;
 use serde::Deserialize;
 
 use super::auth::{claude_status, codex_status};
-use nit_app::conf::page::prefs_now;
-use nit_app::conf::settings::Reviewer as Picked;
+use nit_app::conf::page::{prefs_now, prefs_now_for};
+use nit_app::conf::settings::{RepoScope, Reviewer as Picked};
 use nit_app::keychain;
 use nit_app::types::{AiChoice, AiRuns, AiWay, Auth, JobKind, KeyProvider, Needs, Prefs};
 
@@ -240,13 +240,13 @@ pub fn provider_named(name: &str) -> Result<Provider, String> {
 /// How long an agent gets to start and list its choices.
 const CHOICES_WAIT: Duration = Duration::from_secs(20);
 
-/// Who runs a pass of `kind` (`None` for an apply pass).
+/// Who runs a pass of `kind` (`None` for an apply pass), for the repository `repo` when known.
 ///
 /// # Errors
 /// The pass's failure, in words for the page: what is missing for the way Settings chose, and
 /// the cheapest fix.
-pub async fn setup(kind: Option<JobKind>) -> Result<Setup, Failed> {
-    let p = prefs_now();
+pub async fn setup(kind: Option<JobKind>, repo: Option<&RepoScope>) -> Result<Setup, Failed> {
+    let p = prefs_now_for(repo);
     // Another agent reads and reviews. Applying comments edits the checkout, which nit can
     // confine only for an agent it knows: that stays with Claude Code.
     if p.reviewer == Picked::Acp && kind.is_some() {
@@ -307,9 +307,16 @@ async fn weighed(p: &Prefs) -> (Chosen, Here) {
     (chosen, here)
 }
 
-/// How AI runs now and why, for the page and `nit status`.
+/// How AI runs now and why, for nit itself (`nit status`, the page with no review open): the
+/// global default, as [`decided_for`] with no repository.
 pub async fn decided() -> AiRuns {
-    let p = prefs_now();
+    decided_for(None).await
+}
+
+/// How AI runs now and why for the repository `repo` (none for nit itself), for the page and
+/// `nit status`: the review's `[repo."…".ai]` override laid over the global `[ai]`.
+pub async fn decided_for(repo: Option<&RepoScope>) -> AiRuns {
+    let p = prefs_now_for(repo);
     if p.reviewer == Picked::Acp {
         AiRuns {
             runs: Some(AiWay::Acp),
@@ -766,6 +773,66 @@ mod tests {
         assert!(!torn(no, &here));
         // Unanswered, the default reads as Automatic.
         assert_eq!(Chosen::of(&prefs(Picked::Auto)), AUTO);
+    }
+
+    /// A per-repository reviewer override is strict: when that reviewer isn't signed in, AI is
+    /// off for the repository rather than falling back to another reviewer or account.
+    #[test]
+    fn a_repo_override_does_not_fall_back_to_another_reviewer() {
+        let mut here = keys(true, true, false);
+        here.claude = cli(true, false);
+        here.codex = cli(true, true);
+        let claude = Chosen::of(&Prefs {
+            reviewer: Picked::Claude,
+            ..Prefs::default()
+        });
+        assert!(route(claude, &here).is_err());
+
+        let mut here = keys(true, true, false);
+        here.claude = cli(true, true);
+        here.codex = cli(true, false);
+        let codex = Chosen::of(&Prefs {
+            reviewer: Picked::Codex,
+            ..Prefs::default()
+        });
+        assert!(route(codex, &here).is_err());
+    }
+
+    /// A repository's `[repo."…".ai]` override is what the router weighs: `reviewer = "claude"`
+    /// with Claude not signed in is off rather than falling back, and a `nit` override names its
+    /// provider and model on the prefs the router reads.
+    #[test]
+    fn a_repo_ai_override_is_what_the_router_weighs() {
+        use nit_app::conf::file::{read, Loaded};
+        use nit_app::conf::page::prefs_for;
+        use nit_app::conf::settings::RepoScope;
+
+        let claude = read(
+            "[ai]\nreviewer = \"auto\"\n\n[repo.\"github.com/acme\".ai]\nreviewer = \"claude\"\n",
+            &Loaded::default(),
+        );
+        assert!(claude.problems.is_empty(), "{:?}", claude.problems);
+        let scope = RepoScope {
+            origin: Some("github.com/acme/shop".into()),
+            main: std::path::PathBuf::new(),
+        };
+        let p = prefs_for(&claude.config, Some(&scope));
+        assert_eq!(p.reviewer, Picked::Claude);
+        // Claude not signed in: off, no fallback to Codex or nit's engine.
+        let mut here = keys(true, true, false);
+        here.claude = cli(true, false);
+        here.codex = cli(true, true);
+        assert!(route(Chosen::of(&p), &here).is_err());
+
+        let nit = read(
+            "[ai]\nreviewer = \"auto\"\n\n[repo.\"github.com/acme\".ai]\nreviewer = \"nit\"\n\n[repo.\"github.com/acme\".ai.nit]\nprovider = \"openai\"\nmodel = \"gpt-4o\"\n",
+            &Loaded::default(),
+        );
+        assert!(nit.problems.is_empty(), "{:?}", nit.problems);
+        let p = prefs_for(&nit.config, Some(&scope));
+        assert_eq!(p.reviewer, Picked::Nit);
+        assert_eq!(p.nit_provider, Some(KeyProvider::Openai));
+        assert_eq!(p.nit_model, "gpt-4o");
     }
 
     /// No key and a signed-in CLI stays on the CLI; a CLI chosen runs even with a key saved.

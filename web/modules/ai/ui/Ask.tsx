@@ -4,7 +4,8 @@ import { Markdown } from "~/modules/markdown/ui/Markdown";
 import { INavigationService } from "~/modules/review/navigation-service";
 import { scheduleAtNextFrame } from "~/shared/lib/async";
 import { basename, counted, roundFrom } from "~/shared/lib/words";
-import { aiRunsQuery } from "~/shared/server/query";
+import { pageReview } from "~/shared/server/api";
+import { aiRunsQuery, repoAiNowQuery } from "~/shared/server/query";
 import type { AiRuns, AskThread, Job, Prefs } from "~/shared/server/wire";
 import { openSettings } from "~/shared/sheets";
 import { useService } from "~/shared/state/service";
@@ -136,7 +137,10 @@ function AskHere({ at }: { at: At }) {
   const { thread, live, running } = talk;
   const input = useRef<HTMLTextAreaElement>(null);
   // Nothing can run AI on this machine yet: the box says so before you ask, with the way to set it up.
-  const ai = useQuery(aiRunsQuery).data;
+  // The effective AI for this review, when a repository override sets it, else the default.
+  const global = useQuery(aiRunsQuery).data;
+  const here = useQuery(repoAiNowQuery(pageReview)).data?.effective;
+  const ai = here ?? global;
   const noAi = ai?.runs === null ? ai.why : null;
 
   useFocusOnceDrawn(input);

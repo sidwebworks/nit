@@ -26,7 +26,7 @@ async function installed(id: string, read: ReadProviders, review?: string | null
 }
 
 /**
- * One language server's switch and its install, for Settings → Language servers: the switch moves at once and the server's answer follows. A refusal puts the switch
+ * One language server's switch and its install, for Settings → Languages: the switch moves at once and the server's answer follows. A refusal puts the switch
  * back where the server has it. That, and an install that fails, are said in a toast, with Try
  * again, though its row may be gone by then. `read` asks the server again.
  *
@@ -38,20 +38,20 @@ export function useServerSwitch(p: IntelProvider, read: ReadProviders, review?: 
   const switching = useWork();
   const installing = useWork();
 
-  const flip = (on: boolean) =>
+  // `null` puts it back to its language's default, which is the server's to say.
+  const flip = (on: boolean | null) =>
     switching.start(
       async () => {
         try {
           await api.intelSwitch(p.id, on, review);
           await read();
         } catch (e) {
-          notifications.error(`Couldn't turn ${on ? "on" : "off"} the ${p.name} server`, {
-            why: reasonOf(e),
-            again: () => flip(on),
-          });
+          const what =
+            on === null ? `put back the ${p.name} server's default` : `turn ${on ? "on" : "off"} the ${p.name} server`;
+          notifications.error(`Couldn't ${what}`, { why: reasonOf(e), again: () => flip(on) });
         }
       },
-      on ? "on" : "off",
+      on === null ? "default" : on ? "on" : "off",
     );
 
   const install = ({ turnOn = false, saysWhy = () => false }: { turnOn?: boolean; saysWhy?: () => boolean } = {}) =>
@@ -70,5 +70,6 @@ export function useServerSwitch(p: IntelProvider, read: ReadProviders, review?: 
       if (turnOn) flip(true);
     });
 
-  return { isOn: switching.isWorking ? switching.of === "on" : p.enabled, flip, install };
+  const isOn = switching.isWorking && switching.of !== "default" ? switching.of === "on" : p.enabled;
+  return { isOn, flip, install, isSwitching: switching.isWorking };
 }

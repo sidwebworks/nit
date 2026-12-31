@@ -254,7 +254,7 @@ pub(super) async fn apply(State(s): State<Arc<AppState>>, Json(body): Json<Value
         patch,
         guidelines: guidelines.clone(),
     };
-    let setup = setup(None).await;
+    let setup = setup(None, Some(&s.repo_scope())).await;
     match s
         .agent
         .start(
@@ -291,7 +291,7 @@ pub(super) async fn changes(State(s): State<Arc<AppState>>) -> ApiResult {
 }
 
 async fn launch(s: &AppState, request: JobRequest) -> ApiResult {
-    let setup = setup(Some(request.finish.kind())).await;
+    let setup = setup(Some(request.finish.kind()), Some(&s.repo_scope())).await;
     match s.agent.run_job(request, setup) {
         Ok(job) => ok(json!({"job": job})),
         Err(e) => not_started(e),

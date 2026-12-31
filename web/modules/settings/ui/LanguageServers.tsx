@@ -7,20 +7,22 @@ import { type ReadProviders, useServerSwitch } from "~/modules/symbols/ui/server
 import { reasonOf } from "~/shared/server/answers";
 import type { IntelProvider, Language, LanguageServers as Listed } from "~/shared/server/nit";
 import { languageServersQuery } from "~/shared/server/query";
-import { IClipboardService } from "~/shared/services/notification-service";
+import { IClipboardService, INotificationService } from "~/shared/services/notification-service";
 import { useService } from "~/shared/state/service";
 import { setState } from "~/shared/state/state";
 import { Button, IconButton } from "~/ui/Button";
 import { Switch } from "~/ui/Field";
-import { Check, Code, Copy, Download, Sparks, WarningTriangle } from "~/ui/icons";
+import { Check, Code, Copy, Download, Plus, Sparks, Undo, WarningTriangle } from "~/ui/icons";
 import { POPUP } from "~/ui/Menu";
+import { Select } from "~/ui/Select";
 import { SidePanel, SidePanelBody } from "~/ui/SidePanel";
 import { Tooltip } from "~/ui/Tooltip";
 import { useWork } from "~/ui/use-work";
 import { ILanguageServersService, newForm } from "../language-servers-service";
 import { Unread } from "./controls/CheckAgain";
-import { About, Find, Page, Pending, RepoPicker, Section, useSettingsRepo } from "./controls/layout";
-import { ABOVE, AddTile, type Health, HealthLine, TILE, TILE_OPEN, TileGrid } from "./controls/tiles";
+import { Segmented } from "./controls/fields";
+import { About, Find, Page, Pending, Section, useSettingsRepo } from "./controls/layout";
+import { ABOVE, type Health, HealthLine, TILE, TILE_OPEN } from "./controls/tiles";
 import { ServerForm } from "./ServerForm";
 
 /** Simple Icons' own C# logo, from 12.4.0: later releases leave it out. */
@@ -76,8 +78,8 @@ export function useLanguageServers(review: string | null) {
   return { q, read };
 }
 
-/** Opens a language in its drawer over Language servers; null closes it. */
-export const openLanguage = (id: string | null) => setState({ settingsPage: "language-servers", settingsDrawer: id });
+/** Opens a language in its drawer over Languages; null closes it. */
+export const openLanguage = (id: string | null) => setState({ settingsPage: "languages", settingsDrawer: id });
 
 /** Whether the search is for this language: by its name, its server or its files. */
 function useIsFound() {
@@ -89,60 +91,189 @@ function useIsFound() {
       .includes(query);
 }
 
+/** How a language's server is doing, bucketed for the filter above the tiles. */
+type State = "all" | "ready" | "missing" | "off" | "none";
+
+const FILTERS: { value: State; label: string }[] = [
+  { value: "all", label: "All" },
+  { value: "ready", label: "Ready" },
+  { value: "missing", label: "Not installed" },
+  { value: "off", label: "Off" },
+  { value: "none", label: "No server" },
+];
+
+function bucketOf(language: Language): Exclude<State, "all"> {
+  if (language.kind === "no-server") return "none";
+  const s = language.answering;
+  if (!s || s.state === "not-installed" || s.state === "installing") return "missing";
+  if (s.state === "disabled" || s.state === "off") return "off";
+  return "ready";
+}
+
 /**
- * Every language and the server that answers for it: this repository's first, then the others.
- * A tile opens the language in a drawer, where its server is chosen and its linters are added. A
- * server that isn't there is installed from a popover on its tile, which shows the command before it runs.
+ * Which repositories the page's switches are for: every one, where each language's switch is
+ * its default, or the one picked, where it is that repository's own choice over the default.
+ */
+type Scope = "every" | "here";
+const EVERY = "every";
+
+/** Every repository, or one of them: what the page's switches change. */
+function ScopePicker({ scope, onScope }: { scope: Scope; onScope: (scope: Scope) => void }) {
+  const { review, choices, choose } = useSettingsRepo();
+  if (!review) return null;
+  // The one shown first after every repository, then the others.
+  const current = choices.find((c) => c.value === review) ?? { value: review, label: "This repository" };
+  const repos = [current, ...(choose ? choices.filter((c) => c.value !== review) : [])];
+  return (
+    <Select
+      label="Repositories"
+      prefix="For"
+      value={scope === "every" ? EVERY : review}
+      options={[{ value: EVERY, label: "Every repository" }, ...repos]}
+      onChange={(v) => {
+        if (v === EVERY) {
+          onScope("every");
+          return;
+        }
+        if (v !== review) choose?.(v);
+        onScope("here");
+      }}
+    />
+  );
+}
+
+/**
+ * Every language nit reads, in one table: a server or none, each is a language. For every
+ * repository, a switch starts a server everywhere; for one repository, its languages come first and
+ * each switch is that repository's own. A row opens the language in a
+ * drawer, where its server is chosen and its linters are added. A server that isn't there is
+ * installed from a popover on its row, which shows the command before it runs.
  */
 export function LanguageServers() {
   const { review } = useSettingsRepo();
   const [isAdding, setAdding] = useState(false);
+  const [filter, setFilter] = useState<State>("all");
+  const [picked, setScope] = useState<Scope>("every");
+  const scope: Scope = review ? picked : "every";
   const { q, read } = useLanguageServers(review);
   const languages = [...(q.data?.languages ?? [])].sort((a, b) => nameOf(a).localeCompare(nameOf(b)));
-  const here = languages.filter((l) => l.inUse);
-  const others = languages.filter((l) => !l.inUse);
-  const tile = (language: Language, isHere: boolean) => (
-    <LanguageTile key={language.id} language={language} isHere={isHere} read={read} review={review} />
+  // With no repository no server runs, so only what has none is told apart.
+  const filters = review ? FILTERS : FILTERS.filter((f) => f.value === "all" || f.value === "none");
+  const shown = languages.filter((l) => filter === "all" || bucketOf(l) === filter);
+  const row = (language: Language) => (
+    <LanguageRow key={language.id} language={language} scope={scope} read={read} review={review} />
+  );
+  const add = (
+    <Button size="sm" tone="ghost" aria-label="Add a server for a language not listed" onClick={() => setAdding(true)}>
+      <Plus width={14} height={14} />
+      Add a server
+    </Button>
+  );
+  const none = shown.length ? null : (
+    <Section>
+      <div data-row className="text-caption text-ink-3">
+        No language's server is {FILTERS.find((f) => f.value === filter)?.label.toLowerCase()}.
+      </div>
+    </Section>
   );
   return (
     <Page
-      title="Language servers"
+      title="Languages"
       about="nit reads every language on its own. A server adds types on hover, implementations and callers; a linter adds its problems."
-      action={<RepoPicker />}
+      action={
+        <div className="flex items-center gap-2">
+          <Segmented label="Server state" value={filter} options={filters} onChange={setFilter} />
+          <ScopePicker scope={scope} onScope={setScope} />
+        </div>
+      }
     >
       {q.isError ? (
         <Section>
-          <Unread label="Language servers" find="lsp language server" onCheck={() => void q.refetch()} />
+          <Unread label="Languages" find="lsp language server" onCheck={() => void q.refetch()} />
         </Section>
       ) : !q.data ? (
         <Section>
           <Pending labels={["TypeScript, JavaScript", "Rust", "Python"]} />
         </Section>
       ) : (
-        <>
-          {here.length ? (
-            <Section title="In this repository">
-              <TileGrid most={2}>{here.map((l) => tile(l, true))}</TileGrid>
-            </Section>
-          ) : null}
-          <Section
-            title={here.length ? "Other languages" : "All languages"}
-            about={review ? undefined : "Run nit in a repository to turn its language servers on"}
-          >
-            <TileGrid most={3}>
-              {others.map((l) => tile(l, false))}
-              <AddTile
-                label="Add a server"
-                name="Add a server for another language"
-                hint="For another language, like Nix"
-                onClick={() => setAdding(true)}
-              />
-            </TileGrid>
-          </Section>
-        </>
+        <AllLanguages languages={shown} scope={scope} row={row} add={add} none={none} />
       )}
       <NewServerDrawer open={isAdding} onClose={() => setAdding(false)} />
     </Page>
+  );
+}
+
+/**
+ * Every language in one table: they differ in how much nit does for them (a server, or nit's own
+ * reading), not in what they are. For one repository, its own come first.
+ */
+function AllLanguages({
+  languages,
+  scope,
+  row,
+  add,
+  none,
+}: {
+  languages: Language[];
+  scope: Scope;
+  row: (language: Language) => ReactNode;
+  /** Adds a server for a language the table doesn't list. */
+  add: ReactNode;
+  /** Said when the filter leaves no language. */
+  none: ReactNode;
+}) {
+  const ordered =
+    scope === "here" ? [...languages.filter((l) => l.inUse), ...languages.filter((l) => !l.inUse)] : languages;
+  return (
+    <>
+      <Section
+        about={
+          scope === "every"
+            ? "A switch starts the language's server in every repository that doesn't turn it off. A server that runs the branch's own code starts only where you turn it on."
+            : "This repository's languages first. A switch turns a server on or off here, over every repository's default."
+        }
+        action={add}
+      >
+        <LanguageTable label="Languages">{ordered.map(row)}</LanguageTable>
+      </Section>
+      {none}
+    </>
+  );
+}
+
+/**
+ * The switch that starts one of nit's languages' servers in every repository that doesn't turn it
+ * off. A server that runs the branch's own code never starts on its own, so its switch stays off.
+ */
+export function EverywhereSwitch({ language, caution }: { language: Language; caution: string | null }) {
+  const { review } = useSettingsRepo();
+  const service = useService(ILanguageServersService);
+  const notifications = useService(INotificationService);
+  const saving = useWork();
+  const name = nameOf(language);
+  const flip = (on: boolean) =>
+    saving.start(
+      async () => {
+        try {
+          await service.startEverywhere(language.id, on, review);
+        } catch (e) {
+          notifications.error(`Couldn't ${on ? "start" : "stop starting"} the ${name} server in every repository`, {
+            why: reasonOf(e),
+            again: () => flip(on),
+          });
+        }
+      },
+      on ? "on" : "off",
+    );
+  const isOn = saving.isWorking ? saving.of === "on" : language.starts.everywhere;
+  const isNever = caution !== null && !isOn;
+  return (
+    <Switch
+      on={isOn}
+      disabled={isNever}
+      onChange={flip}
+      label={`${name} server in every repository${isNever ? `. It never starts on its own: ${caution}` : ""}`}
+    />
   );
 }
 
@@ -348,10 +479,21 @@ type Served = ReturnType<typeof useServer>;
  * A server's controls: what to know before turning it on, that it runs for the agent, and its
  * switch; while it isn't there, the button that shows its install.
  */
-export function ServerControls({ s }: { s: Served }) {
+export function ServerControls({
+  s,
+  toggle,
+  extra,
+}: {
+  s: Served;
+  /** In the place of the switch for the repository: another switch, or `false` for none. */
+  toggle?: ReactNode;
+  /** Beside the switch: a way back to the default. */
+  extra?: ReactNode;
+}) {
   const { server } = s;
   return (
     <>
+      {extra}
       {s.caution ? <About label={`the ${server.name} server`} doc={s.caution} mark="caution" /> : null}
       {server.forAgent ? (
         <Tooltip side="top" label="Started for the agent's tools in this review. It stays off for the repository.">
@@ -364,6 +506,8 @@ export function ServerControls({ s }: { s: Served }) {
         server.install ? (
           <InstallPopover s={s} install={server.install} />
         ) : null
+      ) : toggle !== undefined ? (
+        toggle
       ) : (
         <Switch
           on={s.isOn}
@@ -439,107 +583,248 @@ export function ServerUnder({ s }: { s: Served }) {
   );
 }
 
-/** One language as a tile: the server that answers for it, how it is doing, and its switch or install. */
-function LanguageTile({
+/** What nit does for a language with no server, in a few words. */
+const readsOf = (language: Language) => (language.reads.definitions ? "Definitions, syntax diff" : "Syntax diff");
+
+/** For every repository: whether one of nit's languages' servers starts in each. */
+const defaultHealth = (language: Language): { health: Health; says: string } =>
+  language.starts.everywhere ? { health: "ok", says: "On everywhere" } : { health: "idle", says: "Off by default" };
+
+/**
+ * The table's columns: the language, its files, its server, how it is doing, and its controls.
+ * As the page narrows, its files go first, then its server.
+ */
+const COLUMNS =
+  "grid items-center gap-x-4 grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_6rem] @[600px]/page:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,1fr)_6rem] @[760px]/page:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_6rem]";
+const FILES_CELL = "hidden @[760px]/page:flex";
+const SERVER_CELL = "hidden @[600px]/page:block";
+
+/**
+ * Languages as rows of a table under one header: a row opens its language's drawer. A list, not a
+ * `<table>`, so a row can be one button the whole row wide; each row's button and status say
+ * what its header does to the eye. Hidden when a search leaves it no row.
+ */
+function LanguageTable({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="overflow-hidden rounded-card bg-surface inset-ring inset-ring-line-soft [&:not(:has([data-row]))]:hidden">
+      <div aria-hidden className={`${COLUMNS} border-b border-line-soft px-3 py-1.5 text-caption text-ink-3`}>
+        <span>Language</span>
+        <span className={FILES_CELL}>Files</span>
+        <span className={SERVER_CELL}>Server</span>
+        <span>Status</span>
+      </div>
+      <ul aria-label={label} className="divide-y divide-line-soft">
+        {children}
+      </ul>
+    </div>
+  );
+}
+
+/** One row of the table: its cells, and under them why its server isn't running, at the row's width. */
+function TableRow({
+  mark,
+  title,
+  health,
+  says,
+  state,
+  server,
+  exts,
+  controls,
+  under,
+}: {
+  mark: ReactNode;
+  title: ReactNode;
+  health: Health;
+  says: string;
+  /** The state in full, said on hover over the dot. */
+  state?: string;
+  /** What runs: the program and its version; none for a language with no server. */
+  server: string | null;
+  exts: string[];
+  controls?: ReactNode;
+  under?: ReactNode;
+}) {
+  const line = <HealthLine health={health}>{says}</HealthLine>;
+  return (
+    <li
+      data-row
+      className="group/tile relative px-3 py-2 transition-colors duration-150 ease-out hover:bg-hover has-[[data-tile-open]:focus-visible]:shadow-focus-field"
+    >
+      <div className={COLUMNS}>
+        <div className="flex min-w-0 items-center gap-2.5">
+          {mark}
+          {title}
+        </div>
+        <div className={`${FILES_CELL} min-w-0 items-center gap-1`}>
+          <Exts exts={exts} />
+        </div>
+        <div className={`${SERVER_CELL} min-w-0 truncate font-mono text-micro text-ink-2`}>
+          {server ?? <span className="font-sans text-caption text-ink-3">None</span>}
+        </div>
+        <div className="flex min-w-0">
+          {state ? (
+            <Tooltip side="top" label={state}>
+              <span className={`${ABOVE} flex min-w-0`}>{line}</span>
+            </Tooltip>
+          ) : (
+            line
+          )}
+        </div>
+        <div className={`${ABOVE} flex min-h-7 items-center justify-end gap-1`}>{controls}</div>
+      </div>
+      {under}
+    </li>
+  );
+}
+
+/** Under a row, from the start of its name: what to know about its server. */
+const UNDER = "mt-1.5 pl-10.5 text-caption text-pretty";
+
+/**
+ * One language as a row: the server that answers for it, how it is doing, and its switch or
+ * install; for a language with no server, what nit reads of it.
+ */
+function LanguageRow({
   language,
-  isHere,
+  scope,
   read,
   review,
 }: {
   language: Language;
-  isHere: boolean;
+  scope: Scope;
   read: ReadProviders;
   review: string | null;
 }) {
   const isFound = useIsFound();
   const name = nameOf(language);
   const server = language.answering;
+  const exts = Object.keys(language.files);
   const program = server?.program ?? PROGRAMS[language.id] ?? null;
-  if (!isFound(name, Object.keys(language.files), `${program ?? ""} ${language.chosen ?? ""}`)) return null;
+  if (!isFound(name, exts, `${program ?? ""} ${language.chosen ?? ""}`)) return null;
   const linters = language.linters.length;
-  const detail = [
-    program ?? language.chosen,
-    server?.version,
-    linters ? `+ ${linters} linter${linters > 1 ? "s" : ""}` : null,
-  ]
-    .filter(Boolean)
-    .join(" ");
+  const detail =
+    [program ?? language.chosen, server?.version, linters ? `+ ${linters} linter${linters > 1 ? "s" : ""}` : null]
+      .filter(Boolean)
+      .join(" ") || null;
   const title = (
-    <button
-      type="button"
-      data-tile-open
-      aria-label={`${name} settings`}
-      onClick={() => openLanguage(language.id)}
-      className={`${TILE_OPEN} truncate text-body font-medium text-ink`}
-    >
-      {name}
-    </button>
+    <>
+      <button
+        type="button"
+        data-tile-open
+        aria-label={`${name} settings`}
+        onClick={() => openLanguage(language.id)}
+        className={`${TILE_OPEN} truncate text-body font-medium text-ink`}
+      >
+        {name}
+      </button>
+      {scope === "here" && language.inUse ? (
+        <span className="shrink-0 rounded-chip bg-inset px-1.5 text-micro leading-5 text-ink-2">In use</span>
+      ) : null}
+    </>
   );
-  const mark = <LanguageMark id={language.id} size={isHere ? "lg" : "sm"} />;
-  const files = isHere ? <Files exts={Object.keys(language.files)} /> : null;
+  const mark = <LanguageMark id={language.id} size="sm" />;
+  if (language.kind === "no-server")
+    return <TableRow mark={mark} title={title} health="idle" says={readsOf(language)} server={null} exts={exts} />;
+  const everywhere = scope === "every" && language.kind === "nit";
   if (!server)
     return (
-      <ServerTile
+      <TableRow
         mark={mark}
         title={title}
-        health={language.problem ? "bad" : "idle"}
-        says={language.problem ? "Can't start" : "No server"}
-        detail={detail}
-        note={language.problem ? <span className="text-red-ink">{language.problem}</span> : null}
-      >
-        {files}
-      </ServerTile>
+        {...(language.problem
+          ? { health: "bad" as const, says: "Can't start" }
+          : everywhere
+            ? defaultHealth(language)
+            : { health: "idle" as const, says: "No server" })}
+        server={detail}
+        exts={exts}
+        controls={everywhere ? <EverywhereSwitch language={language} caution={null} /> : null}
+        under={language.problem ? <p className={`${UNDER} text-red-ink`}>{language.problem}</p> : null}
+      />
     );
-  return <LanguageServerTile {...{ server, mark, title, detail, files, read, review }} />;
+  return <LanguageServerRow {...{ language, scope, server, mark, title, detail, exts, read, review }} />;
 }
 
-function LanguageServerTile({
+function LanguageServerRow({
+  language,
+  scope,
   server,
   mark,
   title,
   detail,
-  files,
+  exts,
   read,
   review,
 }: {
+  language: Language;
+  scope: Scope;
   server: IntelProvider;
   mark: ReactNode;
   title: ReactNode;
-  detail: string;
-  files: ReactNode;
+  detail: string | null;
+  exts: string[];
   read: ReadProviders;
   review: string | null;
 }) {
   const s = useServer(server, read, review);
+  const isEvery = scope === "every";
+  const everywhere = isEvery && language.kind === "nit";
+  const isThere = !s.isMissing && server.state !== "installing";
+  // For every repository, a server of yours has no default: each repository turns it on.
+  const toggle = everywhere ? (
+    <EverywhereSwitch language={language} caution={server.caution} />
+  ) : isEvery ? (
+    false
+  ) : undefined;
+  const reset =
+    !isEvery && language.starts.here !== null ? (
+      <IconButton
+        label={`Back to the default: ${language.starts.everywhere ? "on" : "off"} in every repository`}
+        side="top"
+        onClick={() => s.flip(null)}
+      >
+        <Undo width={14} height={14} />
+      </IconButton>
+    ) : null;
+  const held =
+    !isEvery && language.starts.held ? (
+      <p className={`${UNDER} text-ink-2`}>
+        On in every repository, but not started here on its own: {language.starts.held} Turn it on to start it here.
+      </p>
+    ) : null;
   return (
-    <ServerTile
+    <TableRow
       mark={mark}
       title={title}
-      {...healthOf(server)}
+      {...(everywhere && isThere ? defaultHealth(language) : healthOf(server))}
       state={stateOf(server)}
-      detail={detail}
-      controls={<ServerControls s={s} />}
-    >
-      <ServerUnder s={s} />
-      {files}
-    </ServerTile>
+      server={detail}
+      exts={exts}
+      controls={<ServerControls s={s} toggle={toggle} extra={reset} />}
+      under={
+        <>
+          <ServerUnder s={s} />
+          {held}
+        </>
+      }
+    />
   );
 }
 
-/** The files a language's server reads, as chips at the foot of its tile. */
-function Files({ exts }: { exts: string[] }) {
-  const shown = exts.slice(0, 6);
+/** A language's files, as chips: the first few, and how many more. */
+function Exts({ exts }: { exts: string[] }) {
+  const shown = exts.slice(0, 3);
   return (
-    <div className="mt-2.5 flex min-w-0 items-center gap-1 border-t border-line-soft pt-2">
+    <>
       {shown.map((e) => (
-        <span key={e} className="rounded-chip bg-inset px-1.5 font-mono text-micro leading-5 text-ink-2">
+        <span key={e} className="shrink-0 rounded-chip bg-inset px-1.5 font-mono text-micro leading-5 text-ink-2">
           .{e}
         </span>
       ))}
       {exts.length > shown.length ? (
-        <span className="px-1 text-caption text-ink-3">+{exts.length - shown.length}</span>
+        <span className="shrink-0 px-0.5 text-caption text-ink-3">+{exts.length - shown.length}</span>
       ) : null}
-    </div>
+    </>
   );
 }
 

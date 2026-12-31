@@ -439,6 +439,26 @@ export const agentsQuery = queryOptions({
   queryFn: api.agents,
   ...LOADED,
 });
+/** Every repository's AI override, for Settings → AI → Per repository. */
+export const repoAiQuery = queryOptions({
+  queryKey: ["repo-ai"],
+  queryFn: api.repoAiList,
+  ...LOADED,
+});
+/** Every `[repo."…"]` entry, for Settings → Repositories. */
+export const repoEntriesQuery = queryOptions({
+  queryKey: ["repo-entries"],
+  queryFn: api.repoEntries,
+  ...LOADED,
+});
+/** The open review's repository and its effective AI, for "This review"; a review only. */
+export const repoAiNowQuery = (review: string | null) =>
+  queryOptions({
+    queryKey: ["repo-ai", "now", review ?? ""],
+    queryFn: () => api.repoNow(review),
+    enabled: review !== null,
+    ...LOADED,
+  });
 /**
  * What an ACP agent offers, by the agent it was asked of. Asking starts the agent, so the answer
  * is kept for five minutes; "check again" asks anew.

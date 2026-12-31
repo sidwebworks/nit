@@ -291,7 +291,7 @@ async fn impact_answer(s: &Shared) -> Answered {
     use nit_lsp::code_intel::Answer;
     use nit_lsp::Phase;
     let text = s.patch(false).await;
-    let on = s.intel_live();
+    let on = s.intel_live().await;
     if on.is_empty() {
         return Ok(s.nav.impact(&text).await);
     }
@@ -1417,7 +1417,7 @@ pub(super) async fn references(s: Shared, input: ReferencesInput) -> Answer<Refe
 /// is, so it is asked at its one declaration, when nit's own engine finds exactly one. With no
 /// server on for the repository there is nobody to ask, and nothing to look for.
 async fn only_declaration(s: &AppState, name: &str, patch: &str) -> Option<(String, u32, u32)> {
-    if s.intel_live().is_empty() {
+    if s.intel_live().await.is_empty() {
         return None;
     }
     let declared = s.nav.definition(name, "", Side::Additions, 1, patch).await;

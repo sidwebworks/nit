@@ -50,7 +50,7 @@ pub(super) async fn own_extensions(s: &AppState) -> Arc<BTreeSet<String>> {
 /// `path`) which one answers for that file. Only reports: it never starts a language server.
 /// A server that is installed but not turned on for the repository is `disabled`.
 pub(super) async fn intel_status(State(s): State<Shared>, Query(query): Q) -> ApiResult {
-    let on = s.intel_on();
+    let on = s.intel_on().await;
     let mut providers = Vec::new();
     let path = q(&query, "path");
     // Settings lists every server nit has (`all=1`); the outline's popover, this repository's.
@@ -156,7 +156,7 @@ pub(crate) struct IntelStatus {
 pub(crate) struct AnsweredFile {
     path: String,
     provider: Option<String>,
-    /// The language it is in, by its id in Settings → Language servers: nit's (`typescript`),
+    /// The language it is in, by its id in Settings → Languages: nit's (`typescript`),
     /// or yours that serves it.
     language: Option<String>,
 }
@@ -286,7 +286,6 @@ pub(crate) fn own_reading() -> IntelProvider {
 /// Gives a line for each server the answer comes without: still loading, or off and why.
 pub(super) async fn for_agent(
     servers: &[Arc<nit_lsp::Lsp>],
-    root: &Path,
     paths: &[String],
     on: &[String],
     mine: &Mutex<BTreeSet<String>>,
@@ -322,17 +321,7 @@ pub(super) async fn for_agent(
         }
         let name = status.name.clone();
         if !lock(mine).contains(id) {
-            let root = git::real_of(root);
-            let inside = status.program.as_deref().and_then(|p| {
-                git::real_of(p)
-                    .strip_prefix(&root)
-                    .ok()
-                    .map(Path::to_path_buf)
-            });
-            let why = status
-                .caution
-                .map(str::to_owned)
-                .or_else(|| inside.map(|p| format!("It runs {} from this checkout.", p.display())));
+            let why = server.held_back().await;
             if why.is_some() || !auto {
                 notes.push(ServerNote::Off { name, why });
                 continue;
@@ -369,8 +358,8 @@ impl std::fmt::Display for ServerNote {
             Self::Off { name, why } => {
                 write!(f, "{name} server is installed and off for this repository, {own}. ")?;
                 match why {
-                    Some(why) => write!(f, "{why} Turn it on in Settings → Language servers for exact answers."),
-                    None => write!(f, "Turn it on in Settings → Language servers, or let agents start it in Settings → MCP, for exact answers."),
+                    Some(why) => write!(f, "{why} Turn it on in Settings → Languages for exact answers."),
+                    None => write!(f, "Turn it on in Settings → Languages, or let agents start it in Settings → MCP, for exact answers."),
                 }
             }
             Self::OffHere { name, why } => {
@@ -388,10 +377,9 @@ impl AppState {
     /// [`for_agent`] for this review's servers, as `ai.start-language-servers` allows.
     pub(super) async fn servers_for_agent(&self, paths: &[String]) -> Vec<ServerNote> {
         let config = ConfigFile::shared().get();
-        let on = self.intel_on();
+        let on = self.intel_on().await;
         for_agent(
             &self.intel.now(),
-            &self.root,
             paths,
             &on,
             &self.agent_intel,
@@ -428,11 +416,13 @@ pub(super) async fn install_packages(State(s): State<Shared>) -> ApiResult {
 
 #[derive(Deserialize)]
 pub(super) struct IntelSwitch {
-    on: bool,
+    /// On or off for this repository; null puts it back to its language's default.
+    #[serde(default)]
+    on: Option<bool>,
 }
 
-/// Turns a language server on or off for this repository. Off stops it; on starts it at the next
-/// question about a file it serves.
+/// Turns a language server on or off for this repository, or back to its language's default.
+/// Off stops it; on starts it at the next question about a file it serves.
 pub(super) async fn intel_switch(
     State(s): State<Shared>,
     axum::extract::Path(id): axum::extract::Path<String>,
@@ -442,7 +432,7 @@ pub(super) async fn intel_switch(
         return Err(fail(404, "no such language server"));
     }
     s.set_intel(&id, body.on).await.map_err(internal)?;
-    ok(json!({"enabled": s.intel_on()}))
+    ok(json!({"enabled": s.intel_on().await}))
 }
 
 /// Installs a language server on this machine, with nit's own command for it: the page names the
@@ -847,16 +837,7 @@ mod tests {
         let (on, mine) = (vec!["go".to_owned()], Mutex::new(BTreeSet::new()));
         let paths = ["src/a.ts".to_owned()];
         let notes = said(
-            &for_agent(
-                &[Arc::clone(&ts)],
-                dir.path(),
-                &paths,
-                &on,
-                &mine,
-                true,
-                &lineup(),
-            )
-            .await,
+            &for_agent(&[Arc::clone(&ts)], &paths, &on, &mine, true, &lineup()).await,
             Vec::new(),
         );
         assert_eq!(started(&starts).await, 1);
@@ -869,16 +850,7 @@ mod tests {
         assert_eq!(on, ["go"]);
         // A question about a file it doesn't serve starts nothing more.
         let other = said(
-            &for_agent(
-                &[ts],
-                dir.path(),
-                &["a.py".to_owned()],
-                &on,
-                &mine,
-                true,
-                &lineup(),
-            )
-            .await,
+            &for_agent(&[ts], &["a.py".to_owned()], &on, &mine, true, &lineup()).await,
             Vec::new(),
         );
         assert!(other.is_empty(), "{other:?}");
@@ -893,7 +865,6 @@ mod tests {
         let notes = said(
             &for_agent(
                 &[rust],
-                dir.path(),
                 &["src/lib.rs".to_owned()],
                 &[],
                 &mine,
@@ -911,7 +882,7 @@ mod tests {
         assert!(
             note.starts_with("Rust server is installed and off for this repository, so this is nit's own reading. ")
                 && note.contains("rust-analyzer runs Cargo")
-                && note.ends_with("Turn it on in Settings → Language servers for exact answers."),
+                && note.ends_with("Turn it on in Settings → Languages for exact answers."),
             "{note}"
         );
     }
@@ -946,7 +917,6 @@ mod tests {
         let notes = said(
             &for_agent(
                 &[Arc::clone(&server)],
-                dir.path(),
                 &paths,
                 &[],
                 &mine,
@@ -981,7 +951,7 @@ mod tests {
             let (ts, starts) = server(&nit_lsp::typescript(), dir.path(), "/bin/cat");
             let servers = [yours(dir.path(), program), ts];
             let notes = said(
-                &for_agent(&servers, dir.path(), &paths, &on, &mine, true, &lineup).await,
+                &for_agent(&servers, &paths, &on, &mine, true, &lineup).await,
                 Vec::new(),
             );
             assert_eq!(notes.len(), others, "{program}: {notes:?}");
@@ -999,13 +969,13 @@ mod tests {
         let paths = ["src/a.ts".to_owned()];
         let (ts, starts) = server(&nit_lsp::typescript(), dir.path(), "/bin/cat");
         let notes = said(
-            &for_agent(&[ts], dir.path(), &paths, &[], &mine, false, &lineup()).await,
+            &for_agent(&[ts], &paths, &[], &mine, false, &lineup()).await,
             Vec::new(),
         );
         assert_eq!(started(&starts).await, 0);
         assert_eq!(
             notes,
-            ["TypeScript server is installed and off for this repository, so this is nit's own reading. Turn it on in Settings → Language servers, or let agents start it in Settings → MCP, for exact answers."]
+            ["TypeScript server is installed and off for this repository, so this is nit's own reading. Turn it on in Settings → Languages, or let agents start it in Settings → MCP, for exact answers."]
         );
         let inside = dir.path().join("node_modules/.bin/tsc");
         std::fs::create_dir_all(inside.parent().unwrap()).unwrap();
@@ -1014,7 +984,7 @@ mod tests {
             Box::leak(inside.to_string_lossy().into_owned().into_boxed_str());
         let (ts, starts) = server(&nit_lsp::typescript(), dir.path(), program);
         let notes = said(
-            &for_agent(&[ts], dir.path(), &paths, &[], &mine, true, &lineup()).await,
+            &for_agent(&[ts], &paths, &[], &mine, true, &lineup()).await,
             Vec::new(),
         );
         assert_eq!(started(&starts).await, 0);
@@ -1193,9 +1163,44 @@ mod answering_tests {
         );
         assert_eq!(oxc.status().await.phase, nit_lsp::Phase::Ready);
 
-        s.set_intel("oxc", false).await.unwrap();
+        s.set_intel("oxc", Some(false)).await.unwrap();
         assert_eq!(oxc.status().await.phase, nit_lsp::Phase::Idle, "stopped");
         assert!(s.linters_for("a.ts").await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_default_turns_a_server_on_unless_it_runs_the_branchs_code_or_the_repository_says_otherwise(
+    ) {
+        let _one = CONFIG.lock().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (s, _back) = review(dir.path(), "[languages.go]\non = true\n\n[languages.python]\non = true\n\n[languages.rust]\non = true\n\n[repo.{repo}]\nlanguage-servers-off = [\"python\"]\n").await;
+        let on = s.intel_on().await;
+        assert!(
+            on.contains(&"go".to_owned()),
+            "runs nothing of the branch's: {on:?}"
+        );
+        assert!(
+            !on.contains(&"python".to_owned()),
+            "turned off here: {on:?}"
+        );
+        assert!(
+            !on.contains(&"rust".to_owned()),
+            "runs build scripts: {on:?}"
+        );
+        assert!(s.held_back("rust").await.is_some());
+        assert!(s.held_back("go").await.is_none());
+
+        // Turned on here, it starts though it runs the branch's code; back to the default, it waits.
+        s.set_intel("rust", Some(true)).await.unwrap();
+        assert!(s.intel_on().await.contains(&"rust".to_owned()));
+        s.set_intel("rust", None).await.unwrap();
+        assert!(!s.intel_on().await.contains(&"rust".to_owned()));
+        s.set_intel("python", None).await.unwrap();
+        assert!(s.intel_on().await.contains(&"python".to_owned()));
+        let repo = ConfigFile::shared().get().config.repo.get(&s.repo).cloned();
+        assert!(
+            repo.is_none_or(|r| r.language_servers.is_empty() && r.language_servers_off.is_empty())
+        );
     }
 
     #[tokio::test]

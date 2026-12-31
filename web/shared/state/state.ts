@@ -26,7 +26,8 @@ const SETTINGS_PAGES = [
   "ai",
   "review-style",
   "mcp",
-  "language-servers",
+  "languages",
+  "repositories",
   "plugins",
   "commands",
   "about",
@@ -34,13 +35,13 @@ const SETTINGS_PAGES = [
 ] as const;
 /** A page of Settings, by the id the address has for it. */
 export type SettingsPage = (typeof SETTINGS_PAGES)[number];
-/** Pages under another, as the address writes them: `language-servers/typescript`. */
+/** Pages under another, as the address writes them: `languages/typescript`. */
 const SUB_PAGE = "/";
-/** The pages whose rows open a drawer over them: a language's, a plugin's. */
-const WITH_DRAWERS: ReadonlySet<SettingsPage> = new Set(["language-servers", "plugins"]);
+/** The pages whose rows open a drawer over them: a language's, a plugin's, a repository's. */
+const WITH_DRAWERS: ReadonlySet<SettingsPage> = new Set(["languages", "plugins", "repositories"]);
 /** What a page was called before it was renamed, or folded into a plugin drawer. */
 const RENAMED: Record<string, SettingsPage> = {
-  languages: "language-servers",
+  "language-servers": "languages",
   connections: "plugins",
   security: "plugins",
 };
@@ -51,7 +52,7 @@ export const settingsPageOf = (word: string | null | undefined): SettingsPage =>
 };
 /** Pages folded into a plugin's drawer, as an old link names them. */
 const FOLDED_DRAWER: Record<string, string> = { connections: "github" };
-/** The drawer a Settings address opens over its page: `typescript` in `language-servers/typescript`. */
+/** The drawer a Settings address opens over its page: `typescript` in `languages/typescript`. */
 export const settingsDrawerOf = (word: string | null | undefined): string | null => {
   const [top, drawer] = word?.split(SUB_PAGE) ?? [];
   const folded = top ? FOLDED_DRAWER[top] : undefined;
@@ -207,7 +208,7 @@ export type State = {
   updateOpen: boolean;
   /** The Settings page shown, by its id: part of the address, so Back and a reload keep it. */
   settingsPage: SettingsPage;
-  /** The drawer open over the page, by its id: a language over Language servers, a plugin over Plugins. */
+  /** The drawer open over the page, by its id: a language over Languages, a plugin over Plugins. */
   settingsDrawer: string | null;
   /** The search screen replaces the diff; its query lives in the URL (?search=…). */
   searchOpen: boolean;

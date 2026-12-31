@@ -93,6 +93,13 @@ pub fn routes<S: Scope>() -> Router<S> {
         .route("/ai/providers", get(providers))
         // How AI runs now, or what is missing: the page says it before you ask, not after.
         .route("/ai/runs", get(ai_runs))
+        // A repository's AI override, under `[repo."…".ai]`: the list, and one to save or remove.
+        .route(
+            "/settings/repo-ai",
+            get(repo_ai_list).put(save_repo_ai::<S>),
+        )
+        // Every `[repo."…"]` entry, as Settings → Repositories indexes them.
+        .route("/settings/repo-entries", get(repo_entries))
         .merge(sign_in_routes())
 }
 
@@ -209,6 +216,176 @@ async fn save_compatible_key(Json(body): Json<Value>) -> ApiResult {
 /// ask, rather than after a job fails to start.
 async fn ai_runs() -> ApiResult {
     ok(nit_ai::jobs::decided().await)
+}
+
+/// Every `[repo."…".ai]` override that sets something (`GET /settings/repo-ai`).
+async fn repo_ai_list() -> ApiResult {
+    let loaded = ConfigFile::shared().get();
+    let repos: Vec<RepoAiEntry> = loaded
+        .config
+        .repo
+        .iter()
+        .filter(|(_, r)| !r.ai.is_empty())
+        .map(|(key, r)| RepoAiEntry {
+            key: key.clone(),
+            ai: r.ai.clone(),
+        })
+        .collect();
+    ok(json!({ "repos": repos }))
+}
+
+/// Every `[repo."…"]` entry, empty or not, in sorted key order (`GET /settings/repo-entries`).
+async fn repo_entries() -> ApiResult {
+    let loaded = ConfigFile::shared().get();
+    let repos: Vec<RepoEntry> = loaded
+        .config
+        .repo
+        .iter()
+        .map(|(key, r)| RepoEntry {
+            key: key.clone(),
+            language_servers: r.language_servers.clone(),
+            ai: r.ai.clone(),
+        })
+        .collect();
+    ok(json!({ "repos": repos }))
+}
+
+/// One repository's AI override (`/settings/repo-ai`).
+#[derive(Debug, serde::Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct RepoAiEntry {
+    pub key: String,
+    pub ai: nit_app::conf::settings::RepoAi,
+}
+
+/// One `[repo."…"]` entry, as the index lists it (`/settings/repo-entries`).
+#[derive(Debug, serde::Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct RepoEntry {
+    pub key: String,
+    pub language_servers: Vec<String>,
+    pub ai: nit_app::conf::settings::RepoAi,
+}
+
+#[derive(Deserialize)]
+struct RepoAiSet {
+    key: String,
+    ai: nit_app::conf::settings::RepoAi,
+}
+
+/// `PUT /settings/repo-ai`: writes one repository's `[repo."…".ai]` override, or removes it when
+/// the override is empty. Answers with the list, as [`repo_ai_list`].
+async fn save_repo_ai<S: Scope>(State(s): State<S>, Json(body): Json<RepoAiSet>) -> ApiResult {
+    let key = body.key.trim();
+    if key.is_empty() {
+        return Err(fail(400, "a repository key is required"));
+    }
+    ConfigFile::shared()
+        .set_many(s.store(), &repo_ai_pairs(key, &body.ai))
+        .map_err(|e| fail(400, e))?;
+    s.changed();
+    repo_ai_list().await
+}
+
+/// The config keys and values for saving a repository's AI override. An empty override removes
+/// the whole `[repo."<key>".ai]` table; otherwise every set field is written and every unset one
+/// is cleared (null), so one save reflects exactly what was sent.
+fn repo_ai_pairs(key: &str, ai: &nit_app::conf::settings::RepoAi) -> Vec<(String, Value)> {
+    use serde_json::to_value;
+    if ai.is_empty() {
+        return vec![(repo_key(key, &[]), Value::Null)];
+    }
+    let mut pairs = Vec::new();
+    let mut add = |leaf: &[&str], value: Value| pairs.push((repo_key(key, leaf), value));
+    add(&["reviewer"], to_value(ai.reviewer).unwrap_or_default());
+    if let Some(claude) = &ai.claude {
+        add(
+            &["claude", "sign-in"],
+            to_value(claude.sign_in).unwrap_or_default(),
+        );
+        add(
+            &["claude", "model"],
+            to_value(&claude.model).unwrap_or_default(),
+        );
+        add(
+            &["claude", "effort"],
+            to_value(claude.effort).unwrap_or_default(),
+        );
+    }
+    if let Some(codex) = &ai.codex {
+        add(
+            &["codex", "sign-in"],
+            to_value(codex.sign_in).unwrap_or_default(),
+        );
+        add(
+            &["codex", "model"],
+            to_value(&codex.model).unwrap_or_default(),
+        );
+        add(
+            &["codex", "effort"],
+            to_value(codex.effort).unwrap_or_default(),
+        );
+    }
+    if let Some(nit) = &ai.nit {
+        add(
+            &["nit", "provider"],
+            to_value(nit.provider).unwrap_or_default(),
+        );
+        add(&["nit", "model"], to_value(&nit.model).unwrap_or_default());
+        add(&["nit", "url"], to_value(&nit.url).unwrap_or_default());
+        add(&["nit", "effort"], to_value(nit.effort).unwrap_or_default());
+    }
+    if let Some(acp) = &ai.acp {
+        add(&["acp", "agent"], to_value(&acp.agent).unwrap_or_default());
+        add(
+            &["acp", "command"],
+            to_value(&acp.command).unwrap_or_default(),
+        );
+        add(&["acp", "model"], to_value(&acp.model).unwrap_or_default());
+        add(
+            &["acp", "effort"],
+            to_value(&acp.effort).unwrap_or_default(),
+        );
+    }
+    pairs
+}
+
+/// The dotted config key for a leaf of `[repo."<key>".ai]`.
+fn repo_key(key: &str, leaf: &[&str]) -> String {
+    let mut path = vec!["repo".to_owned(), key.to_owned(), "ai".to_owned()];
+    path.extend(leaf.iter().map(|s| (*s).to_owned()));
+    conf::schema::dotted(&path)
+}
+
+/// The open review's repository and its effective AI choice (`GET /api/settings/repo`), for
+/// Settings → AI to say what this review runs on.
+pub async fn repo_now(State(s): State<Shared>) -> ApiResult {
+    let origin = s.origin.clone();
+    let organization = origin
+        .as_deref()
+        .and_then(|o| o.rsplit_once('/').map(|(org, _)| org.to_owned()));
+    let effective = nit_ai::jobs::decided_for(Some(&s.repo_scope())).await;
+    ok(RepoAiNow {
+        repo: s.repo.clone(),
+        origin,
+        organization,
+        folder: Some(s.main_root.display().to_string()),
+        effective,
+    })
+}
+
+/// One review's repository and its effective AI (`/api/settings/repo`).
+#[derive(Debug, serde::Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct RepoAiNow {
+    pub repo: String,
+    pub origin: Option<String>,
+    pub organization: Option<String>,
+    pub folder: Option<String>,
+    pub effective: nit_app::types::AiRuns,
 }
 
 /// The GitHub account nit uses at the scope's host; null with no host (a repository with no

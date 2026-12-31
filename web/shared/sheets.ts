@@ -74,6 +74,6 @@ export const atPlugin = (name: string) => ({ ...atSettings("plugins"), settingsD
 /** Opens Settings at Plugins, with a plugin's drawer open. */
 export const openPluginSettings = (name: string) => setState(atPlugin(name));
 
-/** Opens Settings at Language servers, with a language's drawer open; the list alone for none. */
+/** Opens Settings at Languages, with a language's drawer open; the list alone for none. */
 export const openLanguageServers = (language: string | null) =>
-  setState({ settingsOpen: true, settingsPage: "language-servers", settingsDrawer: language });
+  setState({ settingsOpen: true, settingsPage: "languages", settingsDrawer: language });

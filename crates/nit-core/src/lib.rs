@@ -2,6 +2,7 @@
 //! the tree: nothing here is cached and no syntax node leaves this crate.
 
 mod aliases;
+mod catalog;
 mod cols;
 mod diff_lang;
 mod entries;
@@ -20,6 +21,7 @@ mod tokens;
 mod treediff;
 mod wand;
 
+pub use catalog::{reads, Reads, Unserved, UNSERVED};
 pub use diff_lang::{diff_language, diff_syntax, DiffLang, DiffSyntax};
 pub use entries::{merge_entries, Entries, Format};
 pub use facts::{clear as clear_facts, keep as keep_facts, Kept as KeptFacts, Written};

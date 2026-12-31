@@ -310,6 +310,22 @@ impl Lsp {
         }
     }
 
+    /// Why it waits for the reviewer to turn it on, rather than starting on its own (a language's
+    /// default, an agent's question): what it runs beyond reading files, or that its program is
+    /// the checkout's own. `None` when nothing of the branch's runs.
+    pub async fn held_back(&self) -> Option<String> {
+        if let Some(caution) = self.adapter.caution() {
+            return Some(caution.to_owned());
+        }
+        let program = find(&self.adapter, &self.root).await?.program;
+        let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_owned());
+        let inside = real(&program)
+            .strip_prefix(real(&self.root))
+            .ok()?
+            .to_path_buf();
+        Some(format!("It runs {} from this checkout.", inside.display()))
+    }
+
     fn inside(&self, program: &Path) -> bool {
         std::fs::canonicalize(program)
             .unwrap_or_else(|_| program.to_owned())

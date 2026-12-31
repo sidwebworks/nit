@@ -6,18 +6,18 @@ test("a link into Settings opens at its page alone, and a page you pick starts a
   page,
 }) => {
   await shop.open({ "a.ts": "a\n" }, { "a.ts": "b\n" });
-  await page.goto(`${nit.url}/settings?page=language-servers`);
+  await page.goto(`${nit.url}/settings?page=languages`);
   const heading = (name: string) => page.getByRole("heading", { level: 2, name });
   const listed = (name: string) => page.getByRole("button", { name, exact: true });
   const main = page.getByRole("main").last();
 
-  await expect(heading("Language servers")).toBeVisible();
-  await expect(listed("Language servers")).toHaveAttribute("aria-current", "page");
+  await expect(heading("Languages")).toBeVisible();
+  await expect(listed("Languages")).toHaveAttribute("aria-current", "page");
   await expect(heading("Appearance")).toHaveCount(0);
 
   await listed("Diff").click();
   await expect(heading("Diff")).toBeVisible();
-  await expect(heading("Language servers")).toHaveCount(0);
+  await expect(heading("Languages")).toHaveCount(0);
   await expect(listed("Diff")).toHaveAttribute("aria-current", "page");
 
   await heading("Diff").hover();
@@ -30,6 +30,32 @@ test("a link into Settings opens at its page alone, and a page you pick starts a
   // A search reaches every page.
   await page.getByRole("textbox", { name: "Search settings" }).fill("minimap");
   await expect(heading("Diff")).toBeVisible();
+});
+
+test("an old Language servers link opens Languages", async ({ shop, nit, page }) => {
+  await shop.open({ "a.ts": "a\n" }, { "a.ts": "b\n" });
+  await page.goto(`${nit.url}/settings?page=language-servers`);
+  await expect(page.getByRole("heading", { level: 2, name: "Languages" })).toBeVisible();
+});
+
+test("Languages filters its languages by how their server is doing", async ({ shop, nit, page }) => {
+  await shop.open({ "a.ts": "a\n" }, { "a.ts": "b\n" });
+  await page.goto(`${nit.url}/settings?page=languages`);
+  await expect(page.getByRole("heading", { level: 2, name: "Languages" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "TypeScript, JavaScript settings" })).toBeVisible();
+  const tiles = () => page.getByRole("button", { name: / settings$/ }).count();
+  const all = await tiles();
+  let sum = 0;
+  for (const state of ["Not installed", "Ready", "Off", "No server"]) {
+    await page.getByRole("button", { name: state, exact: true }).click();
+    sum += await tiles();
+  }
+  expect(sum).toBe(all);
+  // Every language nit reads is listed, a server or none: YAML has no server and is there.
+  await page.getByRole("button", { name: "No server", exact: true }).click();
+  await expect(page.getByRole("button", { name: "YAML settings" })).toBeVisible();
+  await page.getByRole("button", { name: "All", exact: true }).click();
+  expect(await tiles()).toBe(all);
 });
 
 test("old Connections and Security links open Plugins, Connections in the GitHub drawer", async ({

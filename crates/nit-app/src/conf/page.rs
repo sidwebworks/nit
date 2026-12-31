@@ -6,7 +6,7 @@ use serde_json::{json, Map, Value};
 
 use super::file::{ConfigFile, Loaded, Problem};
 use super::schema::{dotted, fixed_leaves, get_at, schema, schema_at, undotted};
-use super::settings::{Config, SignIn};
+use super::settings::{ClaudeEffort, CodexEffort, Config, RepoScope, SignIn};
 use crate::store::Store;
 use crate::term;
 use crate::types::{Auth, Prefs};
@@ -276,6 +276,100 @@ fn respell(field: &str, v: &Value, to_file: bool) -> Value {
 #[must_use]
 pub fn prefs_now() -> Prefs {
     prefs(&ConfigFile::shared().get().config)
+}
+
+/// The preferences for the repository `scope`, with the `[repo."…".ai]` override for it laid
+/// over the global `[ai]`.
+#[must_use]
+pub fn prefs_for(config: &Config, scope: Option<&RepoScope>) -> Prefs {
+    let mut p = prefs(config);
+    let Some(ai) = scope.and_then(|scope| config.ai_for(scope)) else {
+        return p;
+    };
+    if let Some(reviewer) = ai.reviewer {
+        p.reviewer = reviewer;
+    }
+    if let Some(claude) = &ai.claude {
+        if let Some(sign_in) = claude.sign_in {
+            p.auth = sign_in.into();
+        }
+        if let Some(model) = &claude.model {
+            p.model.clone_from(model);
+        }
+        if let Some(effort) = claude.effort {
+            claude_effort(effort).clone_into(&mut p.effort);
+        }
+    }
+    if let Some(codex) = &ai.codex {
+        if let Some(sign_in) = codex.sign_in {
+            p.codex_auth = sign_in.into();
+        }
+        if let Some(model) = &codex.model {
+            p.codex_model.clone_from(model);
+        }
+        if let Some(effort) = codex.effort {
+            codex_effort(effort).clone_into(&mut p.codex_effort);
+        }
+    }
+    if let Some(nit) = &ai.nit {
+        if let Some(provider) = nit.provider {
+            p.nit_provider = provider.into();
+        }
+        if let Some(model) = &nit.model {
+            p.nit_model.clone_from(model);
+        }
+        if let Some(url) = &nit.url {
+            p.nit_url.clone_from(url);
+        }
+        if let Some(effort) = nit.effort {
+            claude_effort(effort).clone_into(&mut p.nit_effort);
+        }
+    }
+    if let Some(acp) = &ai.acp {
+        if let Some(agent) = &acp.agent {
+            p.acp_agent.clone_from(agent);
+        }
+        if let Some(command) = &acp.command {
+            p.acp_command.clone_from(command);
+        }
+        if let Some(model) = &acp.model {
+            p.acp_model.clone_from(model);
+        }
+        if let Some(effort) = &acp.effort {
+            p.acp_effort.clone_from(effort);
+        }
+    }
+    p
+}
+
+/// A Claude effort as config.toml spells it, so `Prefs.effort`'s `"default"` and empty words
+/// are kept.
+fn claude_effort(effort: ClaudeEffort) -> &'static str {
+    match effort {
+        ClaudeEffort::Default => "default",
+        ClaudeEffort::Low => "low",
+        ClaudeEffort::Medium => "medium",
+        ClaudeEffort::High => "high",
+        ClaudeEffort::Xhigh => "xhigh",
+        ClaudeEffort::Max => "max",
+    }
+}
+
+/// A Codex effort as config.toml spells it.
+fn codex_effort(effort: CodexEffort) -> &'static str {
+    match effort {
+        CodexEffort::Default => "default",
+        CodexEffort::Low => "low",
+        CodexEffort::Medium => "medium",
+        CodexEffort::High => "high",
+        CodexEffort::Xhigh => "xhigh",
+    }
+}
+
+/// The preferences now, for the repository `scope`.
+#[must_use]
+pub fn prefs_now_for(scope: Option<&RepoScope>) -> Prefs {
+    prefs_for(&ConfigFile::shared().get().config, scope)
 }
 
 /// The page's `Prefs`, from the config.

@@ -36,6 +36,7 @@ import {
   Book,
   Code,
   GitCompare,
+  GitPullRequest,
   HalfMoon,
   InfoCircle,
   KeyCommand,
@@ -68,6 +69,7 @@ import { Commands } from "./pages/Commands";
 import { Diff } from "./pages/Diff";
 import { Mcp } from "./pages/Mcp";
 import { Notifications } from "./pages/Notifications";
+import { RepoDrawer, Repositories } from "./pages/Repositories";
 import { ReviewStyle } from "./pages/review-style/ReviewStyle";
 
 type PageEntry = { group?: string; title: string; icon: ReactNode; body: ReactNode };
@@ -83,7 +85,8 @@ const PAGES = Object.entries({
   ai: { group: "Tools", title: "AI", icon: <Sparks />, body: <Ai /> },
   "review-style": { group: "Tools", title: "Review Style", icon: <MagicWand />, body: <ReviewStyle /> },
   mcp: { group: "Tools", title: "MCP", icon: <PlugTypeA />, body: <Mcp /> },
-  "language-servers": { group: "Tools", title: "Language servers", icon: <Code />, body: <LanguageServers /> },
+  languages: { group: "Tools", title: "Languages", icon: <Code />, body: <LanguageServers /> },
+  repositories: { group: "Tools", title: "Repositories", icon: <GitPullRequest />, body: <Repositories /> },
   plugins: { group: "Tools", title: "Plugins", icon: <PuzzlePiece />, body: <Plugins /> },
   commands: { group: "Tools", title: "Commands", icon: <Terminal />, body: <Commands /> },
   about: { title: "About", icon: <InfoCircle />, body: <About /> },
@@ -481,7 +484,8 @@ export function SettingsDialog({
                   </div>
                 ) : null}
               </main>
-              <LanguageDrawer id={page === "language-servers" ? drawer : null} />
+              <LanguageDrawer id={page === "languages" ? drawer : null} />
+              <RepoDrawer id={page === "repositories" ? drawer : null} />
               <PluginDrawer name={page === "plugins" ? drawer : null} />
             </div>
           </div>
