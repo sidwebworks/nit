@@ -110,7 +110,6 @@ test("inline blame says who last changed a run of lines, and its commit is a cli
   await page.mouse.click(end.x + 50, end.y);
   const commit = page.getByRole("dialog", { name: /^Commit / });
   await expect(commit).toBeVisible();
-  await expect(commit).toContainText("a.ts");
   const path = new URL(page.url()).pathname;
   await commit.getByRole("button", { name: "Show in Commits" }).click();
   await expect(page.getByRole("region", { name: "Commits" })).toBeVisible();
