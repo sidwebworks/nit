@@ -56,6 +56,11 @@ export type CommandSettings = {
   editable: boolean;
   checkout: CommandSetting;
   editor: CommandSetting;
+  /**
+   * Said when the repository's own file can't be used for commands: a committed one, or both
+   * names at once.
+   */
+  repoNote: string | null;
 };
 
 /**

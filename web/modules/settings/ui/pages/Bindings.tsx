@@ -112,7 +112,9 @@ export function Bindings() {
         about={
           q.error ? (
             <span className="text-red">{q.error.message}</span>
-          ) : !s ? undefined : s.editable ? (
+          ) : !s ? undefined : s.repoNote ? (
+            <span className="text-orange">{s.repoNote}</span>
+          ) : s.editable ? (
             <>
               Saved to <Cmd>{s.file}</Cmd>
             </>

@@ -134,12 +134,16 @@ fn user_config() -> Result<toml::Table, String> {
 /// The commands as configured, for Settings: your config file, and each command in it.
 #[derive(Debug, serde::Serialize)]
 #[cfg_attr(any(test, feature = "testing"), derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
 pub struct CommandSettings {
     file: String,
     /// The file parses: nit edits it in place, so only one that doesn't can't be written.
     editable: bool,
     checkout: CommandSetting,
     editor: CommandSetting,
+    /// Said when the repository's own file can't be used for commands: a committed one, or both
+    /// names at once.
+    repo_note: Option<String>,
 }
 
 /// A command: the value in your config file, and the one in effect here with where it's from.
@@ -156,6 +160,10 @@ pub async fn command_settings(root: Option<&Path>) -> Value {
     let parsed = user_config().unwrap_or_default();
     let yours = parsed.get("commands").and_then(toml::Value::as_table);
     let mut effective = load_commands(root).await;
+    let repo_note = match root {
+        Some(root) => repo_note(root).await,
+        None => None,
+    };
     let mut one = |name: &str| CommandSetting {
         yours: (yours
             .and_then(|y| y.get(name))
@@ -168,6 +176,34 @@ pub async fn command_settings(root: Option<&Path>) -> Value {
         editable: user_config().is_ok(),
         checkout: one("checkout"),
         editor: one("editor"),
+        repo_note,
+    })
+}
+
+/// What Settings says about the repository's own file: both names at once, or a committed file
+/// whose `[commands]` nit ignores. `None` when the file is used, or there isn't one.
+async fn repo_note(root: &Path) -> Option<String> {
+    let Some(found) = project::find(root).await else {
+        if root.join(project::FILE).is_file() && root.join(project::ROOT_FILE).is_file() {
+            return Some(format!(
+                "both {} and {} exist here: remove one",
+                project::ROOT_FILE,
+                project::FILE
+            ));
+        }
+        return None;
+    };
+    if !crate::git::tracked(&found.root, found.name) {
+        return None;
+    }
+    let Ok(text) = std::fs::read_to_string(&found.path) else {
+        return None;
+    };
+    sets_commands(&text).then(|| {
+        format!(
+            "{} is committed, so its [commands] are ignored: only file categories may be committed",
+            found.name
+        )
     })
 }
 
