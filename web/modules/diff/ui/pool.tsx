@@ -29,7 +29,9 @@ import { DIFF_CSS } from "../code-view";
  */
 const POOL: WorkerPoolOptions = {
   workerFactory: () => new DiffWorker(),
-  poolSize: 2,
+  // One worker: only files too big for the main thread reach it, and one is drawn at a time, so
+  // a second worker would hold its own copy of the highlight engine and never be used.
+  poolSize: 1,
   // Highlights beats a worker round trip on anything this size; Shiki stays in the workers.
   ...(HIGHLIGHTER === "highlights" ? { mainThreadMaxCharacters: HIGHLIGHT_AT_ONCE } : {}),
 };

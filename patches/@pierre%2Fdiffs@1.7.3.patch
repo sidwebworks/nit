@@ -30,3 +30,70 @@ index 4113d221f0995872986c140decb363748e4d340b..67a6fc031cab90859a95a67d63c60168
    /** The file's name and path. */
    name: string;
    /** Previous file path, present only if file was renamed or moved. */
+diff --git a/dist/worker/WorkerPoolManager.js b/dist/worker/WorkerPoolManager.js
+index 097572bea57304cc389389ee355428919032588b..5519546e87df734f5e66e2fc67c6ebd1a90ee100 100644
+--- a/dist/worker/WorkerPoolManager.js
++++ b/dist/worker/WorkerPoolManager.js
+@@ -71,7 +71,8 @@
+ 		this.fileCache = new LRUMapPkg.LRUMap(options.totalASTLRUCacheSize ?? 100);
+ 		this.diffCache = new LRUMapPkg.LRUMap(options.totalASTLRUCacheSize ?? 100);
+ 		this.failedHighlightKeys = new LRUMapPkg.LRUMap(options.totalASTLRUCacheSize ?? 100);
+-		this.queueInitialization(langs);
++		// nit patch: the worker pool is created lazily, on the first file too big for the main thread.
++		// Spawning here makes every review pay a worker even when every file highlights in-page.
+ 	}
+ 	isWorkingPool() {
+ 		return !this.terminated && !this.shouldUseLocalFallback();
+@@ -626,6 +627,10 @@
+ 	highlightFileAST(instance, file) {
+ 		const cachedResult = this.getFileResultCache(file);
+ 		if (isFilePlainText(file) || cachedResult != null && areFileRenderOptionsEqual(cachedResult.options, this.getFileRenderOptions())) return;
++		if (this.shouldHighlightOnMainThread(file)) {
++			this.primeFileHighlightCache(file).catch(() => {});
++			return;
++		}
+ 		if (!this.hasMatchingFileInstanceTask(instance, file)) this.submitTask(instance, {
+ 			type: "file",
+ 			file
+@@ -675,7 +680,7 @@
+ 	getPlainFileAST(file, startingLine, totalLines, lines) {
+ 		const highlighter = getHighlighterIfLoaded({ theme: this.renderOptions.theme });
+ 		if (highlighter == null) {
+-			this.queueInitialization();
++			this.preloadLocalHighlighter(["text"]).catch(() => {});
+ 			return;
+ 		}
+ 		return renderFileWithHighlighter(file, highlighter, this.renderOptions, {
+@@ -688,6 +693,10 @@
+ 	highlightDiffAST(instance, diff) {
+ 		const cachedResult = this.getDiffResultCache(diff);
+ 		if (isDiffPlainText(diff) || cachedResult != null && areDiffRenderOptionsEqual(cachedResult.options, this.getDiffRenderOptions())) return;
++		if (this.shouldHighlightOnMainThread(diff)) {
++			this.primeDiffHighlightCache(diff).catch(() => {});
++			return;
++		}
+ 		if (!this.hasMatchingDiffInstanceTask(instance, diff)) this.submitTask(instance, {
+ 			type: "diff",
+ 			diff
+@@ -752,7 +761,7 @@
+ 	getPlainDiffAST(diff, startingLine, totalLines, expandedHunks, collapsedContextThreshold) {
+ 		const highlighter = getHighlighterIfLoaded({ theme: this.renderOptions.theme });
+ 		if (highlighter == null) {
+-			this.queueInitialization();
++			this.preloadLocalHighlighter(["text"]).catch(() => {});
+ 			return;
+ 		}
+ 		return renderDiffWithHighlighter(diff, highlighter, this.renderOptions, {
+diff --git a/dist/components/CodeView.js b/dist/components/CodeView.js
+index 8d99e213bf066b0e87ffd7322a57eda6a3bc6077..e8dcf20f2d3543128d3b0d7471bff5b190ac0bec 100644
+--- a/dist/components/CodeView.js
++++ b/dist/components/CodeView.js
+@@ -1820,7 +1820,7 @@
+ 	}
+ 	computeRenderRangeAndEmit = (timestamp = performance.now()) => {
+ 		if (typeof process !== "undefined" && process.env.NODE_ENV === "development" && CodeView.__STOP || this.container == null) return;
+-		this.workerManager?.initializeIfNeeded();
++		// nit patch: worker pool initializes lazily on the first file too big for the main thread.
+ 		if (!this.isSharedHighlighterReady()) return;
+ 		if (!this.hasLayout()) {
+ 			if (this.rootHasBox === true) {

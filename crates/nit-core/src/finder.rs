@@ -405,7 +405,11 @@ impl Finder {
             FilePickerOptions {
                 base_path: self.root.to_string_lossy().into_owned(),
                 enable_mmap_cache: false,
-                enable_content_indexing: true,
+                // The bigram content index costs ~100 MB on a large repository and fff builds it
+                // eagerly, before any grep happens. Off, the review holds only the file list; grep
+                // still works, scanning files directly within its time budget and mmap cache. Do not
+                // turn this on without making fff build it lazily on the first grep.
+                enable_content_indexing: false,
                 cache_budget: Some(ContentCacheBudget {
                     max_files: FFF_CACHE_FILES,
                     max_bytes: FFF_CACHE_BYTES,
@@ -427,8 +431,8 @@ impl Finder {
         Ok(finder)
     }
 
-    /// Waits until the files are listed and their contents indexed; false if that is still
-    /// going after `timeout`. A search before then can miss files.
+    /// Waits until the files are listed; false if the scan is still going after `timeout`.
+    /// A search before then can miss files.
     #[must_use]
     pub fn wait_until_ready(&self, timeout: Duration) -> bool {
         self.picker.wait_for_indexing_complete(timeout)
