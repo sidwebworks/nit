@@ -94,7 +94,7 @@ function Connect({ listening, left, onSetup }: { listening: boolean; left: numbe
             onClick={onSetup}
             className="mt-2.5 text-caption text-ink-3 underline-offset-2 hover:text-ink hover:underline"
           >
-            Set up nit's tools in your agent
+            Connect using MCP
           </button>
         </>
       )}
