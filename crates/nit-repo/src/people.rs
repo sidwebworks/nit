@@ -1206,8 +1206,23 @@ mod tests {
         std::fs::write(d.join(path), text).unwrap();
         git(d, &["add", "."]);
         let author = format!("{} <{}>", who.0, who.1);
-        git(d, &["commit", "-q", "--author", &author, "-m", path]);
+        // One fixed clock for every commit: "latest first" then never depends on whether two commits
+        // happened to land in the same wall-clock second. Equal times make the files tie and sort by
+        // path, so the ordering is the same on a slow machine and a fast one.
+        let out = std::process::Command::new("git")
+            .args(["-c", "commit.gpgsign=false", "-c", "user.name=t", "-c", "user.email=t@t"])
+            .env("GIT_AUTHOR_DATE", FIXED_COMMIT_TIME)
+            .env("GIT_COMMITTER_DATE", FIXED_COMMIT_TIME)
+            .args(["commit", "-q", "--author", &author, "-m", path])
+            .current_dir(d)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     }
+
+    /// Recent enough that the test's "in milliseconds" floor still holds, and the same for every
+    /// commit `commit_as` writes.
+    const FIXED_COMMIT_TIME: &str = "2025-01-01T00:00:00 +0000";
 
     const ADA: (&str, &str) = ("Ada", "ada@acme.io");
     const BOB: (&str, &str) = ("Bob", "1234+bob@users.noreply.github.com");
