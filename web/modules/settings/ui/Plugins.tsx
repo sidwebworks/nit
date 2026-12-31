@@ -22,6 +22,7 @@ import { useService } from "~/shared/state/service";
 import { getState, setState } from "~/shared/state/state";
 import { Button, buttonLook } from "~/ui/Button";
 import { EmptyLine } from "~/ui/EmptyState";
+import { Field } from "~/ui/Field";
 import {
   AppWindow,
   Page as FileIcon,
@@ -36,7 +37,7 @@ import { Kbd, Tooltip } from "~/ui/Tooltip";
 import { useWork } from "~/ui/use-work";
 import { SETTINGS } from "../settings-defs";
 import { CheckAgain, Unread } from "./controls/CheckAgain";
-import { Card, Find, Page, Pending, Section, useSettingsRepo } from "./controls/layout";
+import { Card, Find, Page, Pending, Row, Section, useSettingsRepo } from "./controls/layout";
 import { SavedSwitch, Setting } from "./controls/Setting";
 import { ABOVE, AddTile, type Health, HealthLine, TILE, TILE_OPEN, TileGrid } from "./controls/tiles";
 import { GitHubSettings } from "./pages/Connections";
@@ -483,6 +484,7 @@ function PluginBody({ plugin }: { plugin: PluginInfo }) {
         </div>
       </div>
       <Notice plugin={plugin} />
+      <PluginOptions plugin={plugin} />
       {scanner && !scanner.installed ? <Install scanner={scanner} /> : null}
       {plugin.name === "github" ? (
         <>
@@ -525,6 +527,78 @@ function PluginBody({ plugin }: { plugin: PluginInfo }) {
         </Section>
       )}
     </>
+  );
+}
+
+/**
+ * A plugin's own options (`nit.options { key = value }`), editable when it is yours. Bundled
+ * plugins' options drive what nit holds itself (a sign-in, a scanner), so they aren't offered.
+ */
+function PluginOptions({ plugin }: { plugin: PluginInfo }) {
+  if (plugin.core) return null;
+  const keys = Object.keys(plugin.options);
+  if (!keys.length) return null;
+  return (
+    <Section title="Options" about="Over the plugin's own defaults; saved in config.toml.">
+      <div data-row>
+        {keys.map((name) => (
+          <OptionRow key={name} plugin={plugin} name={name} saved={plugin.values[name]} />
+        ))}
+      </div>
+    </Section>
+  );
+}
+
+/** One option: edited as its default's type (a string, a number, or on/off). */
+function OptionRow({ plugin, name, saved }: { plugin: PluginInfo; name: string; saved: unknown }) {
+  const reread = useReread();
+  const def = plugin.options[name];
+  const key = `plugins.${plugin.name}.options.${name}`;
+  const value = saved ?? def;
+  const save = (next: unknown) => api.setConfig(key, next).then(reread);
+  if (typeof def === "boolean") return <SavedSwitch label={name} on={value === true} save={(on) => save(on)} />;
+  if (typeof def === "number")
+    return (
+      <OptionLine name={name} def={def}>
+        <Field
+          type="text"
+          inputMode="numeric"
+          defaultValue={String(value)}
+          aria-label={`${plugin.label} ${name}`}
+          onBlur={(e) => {
+            const n = Number(e.currentTarget.value.trim());
+            if (Number.isFinite(n) && n !== value) void save(n);
+          }}
+        />
+      </OptionLine>
+    );
+  if (typeof def === "string")
+    return (
+      <OptionLine name={name} def={def}>
+        <Field
+          defaultValue={String(value)}
+          aria-label={`${plugin.label} ${name}`}
+          onBlur={(e) => {
+            const text = e.currentTarget.value;
+            if (text !== String(value)) void save(text);
+          }}
+        />
+      </OptionLine>
+    );
+  // A table default isn't edited here.
+  return (
+    <OptionLine name={name} def={def}>
+      <span className="text-caption text-ink-3">Not editable here</span>
+    </OptionLine>
+  );
+}
+
+function OptionLine({ name, def, children }: { name: string; def: unknown; children: ReactNode }) {
+  const find = `plugins option ${name}`;
+  return (
+    <Row label={name} doc={`Default ${JSON.stringify(def)}`} find={find}>
+      {children}
+    </Row>
   );
 }
 

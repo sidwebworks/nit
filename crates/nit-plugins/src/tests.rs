@@ -1695,6 +1695,42 @@ async fn a_registered_plugin_runs_the_command_it_is_asked_for() {
     );
 }
 
+#[test]
+fn a_plugin_lists_its_options_defaults_for_settings() {
+    let f = fixture();
+    write(
+        &f.root,
+        "opts/plugin.lua",
+        r#"
+        local nit = require("nit")
+        nit.plugin { name = "opts" }
+        nit.options { token = "", n = 7, on = true }
+        nit.command("run", function() end)
+        "#,
+    );
+    let opts = f
+        .plugins
+        .list()
+        .into_iter()
+        .find(|p| p.name == "opts")
+        .unwrap();
+    assert_eq!(
+        opts.options,
+        std::collections::BTreeMap::from([
+            ("n".into(), serde_json::json!(7)),
+            ("on".into(), serde_json::json!(true)),
+            ("token".into(), serde_json::json!("")),
+        ])
+    );
+    let demo = f
+        .plugins
+        .list()
+        .into_iter()
+        .find(|p| p.name == "demo")
+        .unwrap();
+    assert_eq!(demo.options, std::collections::BTreeMap::new());
+}
+
 #[tokio::test]
 async fn a_plugin_checks_changed_files_with_host_search_and_reports_findings() {
     let dir = tempfile::tempdir().unwrap();

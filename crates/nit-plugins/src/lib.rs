@@ -25,7 +25,7 @@ pub fn valid_name(name: &str) -> bool {
 use nit_app::types::{now_ms, PluginFault, PluginFaultKind, PluginRun, PluginRunState};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -81,6 +81,13 @@ pub struct PluginInfo {
     /// Commands left out of its spec, and why.
     pub problems: Vec<String>,
     pub commands: Vec<Command>,
+    /// The defaults each `nit.options { key = value }` declares, for editing in Settings.
+    #[cfg_attr(feature = "testing", ts(type = "Record<string, unknown>"))]
+    pub options: BTreeMap<String, serde_json::Value>,
+    /// The values saved for its options in config.toml ([plugins.<name>.options]), filled by the
+    /// server; defaults stay in `options`.
+    #[cfg_attr(feature = "testing", ts(type = "Record<string, unknown>"))]
+    pub values: BTreeMap<String, serde_json::Value>,
     /// What the plugin adds: commands, checks, forges or scanners.
     pub kinds: Vec<PluginKind>,
     /// Bundled with nit: it has no folder, and its scanner is turned on and off under Security.
@@ -378,6 +385,8 @@ impl Plugins {
                     off_at,
                     problems: spec.map_or_default(|s| s.problems.clone()),
                     commands: spec.map_or_default(|s| s.commands.clone()),
+                    options: spec.map_or_default(|s| s.options.clone()),
+                    values: BTreeMap::new(),
                     kinds: kinds_of(spec),
                     core: false,
                 })
@@ -412,6 +421,8 @@ impl Plugins {
                     off_at,
                     problems: spec.problems.clone(),
                     commands: spec.commands.clone(),
+                    options: spec.options.clone(),
+                    values: BTreeMap::new(),
                     kinds: kinds_of(Some(spec)),
                     core: true,
                 })

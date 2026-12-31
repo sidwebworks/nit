@@ -2,6 +2,7 @@
 //! VM that can only register contributions, so listing plugins never runs their code's effects.
 
 use mlua::{Error, Lua, LuaOptions, StdLib, Table, Value, VmState};
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -22,7 +23,7 @@ pub(crate) enum Style {
 }
 
 /// What nit knows of a plugin before it executes any callback.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Spec {
     /// Its folder's name, which the plugin repeats.
     pub name: String,
@@ -37,6 +38,8 @@ pub struct Spec {
     pub scanners: Vec<Scanner>,
     /// Capabilities the plugin asked for (`process`), needed by host functions that reach out.
     pub permissions: Vec<String>,
+    /// The defaults each `nit.options { key = value }` declares, for editing in Settings.
+    pub options: BTreeMap<String, serde_json::Value>,
     /// Which declaration style read it.
     pub(crate) style: Style,
     /// What's wrong but doesn't stop it: a misspelt field, a command left out.
@@ -231,6 +234,70 @@ pub(crate) fn plain_name(name: &str) -> bool {
     !name.is_empty() && !name.starts_with('.') && !name.contains(['/', '\\'])
 }
 
+/// The defaults a plugin declares with `nit.options { key = value }`, read from the registry the
+/// metadata VM filled. Keys must be text; a default is text, a number, a boolean or a table.
+fn option_defaults(registry: &Table) -> mlua::Result<BTreeMap<String, serde_json::Value>> {
+    let mut out = BTreeMap::new();
+    let Some(defaults) = registry.get::<Option<Table>>("options")? else {
+        return Ok(out);
+    };
+    for pair in defaults.pairs::<Value, Value>() {
+        let (key, value) = pair?;
+        let Value::String(key) = key else {
+            continue;
+        };
+        out.insert(key.to_string_lossy(), option_to_json(&value));
+    }
+    Ok(out)
+}
+
+/// A Lua value a default may be, as JSON.
+fn option_to_json(value: &Value) -> serde_json::Value {
+    match value {
+        Value::Boolean(b) => serde_json::Value::Bool(*b),
+        Value::Integer(i) => serde_json::Value::Number((*i).into()),
+        Value::Number(n) => serde_json::Number::from_f64(*n)
+            .map_or(serde_json::Value::Null, serde_json::Value::Number),
+        Value::String(s) => serde_json::Value::String(s.to_string_lossy()),
+        Value::Table(t) => option_table_to_json(t),
+        // `nil`, and anything a default can't be (a function, a thread): no value.
+        _ => serde_json::Value::Null,
+    }
+}
+
+/// A Lua table as JSON: a list when its keys are 1..n, else an object with text or number keys.
+fn option_table_to_json(t: &Table) -> serde_json::Value {
+    let pairs: Vec<(Value, Value)> = t.pairs::<Value, Value>().flatten().collect();
+    let len = t.raw_len();
+    let is_array = !pairs.is_empty()
+        && pairs.len() == len
+        && pairs.iter().all(|(key, _)| {
+            matches!(key, Value::Integer(i) if *i >= 1 && usize::try_from(*i).is_ok_and(|i| i <= len))
+        });
+    if is_array {
+        let mut out = vec![serde_json::Value::Null; len];
+        for (key, value) in pairs {
+            let Value::Integer(i) = key else { continue };
+            if let Ok(i) = usize::try_from(i) {
+                if i >= 1 && i <= out.len() {
+                    out[i - 1] = option_to_json(&value);
+                }
+            }
+        }
+        return serde_json::Value::Array(out);
+    }
+    let mut map = serde_json::Map::new();
+    for (key, value) in pairs {
+        let key = match key {
+            Value::String(s) => s.to_string_lossy(),
+            Value::Integer(i) => i.to_string(),
+            _ => continue,
+        };
+        map.insert(key, option_to_json(&value));
+    }
+    serde_json::Value::Object(map)
+}
+
 fn parse(source: &str, expected: Option<&str>, at: &str) -> Result<Spec, String> {
     let lua = Lua::new_with(
         StdLib::STRING | StdLib::TABLE | StdLib::MATH | StdLib::UTF8 | StdLib::BIT,
@@ -412,6 +479,7 @@ fn gather(t: &Table, name: &str, source: &str) -> mlua::Result<Spec> {
         forges: vec![],
         scanners,
         permissions,
+        options: BTreeMap::new(),
         style: Style::Legacy,
         problems,
     })
@@ -522,6 +590,7 @@ fn parse_registered(
         }
     }
     let permissions = permitted(&meta, &mut problems).map_err(|e| first_line(&e.to_string()))?;
+    let options = option_defaults(registry).map_err(|e| first_line(&e.to_string()))?;
     let mut seen = std::collections::HashSet::new();
     commands.retain(|c| {
         let first = seen.insert(c.id.clone());
@@ -548,6 +617,7 @@ fn parse_registered(
         forges,
         scanners,
         permissions,
+        options,
         style: Style::Registered,
         problems,
     })

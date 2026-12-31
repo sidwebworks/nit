@@ -14,6 +14,7 @@ use serde_json::json;
 
 use super::api::{fail, ok, ApiError, ApiResult};
 use super::state::Shared;
+use nit_app::conf::file::ConfigFile;
 use nit_app::term;
 use nit_app::types::{LiveEvent, PluginRun};
 use nit_plugins::Publish;
@@ -45,6 +46,20 @@ async fn list(State(s): State<Shared>) -> ApiResult {
     })
     .await
     .map_err(|e| fail(500, e.to_string()))?;
+    // The values saved for each of your plugins' options, for the editor to show.
+    let config = ConfigFile::shared().get().config.clone();
+    let mut list = list;
+    for plugin in list.iter_mut().filter(|p| !p.core) {
+        plugin.values = config
+            .plugins
+            .get(&plugin.name)
+            .map_or_else(Default::default, |p| {
+                p.options
+                    .iter()
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect()
+            });
+    }
     ok(PluginList { plugins: list })
 }
 
@@ -334,6 +349,7 @@ pub(crate) fn use_own(e: &nit_plugins::ForgeError) -> bool {
 mod tests {
     use super::*;
     use nit_plugins::{Command, PluginInfo, PluginState, When};
+    use std::collections::BTreeMap;
 
     #[test]
     fn a_forge_failure_is_the_problem_its_kind_says() {
@@ -427,6 +443,8 @@ mod tests {
                 keys: vec!["g l".into()],
                 when: When::Review,
             }],
+            options: BTreeMap::default(),
+            values: BTreeMap::default(),
             kinds: vec![nit_plugins::PluginKind::Command],
             core: false,
         };
@@ -439,6 +457,8 @@ mod tests {
                 "state": "off", "error": "Linear failed 3 times in a minute, so nit turned it off.",
                 "offAt": 1_700_000_000_000_i64, "problems": [],
                 "commands": [{"id": "linear.open", "title": "Open the issue", "keys": ["g l"], "when": "review"}],
+                "options": {},
+                "values": {},
                 "kinds": ["command"],
                 "core": false,
             }]})
