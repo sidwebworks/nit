@@ -328,6 +328,12 @@ export const SettingsRepoContext = createContext<SettingsRepo>({ review: pageRev
 
 export const useSettingsRepo = () => use(SettingsRepoContext);
 
+/** The name of the repository Settings shows; in a review, with nothing to choose, "This repository". */
+export function useRepoName() {
+  const { review, choices } = useSettingsRepo();
+  return choices.find((c) => c.value === review)?.label ?? "This repository";
+}
+
 /** Which repository a section is for, beside it: only on the Settings page, where there's a choice. */
 export function RepoPicker() {
   const { review, choices, choose } = useSettingsRepo();

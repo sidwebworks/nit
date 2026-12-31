@@ -7,6 +7,7 @@ import { reasonOf } from "~/shared/server/answers";
 import type { IntelProvider, Language, Linter, YourServer } from "~/shared/server/nit";
 import { useService } from "~/shared/state/service";
 import { Button, IconButton } from "~/ui/Button";
+import { Switch } from "~/ui/Field";
 import { Check, EditPencil, Plus, Trash, Undo, Xmark } from "~/ui/icons";
 import { SidePanel, SidePanelBody } from "~/ui/SidePanel";
 import { useConfirm, useWork } from "~/ui/use-work";
@@ -21,8 +22,7 @@ import {
   type ServerChoice,
 } from "../language-servers-service";
 import { Unread } from "./controls/CheckAgain";
-import { Segmented } from "./controls/fields";
-import { Pending, Row, Section, useSettingsRepo } from "./controls/layout";
+import { Card, Pending, Row, Section, useRepoName, useSettingsRepo } from "./controls/layout";
 import { AddTile } from "./controls/tiles";
 import {
   chosenName,
@@ -155,66 +155,74 @@ function LanguageBody({ id }: { id: string }) {
 }
 
 /**
- * Where the language's server starts: in every repository, unless one turns it off (nit's
- * languages only); and this repository's own choice over that.
+ * Where the language's server starts: in every repository (nit's languages only), and this
+ * repository's own choice over that. A server with a caution never starts on its own, so a switch
+ * for every repository would do nothing: it is there only to turn off one config.toml has on.
  */
 function StartsSection({ language, review, read }: { language: Language; review: string | null; read: ReadProviders }) {
   const server = language.answering;
   const caution = server?.caution ?? null;
-  const isNever = caution !== null && !language.starts.everywhere;
+  const hasDefault = language.kind === "nit" && (caution === null || language.starts.everywhere);
   return (
-    <Section title="Starts in" about="Where nit starts the server when a question needs it">
-      {language.kind === "nit" ? (
-        <Row
-          label="Every repository"
-          doc={
-            isNever
-              ? `Only where you turn it on: ${caution}`
-              : "Unless a repository turns it off. Where it would run the branch's own code, only once you turn it on there."
-          }
-        >
-          <EverywhereSwitch language={language} caution={caution} />
-        </Row>
-      ) : null}
-      {review && server ? <HereRow language={language} server={server} review={review} read={read} /> : null}
+    <Section
+      title="Where it starts"
+      about={
+        caution === null
+          ? "nit starts it when a question needs it"
+          : "It may run the branch's own code, so you turn it on in each repository"
+      }
+    >
+      <Card>
+        {hasDefault ? (
+          <Row
+            label="Every repository"
+            doc={
+              caution === null
+                ? "Starts in each one that doesn't turn it off."
+                : "Does nothing for this server: each repository turns it on itself."
+            }
+          >
+            <EverywhereSwitch language={language} caution={caution} />
+          </Row>
+        ) : null}
+        {review && server ? (
+          <HereRow language={language} server={server} review={review} read={read} hasDefault={hasDefault} />
+        ) : null}
+      </Card>
     </Section>
   );
 }
 
-/** This repository's choice of the server over the default: the default, on, or off. */
+/**
+ * This repository's switch for the server. Until it is flipped it follows every repository's;
+ * flipped, it is this repository's own, and the row's reset has it follow again.
+ */
 function HereRow({
   language,
   server,
   review,
   read,
+  hasDefault,
 }: {
   language: Language;
   server: IntelProvider;
   review: string;
   read: ReadProviders;
+  /** Every repository has a switch above it, so there is something to follow. */
+  hasDefault: boolean;
 }) {
-  const { flip, isSwitching } = useServerSwitch(server, read, review);
-  const value = language.starts.here === null ? "default" : language.starts.here ? "on" : "off";
-  const fallback = language.kind === "nit" && language.starts.everywhere ? "On" : "Off";
-  const doc = language.starts.held
-    ? `Not started here on its own: ${language.starts.held}`
-    : language.starts.here === null
-      ? `As every repository: ${fallback.toLowerCase()}.`
-      : "Its own choice, over every repository's.";
+  const { isOn, flip } = useServerSwitch(server, read, review);
+  const { here, held } = language.starts;
+  const followed = held ? `${held} Turn it on to start it here.` : "Same as every repository.";
+  const own = `${here ? "On" : "Off"} here, whatever every repository is set to.`;
   return (
-    <Row label="This repository" doc={doc}>
-      <Segmented
-        label={`${nameOf(language)} server in this repository`}
-        value={value}
-        options={[
-          { value: "default", label: `Default (${fallback})` },
-          { value: "on", label: "On" },
-          { value: "off", label: "Off" },
-        ]}
-        onChange={(v) => {
-          if (!isSwitching) flip(v === "default" ? null : v === "on");
-        }}
-      />
+    <Row
+      label={useRepoName()}
+      doc={server.caution ?? (here === null ? followed : own)}
+      changed={hasDefault && here !== null}
+      onReset={() => flip(null)}
+    >
+      <Switch on={isOn} onChange={flip} label={`${nameOf(language)} server in this repository`} />
     </Row>
   );
 }
@@ -347,7 +355,7 @@ function ServerSection({
   );
 }
 
-/** The server answering for the language now: how it is doing, and its install. Starts in turns it on or off. */
+/** The server answering for the language now: how it is doing, and its install. Where it starts turns it on or off. */
 function AnsweringTile({
   language,
   yours,

@@ -21,7 +21,7 @@ import { useWork } from "~/ui/use-work";
 import { ILanguageServersService, newForm } from "../language-servers-service";
 import { Unread } from "./controls/CheckAgain";
 import { Segmented } from "./controls/fields";
-import { About, Find, Page, Pending, Section, useSettingsRepo } from "./controls/layout";
+import { About, Find, Page, Pending, Section, useRepoName, useSettingsRepo } from "./controls/layout";
 import { ABOVE, type Health, HealthLine, TILE, TILE_OPEN } from "./controls/tiles";
 import { ServerForm } from "./ServerForm";
 
@@ -120,9 +120,10 @@ const EVERY = "every";
 /** Every repository, or one of them: what the page's switches change. */
 function ScopePicker({ scope, onScope }: { scope: Scope; onScope: (scope: Scope) => void }) {
   const { review, choices, choose } = useSettingsRepo();
+  const label = useRepoName();
   if (!review) return null;
   // The one shown first after every repository, then the others.
-  const current = choices.find((c) => c.value === review) ?? { value: review, label: "This repository" };
+  const current = { value: review, label };
   const repos = [current, ...(choose ? choices.filter((c) => c.value !== review) : [])];
   return (
     <Select

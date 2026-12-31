@@ -139,18 +139,61 @@ test("a language's server starts in every repository, and one repository turns i
     await expect(everywhere).toBeChecked();
     await expect.poll(written).toContain("[languages.go]\non = true");
 
-    const here = (name: string) => drawer.getByRole("button", { name, exact: true });
-    await expect(here("Default (On)")).toHaveAttribute("aria-pressed", "true");
-    await here("Off").click();
-    await expect(here("Off")).toHaveAttribute("aria-pressed", "true");
+    // The repository follows it, until its own switch says otherwise; reset, it follows again.
+    const here = drawer.getByRole("switch", { name: "Go server in this repository" });
+    const reset = drawer.getByRole("button", { name: "Reset to default" });
+    await expect(here).toBeChecked();
+    await expect(reset).toBeHidden();
+    await here.click();
+    await expect(here).not.toBeChecked();
     await expect.poll(written).toContain('language-servers-off = ["go"]');
-    await here("Default (On)").click();
-    await expect(here("Default (On)")).toHaveAttribute("aria-pressed", "true");
+    await reset.click();
+    await expect(here).toBeChecked();
+    await expect(reset).toBeHidden();
     await expect.poll(written).not.toContain("language-servers-off");
 
     await everywhere.click();
     await expect(everywhere).not.toBeChecked();
     await expect.poll(written).not.toContain("[languages.go]");
+  } finally {
+    // The nit is shared by the worker's tests.
+    writeFileSync(config, before);
+  }
+});
+
+test("a server that runs the branch's code has only the repository's switch, and one for every repository only to turn off", async ({
+  shop,
+  nit,
+  page,
+}) => {
+  const config = join(nit.configDir, "config.toml");
+  const before = readFileSync(config, "utf8");
+  const written = () => readFileSync(config, "utf8");
+  await shop.open({ "b.cs": "class B {}\n" }, { "b.cs": "class B { int x; }\n" });
+  const drawer = page.getByRole("dialog", { name: "C#" });
+  const everywhere = drawer.getByRole("switch", { name: "C# server in every repository" });
+  const here = drawer.getByRole("switch", { name: "C# server in this repository" });
+  const open = async () => {
+    await page.goto(`${nit.url}/settings?page=languages`);
+    await page.getByRole("button", { name: "C# settings" }).click();
+  };
+  try {
+    await open();
+    await expect(here).not.toBeChecked();
+    await expect(everywhere).toHaveCount(0);
+    await expect(drawer.getByText("which can run this branch's build targets")).toBeVisible();
+    await here.click();
+    await expect(here).toBeChecked();
+    await expect.poll(written).toContain('language-servers = ["csharp"]');
+
+    // On everywhere in config.toml, it still waits here, and the switch is there to turn that off.
+    writeFileSync(config, `${before}\n[languages.csharp]\non = true\n`);
+    await open();
+    await expect(everywhere).toBeChecked();
+    await expect(here).not.toBeChecked();
+    await everywhere.click();
+    await expect(everywhere).toHaveCount(0);
+    await expect.poll(written).not.toContain("[languages.csharp]");
   } finally {
     // The nit is shared by the worker's tests.
     writeFileSync(config, before);

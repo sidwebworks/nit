@@ -29,9 +29,9 @@ A server is off until you turn it on. With **For: Every repository** picked at t
 on = true
 ```
 
-A server that would run the branch's own code (rust-analyzer runs build scripts, Solargraph runs Bundler, a program inside the checkout) never starts on its own like this, so its switch stays off. Turn it on in the repository you trust.
+A server that would run the branch's own code (rust-analyzer runs build scripts, Solargraph runs Bundler, a program inside the checkout) never starts on its own like this: its switch in the table stays off, and its drawer has only the repository's. Turn it on in the repository you trust.
 
-Pick a repository at the top, or open a language's drawer, to choose for that repository alone: **Default** follows every repository, **On** and **Off** override it. The tile's undo button puts it back to the default. The page writes the same lines you can write yourself:
+Pick a repository at the top, or open a language's drawer, to choose for that repository alone. Its switch follows every repository's until you flip it; from then on it is the repository's own, and the undo button beside it has it follow again. The page writes the same lines you can write yourself:
 
 ```toml
 [repo."github.com/acme/shop"]
