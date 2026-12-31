@@ -391,6 +391,81 @@ async fn nits_tools_are_the_threads_mcp_server() {
 }
 
 #[tokio::test]
+async fn a_users_own_nit_mcp_server_is_disabled_and_nits_tools_use_another_name() {
+    let token = "0123456789abcdef0123456789abcdef";
+    let url = format!("http://127.0.0.1:47321/mcp/{token}");
+    let names = [
+        "read_guideline",
+        "file_diff",
+        "grep",
+        "multi_grep",
+        "find_files",
+    ];
+    let mut steps: Vec<serde_json::Value> = ASK
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    // `codex mcp add nit -- nit mcp`: a stdio server in the user's config.
+    let read = steps
+        .iter_mut()
+        .find(|step| step["emit_inbound"]["id"] == 2)
+        .unwrap();
+    read["emit_inbound"]["result"]["config"]["mcp_servers"] =
+        json!({"nit": {"command": "nit", "args": ["mcp"]}});
+    let start = steps
+        .iter_mut()
+        .find(|step| step["expect_outbound"]["method"] == "thread/start")
+        .unwrap();
+    start["expect_outbound"]["params"]["config"]["mcp_servers"] = json!({
+        "nit": {"enabled": false},
+        "nit-review": {
+            "enabled": true,
+            "url": url.clone(),
+            "http_headers": {"Authorization": format!("Bearer {token}")},
+            "enabled_tools": names,
+            "default_tools_approval_mode": "approve",
+            "startup_timeout_sec": 10,
+            "tool_timeout_sec": 60,
+        },
+    });
+    let transcript = steps
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join("\n");
+    let (spawner, seen) = common::watched(transcript);
+    let driver = CodexDriver::with_spawner(spawner);
+    let _session = driver
+        .open(SessionConfig {
+            tools: Some(nit_agents::ToolServer {
+                url: url.clone(),
+                token: token.into(),
+                names: names.map(str::to_owned).to_vec(),
+            }),
+            ..codex_config(Access::ReadOnly)
+        })
+        .await
+        .unwrap();
+
+    let start = seen
+        .sent
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|line| line.contains("\"thread/start\""))
+        .cloned()
+        .unwrap();
+    let start: serde_json::Value = serde_json::from_str(&start).unwrap();
+    let servers = &start["params"]["config"]["mcp_servers"];
+    assert_eq!(
+        servers["nit"],
+        json!({"enabled": false}),
+        "the user's own nit server is turned off, not merged with nit's"
+    );
+    assert_eq!(servers["nit-review"]["url"], json!(url));
+}
+
+#[tokio::test]
 async fn a_saved_key_runs_its_own_server_and_a_refused_one_is_an_auth_failure() {
     let (spawner, launches) = replay(KEY);
     let driver = CodexDriver::with_spawner(spawner);

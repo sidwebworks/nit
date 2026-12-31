@@ -190,7 +190,8 @@ impl AgentDriver for CodexDriver {
 /// What a thread of nit's sets over the user's own Codex config: no MCP server but nit's, no
 /// `notify` command, and no `AGENTS.md` from the checkout, which a pull request can rewrite.
 /// Codex layers this over the user's config table by table, so each of their servers is turned
-/// off by name, as `config/read` lists them for the checkout.
+/// off by name, as `config/read` lists them for the checkout. nit's temporary server has its own
+/// name, so Codex does not merge it with a user server registered as `nit` (which may be stdio).
 ///
 /// No tool of Codex's own that reads files, either: its sandbox limits writes, never reads, so
 /// a shell (even `cat`, which runs without asking) or `view_image` reads the whole disk. Codex
@@ -208,9 +209,10 @@ async fn own_config(server: &Connection, config: &SessionConfig) -> Result<Value
         .map(|(name, _)| (name.clone(), json!({"enabled": false})))
         .collect();
     if let Some(tools) = &config.tools {
-        // nit's tools only read; asking before each call would only stall the turn.
+        // nit's tools only read; asking before each call would only stall the turn. A name other
+        // than `nit` keeps Codex from merging this into the user's own `nit` server.
         servers.insert(
-            "nit".into(),
+            "nit-review".into(),
             json!({
                 "enabled": true,
                 "url": tools.url,
