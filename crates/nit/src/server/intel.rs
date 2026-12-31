@@ -1204,6 +1204,21 @@ mod answering_tests {
     }
 
     #[tokio::test]
+    async fn a_server_an_agent_started_is_listed_as_the_agents_and_off_for_the_repository() {
+        let _one = CONFIG.lock().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (s, _back) = review(dir.path(), "").await;
+        nit_app::sync::lock(&s.agent_intel).insert("typescript".to_owned());
+
+        let config = ConfigFile::shared().get().config.clone();
+        let listed = json!(super::super::languages::listing(&config, Some(&s)).await);
+        let languages = listed["languages"].as_array().unwrap();
+        let ts = languages.iter().find(|l| l["id"] == "typescript").unwrap();
+        assert_eq!(ts["answering"]["enabled"], false, "{ts}");
+        assert_eq!(ts["answering"]["forAgent"], true, "{ts}");
+    }
+
+    #[tokio::test]
     async fn the_server_chosen_for_a_language_answers_instead_of_nits_own_while_both_are_on() {
         let _one = CONFIG.lock().await;
         let dir = tempfile::tempdir().unwrap();

@@ -237,10 +237,10 @@ pub(crate) struct Saved {
 }
 
 /// Every language with a server, as `review`'s repository has them; with none, as you chose them.
-async fn listing(config: &Config, review: Option<&Shared>) -> LanguageServers {
+pub(super) async fn listing(config: &Config, review: Option<&Shared>) -> LanguageServers {
     let (on, own, changed) = match review {
         Some(s) => (
-            s.intel_live().await,
+            s.intel_on().await,
             own_extensions(s).await,
             s.changed_paths().await,
         ),
