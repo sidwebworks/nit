@@ -333,7 +333,7 @@ pub(crate) fn use_own(e: &nit_plugins::ForgeError) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nit_plugins::{Command, PluginInfo, PluginKind, PluginState, When};
+    use nit_plugins::{Command, PluginInfo, PluginState, When};
 
     #[test]
     fn a_forge_failure_is_the_problem_its_kind_says() {

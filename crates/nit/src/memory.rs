@@ -36,12 +36,11 @@ mod mac {
     use std::ffi::c_void;
     use std::ptr;
 
-    #[allow(unsafe_code)]
     extern "C" {
         fn malloc_zone_pressure_relief(zone: *mut c_void, goal: usize) -> usize;
     }
 
-    #[allow(unsafe_code)]
+    #[expect(unsafe_code)]
     pub(super) fn release() {
         // SAFETY: a null zone names the process's default malloc zone, as malloc(3) documents;
         // a goal of zero asks for as much relief as the zone can provide without faulting.
@@ -63,7 +62,7 @@ mod mac {
         let _ = std::thread::Builder::new()
             .name("nit-pressure".into())
             .spawn(|| {
-                #[allow(unsafe_code)]
+                #[expect(unsafe_code)]
                 let source = unsafe {
                     // SAFETY: libdispatch's exported type descriptor for memory-pressure sources;
                     // the handle is unused for this kind of source, and the mask names the
@@ -85,12 +84,11 @@ mod mac {
 mod gnu {
     use std::time::Duration;
 
-    #[allow(unsafe_code)]
     extern "C" {
         fn malloc_trim(pad: usize) -> i32;
     }
 
-    #[allow(unsafe_code)]
+    #[expect(unsafe_code)]
     pub(super) fn release() {
         // SAFETY: malloc_trim takes the padding to leave at the top of the heap; zero releases all
         // it can, and it is safe to call whether or not the allocator is glibc's.

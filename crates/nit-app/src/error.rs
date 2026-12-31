@@ -38,16 +38,21 @@ impl NitError {
     /// The failure in one line, for a page. A long detail (a checksum, say) stays in the log.
     #[must_use]
     pub fn one_line(&self) -> String {
-        [
+        let mut line = String::new();
+        for part in [
             Some(self.title.as_str()),
             self.detail.as_deref().filter(|d| d.len() <= 100),
             self.hint.as_deref(),
         ]
         .into_iter()
         .flatten()
-        .collect::<Vec<_>>()
-        .join(". ")
-        .replace("..", ".")
+        {
+            if !line.is_empty() {
+                line.push_str(". ");
+            }
+            line.push_str(part);
+        }
+        line.replace("..", ".")
     }
 }
 

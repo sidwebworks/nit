@@ -578,7 +578,7 @@ mod tests {
         assert_eq!(on_delete(&gone, 0), None, "dismissed already");
         let mine = Draft {
             proposal: None,
-            ..d.clone()
+            ..d
         };
         assert_eq!(on_save(None, &mine, 0), Change::Keep);
     }

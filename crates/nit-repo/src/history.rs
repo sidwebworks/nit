@@ -36,7 +36,7 @@ pub(crate) fn since(_: &Path, _: Mark, _: Duration, _: usize) -> Option<BTreeSet
 }
 
 #[cfg(target_os = "macos")]
-#[allow(unsafe_code)]
+#[expect(unsafe_code)]
 mod mac {
     use std::ffi::{c_char, c_void, CStr, OsStr};
     use std::os::unix::ffi::OsStrExt;

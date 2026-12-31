@@ -34,13 +34,12 @@ mod mac {
     use std::os::unix::ffi::OsStrExt;
     use std::path::Path;
 
-    #[allow(unsafe_code)]
     extern "C" {
         fn clonefile(src: *const std::ffi::c_char, dst: *const std::ffi::c_char, flags: u32)
             -> i32;
     }
 
-    #[allow(unsafe_code)]
+    #[expect(unsafe_code)]
     pub(super) fn clone(from: &Path, to: &Path) -> Option<u64> {
         let src = CString::new(from.as_os_str().as_bytes()).ok()?;
         let dst = CString::new(to.as_os_str().as_bytes()).ok()?;
@@ -64,12 +63,12 @@ mod linux {
     /// `FICLONE` from `<linux/fs.h>`: `_IOW(0x94, 9, int)`.
     const FICLONE: std::ffi::c_ulong = 0x4004_9409;
 
-    #[allow(unsafe_code)]
+    #[expect(unsafe_code)]
     extern "C" {
         fn ioctl(fd: std::ffi::c_int, request: std::ffi::c_ulong, ...) -> std::ffi::c_int;
     }
 
-    #[allow(unsafe_code)]
+    #[expect(unsafe_code)]
     pub(super) fn clone(from: &Path, to: &Path) -> Option<u64> {
         let src = std::fs::File::open(from).ok()?;
         let dst = std::fs::File::create(to).ok()?;

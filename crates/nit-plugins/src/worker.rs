@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::pin::pin;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
-use std::sync::{mpsc, Arc, Mutex, OnceLock, Weak};
+use std::sync::{mpsc, Arc, OnceLock, Weak};
 use std::time::{Duration, Instant};
 use tokio::sync::{oneshot, Notify};
 
@@ -120,7 +120,7 @@ impl Stop {
 /// it's late. Checking the clock at every Lua step instead made plugins 5.9× slower.
 pub(crate) fn stop_at(at: Instant, stop: &Arc<Stop>) {
     type Due = (Instant, Weak<Stop>);
-    static WATCHDOG: OnceLock<Mutex<mpsc::Sender<Due>>> = OnceLock::new();
+    static WATCHDOG: OnceLock<mpsc::Sender<Due>> = OnceLock::new();
     let tx = WATCHDOG.get_or_init(|| {
         let (tx, rx) = mpsc::channel::<(Instant, Weak<Stop>)>();
         let _ = std::thread::Builder::new()
@@ -152,11 +152,9 @@ pub(crate) fn stop_at(at: Instant, stop: &Arc<Stop>) {
                     }
                 }
             });
-        Mutex::new(tx)
+        tx
     });
-    if let Ok(tx) = tx.lock() {
-        let _ = tx.send((at, Arc::downgrade(stop)));
-    }
+    let _ = tx.send((at, Arc::downgrade(stop)));
 }
 
 pub(crate) enum Work {
@@ -836,7 +834,7 @@ fn lua_to_json(value: &Value) -> Result<serde_json::Value, String> {
 }
 
 fn table_to_json(t: &Table) -> Result<serde_json::Value, String> {
-    let pairs: Vec<(Value, Value)> = t.clone().pairs::<Value, Value>().flatten().collect();
+    let pairs: Vec<(Value, Value)> = t.pairs::<Value, Value>().flatten().collect();
     let len = t.raw_len();
     let is_array = !pairs.is_empty()
         && pairs.len() == len
@@ -1237,7 +1235,6 @@ fn http_raw(lua: &Lua, raw: &Table, allowed: bool) -> mlua::Result<()> {
                     .filter(|s| s.is_finite() && *s > 0.0)
                     .and_then(|s| Duration::try_from_secs_f64(s).ok())
                     .unwrap_or(http::DEFAULT_TIMEOUT);
-                let lua = lua.clone();
                 async move {
                     if !allowed {
                         return Err(Error::runtime(

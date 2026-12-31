@@ -310,12 +310,13 @@ impl PluginManager {
                 Ok(spec) => (spec.version, spec.description, None),
                 Err(e) => (String::new(), String::new(), Some(e)),
             };
+            let source = lock.plugins.get(&name).map(Origin::source_info);
             out.push(PluginSummary {
-                name: name.clone(),
+                name,
                 version,
                 description,
                 error,
-                source: lock.plugins.get(&name).map(Origin::source_info),
+                source,
             });
         }
         Ok(out)

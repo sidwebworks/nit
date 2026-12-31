@@ -286,7 +286,7 @@ enum Mapped {
 /// Reads the file mapped, handing its text to `work`, for a file large enough that copying it
 /// onto the heap would cost more than faulting its pages in.
 #[cfg(not(target_os = "windows"))]
-#[allow(unsafe_code)]
+#[expect(unsafe_code)]
 fn mapped(path: &Path, work: impl FnOnce(&str) -> Option<Facts>) -> Mapped {
     let Ok(file) = std::fs::File::open(path) else {
         return Mapped::Fallback;

@@ -91,7 +91,7 @@ async fn check(d: Arc<Daemon>, within: i64) {
     if installs_itself(auto, release::install_kind())
         && !d.updater.installing.swap(true, Ordering::SeqCst)
     {
-        tokio::spawn(install_when_idle(Arc::clone(&d), latest.clone()));
+        tokio::spawn(install_when_idle(d, latest));
     }
 }
 

@@ -1913,10 +1913,7 @@ mod tests {
             r.display(),
             dir.path().join("deleted").display(),
         );
-        let trees = Worktrees {
-            main: r.clone(),
-            list,
-        };
+        let trees = Worktrees { main: r, list };
         assert_eq!(trees.with("feat", "pr-1"), Some(feat));
         assert_eq!(trees.with("gone", "pr-9"), Some(pr));
         assert_eq!(

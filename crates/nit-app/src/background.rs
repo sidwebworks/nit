@@ -14,7 +14,6 @@ pub fn set_thread_background() {
 
 #[cfg(target_os = "macos")]
 mod mac {
-    #[allow(unsafe_code)]
     extern "C" {
         fn pthread_set_qos_class_self_np(qos_class: u32, relative_priority: i32) -> i32;
         fn setiopolicy_np(iotype: i32, scope: i32, policy: i32) -> i32;
@@ -27,7 +26,7 @@ mod mac {
     const IOPOL_SCOPE_THREAD: i32 = 1;
     const IOPOL_THROTTLED: i32 = 3;
 
-    #[allow(unsafe_code)]
+    #[expect(unsafe_code)]
     pub(super) fn set() {
         // SAFETY: both calls apply to the calling thread and have no pointers or preconditions.
         unsafe {
@@ -39,7 +38,7 @@ mod mac {
 
 #[cfg(target_os = "linux")]
 mod linux {
-    #[allow(unsafe_code)]
+    #[expect(unsafe_code)]
     pub(super) fn set() {
         // SAFETY: ioprio_set(2) takes plain integers; IOPRIO_WHO_PROCESS = 1, who = 0 is the
         // calling thread (per-thread wherever per-thread I/O accounting is available), and

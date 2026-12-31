@@ -227,13 +227,11 @@ pub(crate) fn rows<'k>(keys: impl IntoIterator<Item = &'k String>) -> HashMap<St
 
 /// Keeps these rows, written in a moment.
 pub(crate) fn keep_rows<'r>(rows: impl IntoIterator<Item = (&'r String, Vec<u8>)>) {
-    let rows: Vec<_> = rows
-        .into_iter()
-        .map(|(key, row)| (hashed(key), row))
-        .collect();
-    if !rows.is_empty() {
-        add(|pending| pending.rows.extend(rows));
-    }
+    add(|pending| {
+        pending
+            .rows
+            .extend(rows.into_iter().map(|(key, row)| (hashed(key), row)));
+    });
 }
 
 /// The checkout kept of the repository at `root`, as [`keep_checkout`] was given it. Blocking.

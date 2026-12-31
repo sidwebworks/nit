@@ -1026,7 +1026,7 @@ fn command(c: &Table, plugin: &str) -> Result<Command, String> {
 /// A field nit doesn't know, with its line and the name it most likely meant.
 fn unknown(t: &Table, known: &[&str], at: &str, source: &str) -> mlua::Result<Vec<String>> {
     let mut out = vec![];
-    for pair in t.clone().pairs::<Value, Value>() {
+    for pair in t.pairs::<Value, Value>() {
         let (key, _) = pair?;
         let Value::String(key) = key else { continue };
         let key = key.to_string_lossy();

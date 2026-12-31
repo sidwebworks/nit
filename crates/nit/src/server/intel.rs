@@ -343,10 +343,7 @@ pub(super) async fn for_agent(
         }
         match server.status().await.phase {
             Phase::Ready => {}
-            Phase::Off(why) => notes.push(ServerNote::OffHere {
-                name,
-                why: why.clone(),
-            }),
+            Phase::Off(why) => notes.push(ServerNote::OffHere { name, why }),
             _ => notes.push(ServerNote::Loading { name }),
         }
     }

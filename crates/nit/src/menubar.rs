@@ -16,7 +16,7 @@
 //! message says how tall the page is, or asks for the panel to close or the server to stop.
 
 // AppKit and WebKit are Objective-C: every call into them is one the compiler can't check.
-#![allow(unsafe_code)]
+#![expect(unsafe_code)]
 
 pub mod notices;
 

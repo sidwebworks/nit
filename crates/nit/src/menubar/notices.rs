@@ -12,7 +12,7 @@
 //! opened the app; the review, for a link; nothing for the page, which is there already), and
 //! ends. Opened while nit runs, this process opens the Launchpad, or the review a link names.
 
-#![allow(unsafe_code)]
+#![expect(unsafe_code)]
 
 use std::cell::{Cell, RefCell};
 use std::time::Duration;

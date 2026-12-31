@@ -643,7 +643,7 @@ pub async fn host_web(root: &Path, base: &str, pr: Option<u64>) -> Option<nit_ap
         branch: (pushed && !detached).then(|| {
             upstream
                 .split_once('/')
-                .map_or(upstream.clone(), |(_, name)| name.to_owned())
+                .map_or_else(|| upstream.clone(), |(_, name)| name.to_owned())
         }),
         pr,
     })
@@ -1555,26 +1555,56 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn base_branch_and_project() {
+    async fn repo_root_is_the_repository_folder() {
         let dir = repo();
         let root = repo_root(dir.path()).await.unwrap();
         assert_eq!(
             std::fs::canonicalize(&root).unwrap(),
             std::fs::canonicalize(dir.path()).unwrap()
         );
+    }
+
+    #[tokio::test]
+    async fn resolve_base_names_the_default_branch_or_one_it_knows() {
+        let dir = repo();
+        let root = repo_root(dir.path()).await.unwrap();
         assert_eq!(resolve_base(&root, None).await.unwrap(), "main");
         assert_eq!(resolve_base(&root, Some("main")).await.unwrap(), "main");
         let e = resolve_base(&root, Some("nope")).await.unwrap_err();
         assert_eq!(e.to_string(), "There's no branch or commit called nope");
         // Never an option of git's.
         assert!(resolve_base(&root, Some("--all")).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn current_branch_names_the_branch_or_the_detached_commit() {
+        let dir = repo();
+        let root = repo_root(dir.path()).await.unwrap();
         assert_eq!(current_branch(&root).await, "main");
+        git(&root, &["checkout", "-q", "--detach"]);
+        assert_eq!(
+            current_branch(&root).await,
+            git(&root, &["rev-parse", "--short", "HEAD"]).trim()
+        );
+    }
+
+    #[tokio::test]
+    async fn merge_base_finds_the_common_commit_or_none() {
+        let dir = repo();
+        let root = repo_root(dir.path()).await.unwrap();
         let head = git(&root, &["rev-parse", "HEAD"]);
         assert_eq!(
             merge_base(&root, "main").await.as_deref(),
             Some(head.trim())
         );
         assert_eq!(merge_base(&root, "nope").await, None);
+    }
+
+    #[tokio::test]
+    async fn project_id_hashes_the_origin_or_the_first_commit() {
+        let dir = repo();
+        let root = repo_root(dir.path()).await.unwrap();
+        let head = git(&root, &["rev-parse", "HEAD"]);
         let id = project_id(&root).await;
         assert_eq!(
             id,
@@ -1589,11 +1619,6 @@ pub(crate) mod tests {
         assert_eq!(
             project_id(&root).await,
             format!("{:x}", Sha1::digest("github.com/acme/shop"))[..16]
-        );
-        git(&root, &["checkout", "-q", "--detach"]);
-        assert_eq!(
-            current_branch(&root).await,
-            git(&root, &["rev-parse", "--short", "HEAD"]).trim()
         );
     }
 

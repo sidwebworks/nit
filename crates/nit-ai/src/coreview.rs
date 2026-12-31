@@ -75,11 +75,13 @@ pub fn set_aside(path: &str, categories: &BTreeMap<String, FileCategory>) -> Opt
 /// what works together is read together.
 #[must_use]
 pub fn parts(patch: &str, categories: &BTreeMap<String, FileCategory>) -> Vec<Vec<String>> {
+    fn folder(p: &str) -> &str {
+        p.rsplit_once('/').map_or("", |(d, _)| d)
+    }
     let files: Vec<String> = hunk_ranges(patch).into_iter().map(|(p, _)| p).collect();
     if utf16_len(patch) <= REVIEW_INLINE {
         return vec![files];
     }
-    let folder = |p: &str| p.rsplit_once('/').map_or("", |(d, _)| d).to_owned();
     let mut kept: Vec<String> = files
         .iter()
         .filter(|f| set_aside(f, categories).is_none())
@@ -88,7 +90,7 @@ pub fn parts(patch: &str, categories: &BTreeMap<String, FileCategory>) -> Vec<Ve
     if kept.is_empty() {
         return vec![files];
     }
-    kept.sort_by_key(|f| (folder(f), f.clone()));
+    kept.sort_by(|a, b| folder(a).cmp(folder(b)).then_with(|| a.cmp(b)));
     let diffs = FileDiffs::new(patch);
     let mut out: Vec<Vec<String>> = Vec::new();
     let mut size = 0;
