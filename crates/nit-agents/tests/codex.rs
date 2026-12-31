@@ -576,3 +576,28 @@ async fn dropping_an_older_session_of_a_thread_leaves_the_newer_one_its_frames()
     let (_, outcome) = finish(newer.as_mut()).await;
     assert_eq!(outcome.structured, Some(json!({"answer": "5"})));
 }
+
+#[tokio::test]
+async fn an_accounts_folder_becomes_codexs_home() {
+    let (spawner, launches) = replay(KEY);
+    let driver = CodexDriver::with_spawner(spawner);
+    let key = "sk-proj-nitfakekeynitfakekeynitfakekey";
+    let mut session = driver
+        .open(SessionConfig {
+            credential: nit_agents::Credential::Key(key.into()),
+            config_dir: Some("/home/me/.codex-work".into()),
+            ..codex_config(Access::ReadOnly)
+        })
+        .await
+        .unwrap();
+    session.prompt(turn("Say hi.")).await.unwrap();
+    let _ = finish(session.as_mut()).await;
+    let launch = launches.lock().unwrap()[0].clone();
+    assert!(
+        launch
+            .env
+            .contains(&("CODEX_HOME".to_owned(), "/home/me/.codex-work".to_owned())),
+        "{:?}",
+        launch.env
+    );
+}

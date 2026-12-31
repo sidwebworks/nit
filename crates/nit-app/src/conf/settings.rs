@@ -99,6 +99,11 @@ choice!(
         Compatible
     }
 );
+choice!(
+    /// The agent an account holds a login for. Only the two command-line agents keep their login
+    /// in a folder of their own, so only they can have more than one account on this machine.
+    AccountAgent { Claude, Codex }
+);
 choice!(SignIn { Account, ApiKey });
 choice!(ClaudeEffort {
     Default,
@@ -139,6 +144,9 @@ pub struct Config {
     pub languages: BTreeMap<String, Language>,
     /// Your plugins, by the name of their folder in `plugins` beside this file.
     pub plugins: BTreeMap<String, Plugin>,
+    /// Logins nit may run an agent under, by a name you choose. A repository picks one with
+    /// `[repo."…".ai] account = "<name>"`.
+    pub accounts: BTreeMap<String, Account>,
     /// Per repository, by its origin (host/owner/name), its organization (host/owner), or its
     /// folder path (`~/work`). See [`Config::ai_for`] for how keys are chosen.
     pub repo: BTreeMap<String, Repo>,
@@ -700,6 +708,9 @@ pub struct RepoAi {
     pub nit: Option<RepoNit>,
     /// Another ACP agent's choices, over `[ai.acp]`.
     pub acp: Option<RepoAcp>,
+    /// Which `[accounts]` entry reviews this repository, over `ai.reviewer`. Its agent is the
+    /// reviewer, and its folder is that agent's login.
+    pub account: Option<String>,
 }
 
 impl RepoAi {
@@ -711,6 +722,7 @@ impl RepoAi {
             && self.codex.as_ref().is_none_or(RepoCodex::is_empty)
             && self.nit.as_ref().is_none_or(RepoNit::is_empty)
             && self.acp.as_ref().is_none_or(RepoAcp::is_empty)
+            && self.account.is_none()
     }
 }
 
@@ -810,6 +822,19 @@ impl RepoAcp {
             && self.model.is_none()
             && self.effort.is_none()
     }
+}
+
+/// One login for an agent, by name. `folder` is where that agent keeps its sign-in when it isn't
+/// the default (`~/.claude` or `~/.codex`): nit sets `CLAUDE_CONFIG_DIR` or `CODEX_HOME` to it for
+/// every review that names this account. Empty is the agent's default login.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", default)]
+pub struct Account {
+    /// Which agent the login is for.
+    pub agent: AccountAgent,
+    /// The folder the agent's login is kept in, by full path or `~`; empty is its default.
+    #[schemars(length(max = 500))]
+    pub folder: String,
 }
 
 /// The servers you chose for one language.
@@ -930,6 +955,14 @@ impl Config {
                     .then_some(&entry.ai)
             })
         })
+    }
+
+    /// The account `scope` names, from `[repo."…".ai] account` then `[accounts]`. `None` when the
+    /// scope names none, or names one nit has no login for.
+    #[must_use]
+    pub fn account(&self, scope: &RepoScope) -> Option<(&str, &Account)> {
+        let name = self.ai_for(scope)?.account.as_deref()?;
+        Some((name, self.accounts.get(name)?))
     }
 }
 

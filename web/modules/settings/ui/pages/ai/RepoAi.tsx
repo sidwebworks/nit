@@ -22,7 +22,7 @@ import { Card, Pending, Row, Section, useSettingsRepo } from "../../controls/lay
  */
 
 /** What is written to clear an override: an empty `RepoAi` removes the `[repo."…".ai]` table. */
-const EMPTY: RepoAi = { reviewer: null, claude: null, codex: null, nit: null, acp: null };
+const EMPTY: RepoAi = { reviewer: null, claude: null, codex: null, nit: null, acp: null, account: null };
 
 const REVIEWER_LABEL: Record<Reviewer, string> = {
   auto: "Default",
@@ -127,6 +127,7 @@ const buildRepoAi = (d: Draft): RepoAi => ({
           effort: d.acp.effort || null,
         }
       : null,
+  account: null,
 });
 
 const join = (...xs: (string | null | undefined)[]) => xs.filter((x): x is string => !!x).join(", ");

@@ -657,6 +657,7 @@ impl Inner {
             model: setup.model.clone(),
             effort: setup.effort,
             credential: setup.credential(),
+            config_dir: setup.config_dir.clone().map(PathBuf::from),
             resume,
             output,
             // Reviewing, the checkout's guideline files may be the pull request's own edits: the

@@ -39,6 +39,7 @@ pub fn config(cwd: &str, access: Access) -> SessionConfig {
         model: Some("haiku".into()),
         effort: None,
         credential: Credential::External,
+        config_dir: None,
         resume: None,
         output: None,
         unreadable: Vec::new(),

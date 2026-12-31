@@ -174,9 +174,12 @@ pub fn writing_routes() -> Router<Arc<AppState>> {
 /// the same for every review, so nit's own Settings asks them too (`daemon/settings.rs`).
 pub fn sign_in_routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
     Router::new()
-        .route("/auth", get(|| async { ok(claude_status().await) }))
+        .route("/auth", get(|| async { ok(claude_status(None).await) }))
         .route("/agents", get(|| async { ok(agents()) }))
-        .route("/auth/codex", get(|| async { ok(codex_status().await) }))
+        .route(
+            "/auth/codex",
+            get(|| async { ok(codex_status(None).await) }),
+        )
 }
 
 /// The other agents found on this machine, for Settings to offer by name: each one's id, name

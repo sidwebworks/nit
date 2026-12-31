@@ -166,6 +166,7 @@ impl<W: AsyncWrite + Unpin> Server<'_, W> {
             model: None,
             effort: None,
             credential: Credential::External,
+            config_dir: None,
             resume: None,
             output: None,
             unreadable: Vec::new(),

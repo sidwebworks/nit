@@ -2,6 +2,7 @@
 //! session; its frames are routed by thread id. Only the messages nit uses are spoken here.
 
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use async_trait::async_trait;
@@ -41,13 +42,21 @@ impl CodexDriver {
         }
     }
 
-    async fn server(&self, credential: &Credential) -> Result<Arc<Connection>, AgentError> {
+    async fn server(
+        &self,
+        credential: &Credential,
+        config_dir: Option<&Path>,
+    ) -> Result<Arc<Connection>, AgentError> {
         let mut server = self.server.lock().await;
-        let reusable = |c: &&Arc<Connection>| !c.rpc.out.is_closed() && c.credential == *credential;
+        let reusable = |c: &&Arc<Connection>| {
+            !c.rpc.out.is_closed()
+                && c.credential == *credential
+                && c.config_dir.as_deref() == config_dir
+        };
         if let Some(live) = server.as_ref().filter(reusable) {
             return Ok(Arc::clone(live));
         }
-        let started = Connection::start(&self.spawn, credential).await?;
+        let started = Connection::start(&self.spawn, credential, config_dir).await?;
         *server = Some(Arc::clone(&started));
         Ok(started)
     }
@@ -71,7 +80,7 @@ impl AgentDriver for CodexDriver {
 
     async fn probe(&self) -> Probe {
         // Its own short-lived server: a probe leaves nothing running.
-        let server = match Connection::start(&self.spawn, &Credential::External).await {
+        let server = match Connection::start(&self.spawn, &Credential::External, None).await {
             Ok(server) => server,
             Err(AgentError::Transport(e @ TransportError::NotInstalled { .. })) => {
                 return Probe::missing(e.to_string())
@@ -129,7 +138,9 @@ impl AgentDriver for CodexDriver {
     }
 
     async fn open(&self, config: SessionConfig) -> Result<Box<dyn AgentSession>, AgentError> {
-        let server = self.server(&config.credential).await?;
+        let server = self
+            .server(&config.credential, config.config_dir.as_deref())
+            .await?;
         let mut params = json!({
             "cwd": config.cwd,
             // Reading, anything Codex would change is asked first, and nit says no.
@@ -261,6 +272,8 @@ struct Connection {
     /// What `initialize` answered.
     hello: Value,
     credential: Credential,
+    /// The login folder the server was started with (`CODEX_HOME`).
+    config_dir: Option<PathBuf>,
 }
 
 /// The model provider a saved key runs on. Codex's own provider bills its login and ignores a
@@ -268,7 +281,11 @@ struct Connection {
 const KEY_PROVIDER: &str = r#"model_providers.nit_openai={name="OpenAI",base_url="https://api.openai.com/v1",env_key="OPENAI_API_KEY",wire_api="responses"}"#;
 
 impl Connection {
-    async fn start(spawn: &Spawner, credential: &Credential) -> Result<Arc<Self>, AgentError> {
+    async fn start(
+        spawn: &Spawner,
+        credential: &Credential,
+        config_dir: Option<&Path>,
+    ) -> Result<Arc<Self>, AgentError> {
         let mut launch = Launch {
             program: "codex".into(),
             args: vec!["app-server".into()],
@@ -281,6 +298,11 @@ impl Connection {
             );
             launch.env.push(("OPENAI_API_KEY".into(), key.clone()));
         }
+        if let Some(home) = config_dir {
+            launch
+                .env
+                .push(("CODEX_HOME".into(), home.to_string_lossy().into_owned()));
+        }
         let wire = wire(spawn(&launch)?);
         let rpc = Rpc::new(wire.out, Frames::CODEX, "codex");
         let routes: Arc<Mutex<HashMap<String, mpsc::UnboundedSender<Value>>>> = Arc::default();
@@ -290,6 +312,7 @@ impl Connection {
             routes,
             hello: Value::Null,
             credential: credential.clone(),
+            config_dir: config_dir.map(Path::to_path_buf),
         };
         connection.hello =
             connection.rpc.call("initialize", json!({"clientInfo": {"name": "nit", "title": "nit", "version": env!("CARGO_PKG_VERSION")}})).await?;

@@ -144,14 +144,37 @@ pub fn read(text: &str, last: &Loaded) -> Loaded {
         problems.push(problem(&path, "nit has no such setting".into()));
     }
     let config: Config = serde_json::from_value(config).unwrap_or_else(|_| last.config.clone());
-    let wrong = wrong_servers(&config).into_iter();
-    problems.extend(wrong.map(|(path, message)| problem(&path, message)));
+    let mut wrong = wrong_servers(&config);
+    wrong.extend(wrong_accounts(&config));
+    problems.extend(
+        wrong
+            .into_iter()
+            .map(|(path, message)| problem(&path, message)),
+    );
     Loaded {
         config,
         problems,
         present,
         broken: false,
     }
+}
+
+/// A `[repo."…".ai] account` that names no `[accounts]` entry, so it would silently fall back to
+/// the global reviewer.
+fn wrong_accounts(config: &Config) -> Vec<(Vec<String>, String)> {
+    let mut wrong = Vec::new();
+    for (repo, settings) in &config.repo {
+        if let Some(name) = settings.ai.account.as_deref() {
+            if !config.accounts.contains_key(name) {
+                let names: Vec<&str> = config.accounts.keys().map(String::as_str).collect();
+                wrong.push((
+                    vec!["repo".into(), repo.clone(), "ai".into(), "account".into()],
+                    format!("no account \"{name}\" (known: {})", names.join(", ")),
+                ));
+            }
+        }
+    }
+    wrong
 }
 
 /// What is wrong with the language servers, by key, where each key alone is right.

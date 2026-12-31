@@ -145,6 +145,7 @@ fn config(url: &str, access: Access, output: Option<Value>) -> SessionConfig {
         model: Some("sonnet".into()),
         effort: Some(Effort::Low),
         credential: Credential::External,
+        config_dir: None,
         resume: None,
         output,
         unreadable: Vec::new(),

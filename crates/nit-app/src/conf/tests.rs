@@ -8,7 +8,7 @@ use super::page::{
     entries, prefs, prefs_for, prefs_over, prefs_patch, set_all, theme, Source, ValueType, PREFS,
 };
 use super::schema::{dotted, extra, fixed_leaves, is_key, schema, schema_at, undotted, ACTIONS};
-use super::settings::{Config, Inline, Layout, Mode, RepoScope, Reviewer, SignIn};
+use super::settings::{AccountAgent, Config, Inline, Layout, Mode, RepoScope, Reviewer, SignIn};
 use crate::store::Store;
 use crate::types::{Auth, KeyProvider};
 
@@ -736,5 +736,53 @@ fn a_key_can_bind_a_plugin_command_but_not_a_missing_action() {
         keys("coreview-security"),
         Ok(()),
         "an action the page makes from a list, as the Shortcuts sheet lists it"
+    );
+}
+
+#[test]
+fn an_account_names_an_agent_and_a_folder_and_a_repository_picks_it() {
+    let loaded = read(
+        "[accounts.work]\nagent = \"claude\"\nfolder = \"~/.claude-work\"\n\n[repo.\"github.com/acme\".ai]\naccount = \"work\"\n",
+        &Loaded::default(),
+    );
+    assert!(loaded.problems.is_empty(), "{:?}", loaded.problems);
+    assert_eq!(loaded.config.accounts["work"].agent, AccountAgent::Claude);
+    assert_eq!(loaded.config.accounts["work"].folder, "~/.claude-work");
+
+    // An exact origin picks it, and its agent is the reviewer.
+    let scope = RepoScope {
+        origin: Some("github.com/acme/shop".into()),
+        main: std::path::PathBuf::new(),
+    };
+    let (name, account) = loaded.config.account(&scope).unwrap();
+    assert_eq!(name, "work");
+    assert_eq!(account.agent, AccountAgent::Claude);
+    assert_eq!(
+        prefs_for(&loaded.config, Some(&scope)).reviewer,
+        Reviewer::Claude
+    );
+
+    // A repository under the organization picks it too.
+    let scope = RepoScope {
+        origin: Some("github.com/acme/other".into()),
+        main: std::path::PathBuf::new(),
+    };
+    assert!(loaded.config.account(&scope).is_some());
+
+    // No account named for another repository.
+    let scope = RepoScope {
+        origin: Some("github.com/elsewhere/x".into()),
+        main: std::path::PathBuf::new(),
+    };
+    assert!(loaded.config.account(&scope).is_none());
+}
+
+#[test]
+fn an_account_a_repository_names_but_nit_has_no_login_for_is_a_problem() {
+    let loaded = read("[repo.x.ai]\naccount = \"nope\"\n", &Loaded::default());
+    assert!(
+        loaded.problems.iter().any(|p| p.key == "repo.x.ai.account"),
+        "{:?}",
+        loaded.problems
     );
 }

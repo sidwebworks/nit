@@ -117,10 +117,16 @@ impl AgentDriver for ClaudeDriver {
     }
 
     async fn open(&self, config: SessionConfig) -> Result<Box<dyn AgentSession>, AgentError> {
-        let env = match &config.credential {
+        let mut env: Vec<(String, String)> = match &config.credential {
             Credential::External => Vec::new(),
             Credential::Key(key) => vec![("ANTHROPIC_API_KEY".to_owned(), key.clone())],
         };
+        if let Some(home) = &config.config_dir {
+            env.push((
+                "CLAUDE_CONFIG_DIR".to_owned(),
+                home.to_string_lossy().into_owned(),
+            ));
+        }
         let tools = match &config.tools {
             Some(server) => Some(ToolsFile::write(server).map_err(TransportError::Io)?),
             None => None,

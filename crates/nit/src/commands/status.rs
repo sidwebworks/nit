@@ -69,8 +69,8 @@ pub async fn run() -> anyhow::Result<()> {
                         release::latest(0).await
                     }
                 },
-                nit_ai::jobs::claude_status(),
-                nit_ai::jobs::codex_status(),
+                nit_ai::jobs::claude_status(None),
+                nit_ai::jobs::codex_status(None),
                 nit_repo::github::read::account("github.com"),
             )
         },

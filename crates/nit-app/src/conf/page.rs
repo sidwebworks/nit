@@ -6,7 +6,9 @@ use serde_json::{json, Map, Value};
 
 use super::file::{ConfigFile, Loaded, Problem};
 use super::schema::{dotted, fixed_leaves, get_at, schema, schema_at, undotted};
-use super::settings::{ClaudeEffort, CodexEffort, Config, RepoScope, SignIn};
+use super::settings::{
+    AccountAgent, ClaudeEffort, CodexEffort, Config, RepoScope, Reviewer, SignIn,
+};
 use crate::store::Store;
 use crate::term;
 use crate::types::{Auth, Prefs};
@@ -339,6 +341,15 @@ pub fn prefs_for(config: &Config, scope: Option<&RepoScope>) -> Prefs {
             p.acp_effort.clone_from(effort);
         }
     }
+    // An account names the agent: its login is that agent's, whatever `reviewer` says.
+    if let Some(name) = ai.account.as_deref() {
+        if let Some(account) = config.accounts.get(name) {
+            p.reviewer = match account.agent {
+                AccountAgent::Claude => Reviewer::Claude,
+                AccountAgent::Codex => Reviewer::Codex,
+            };
+        }
+    }
     p
 }
 
@@ -370,6 +381,26 @@ fn codex_effort(effort: CodexEffort) -> &'static str {
 #[must_use]
 pub fn prefs_now_for(scope: Option<&RepoScope>) -> Prefs {
     prefs_for(&ConfigFile::shared().get().config, scope)
+}
+
+/// The account `scope` names and its login folder, `~` expanded and empty left empty (the agent's
+/// default). `None` when the scope names no account, or names one nit has no login for.
+#[must_use]
+pub fn account_home(scope: Option<&RepoScope>) -> Option<(AccountAgent, String)> {
+    let scope = scope?;
+    let account = ConfigFile::shared().get();
+    let (_, account) = account.config.account(scope)?;
+    let folder = if let Some(rest) = account.folder.strip_prefix("~/") {
+        crate::store::home()
+            .join(rest)
+            .to_string_lossy()
+            .into_owned()
+    } else if account.folder == "~" {
+        crate::store::home().to_string_lossy().into_owned()
+    } else {
+        account.folder.clone()
+    };
+    Some((account.agent, folder))
 }
 
 /// The page's `Prefs`, from the config.

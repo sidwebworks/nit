@@ -84,6 +84,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         model,
         effort,
         credential,
+        config_dir: None,
         resume,
         output,
         unreadable: Vec::new(),

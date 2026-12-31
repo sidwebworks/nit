@@ -1453,6 +1453,11 @@ export type RepoAi = {
    * Another ACP agent's choices, over `[ai.acp]`.
    */
   acp: RepoAcp | null;
+  /**
+   * Which `[accounts]` entry reviews this repository, over `ai.reviewer`. Its agent is the
+   * reviewer, and its folder is that agent's login.
+   */
+  account: string | null;
 };
 
 /**

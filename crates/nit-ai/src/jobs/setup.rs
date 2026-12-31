@@ -12,8 +12,8 @@ use serde::de::IntoDeserializer;
 use serde::Deserialize;
 
 use super::auth::{claude_status, codex_status};
-use nit_app::conf::page::{prefs_now, prefs_now_for};
-use nit_app::conf::settings::{RepoScope, Reviewer as Picked};
+use nit_app::conf::page::{account_home, prefs_now, prefs_now_for};
+use nit_app::conf::settings::{AccountAgent, RepoScope, Reviewer as Picked};
 use nit_app::keychain;
 use nit_app::types::{AiChoice, AiRuns, AiWay, Auth, JobKind, KeyProvider, Needs, Prefs};
 
@@ -119,6 +119,9 @@ pub struct Setup {
     pub runs: RunsOn,
     pub model: Option<String>,
     pub effort: Option<Effort>,
+    /// The login folder for a command-line agent's account, `~` expanded; `None` is the agent's
+    /// default login.
+    pub config_dir: Option<String>,
 }
 
 impl Setup {
@@ -247,6 +250,7 @@ const CHOICES_WAIT: Duration = Duration::from_secs(20);
 /// the cheapest fix.
 pub async fn setup(kind: Option<JobKind>, repo: Option<&RepoScope>) -> Result<Setup, Failed> {
     let p = prefs_now_for(repo);
+    let home = account_home(repo);
     // Another agent reads and reviews. Applying comments edits the checkout, which nit can
     // confine only for an agent it knows: that stays with Claude Code.
     if p.reviewer == Picked::Acp && kind.is_some() {
@@ -260,9 +264,10 @@ pub async fn setup(kind: Option<JobKind>, repo: Option<&RepoScope>) -> Result<Se
             },
             model: None,
             effort: None,
+            config_dir: None,
         });
     }
-    let (chosen, here) = weighed(&p).await;
+    let (chosen, here) = weighed(&p, home.as_ref()).await;
     let way = route(chosen, &here)?;
     let Here {
         anthropic_key,
@@ -278,29 +283,46 @@ pub async fn setup(kind: Option<JobKind>, repo: Option<&RepoScope>) -> Result<Se
             runs: RunsOn::Codex(credential(openai_key, key)),
             model: Some(p.codex_model.trim().to_owned()).filter(|m| !m.is_empty()),
             effort: effort_for(&p.codex_effort, kind),
+            config_dir: codex_dir(home.as_ref()),
         },
         Way::Claude { key } => Setup {
             runs: RunsOn::Claude(credential(anthropic_key, key)),
             model: Some(p.model.trim().to_owned()).filter(|m| !m.is_empty() && m != "default"),
             effort: effort_for(&p.effort, kind),
+            config_dir: claude_dir(home.as_ref()),
         },
         Way::Nit(provider) => Setup {
             runs: RunsOn::Nit(provider),
             model: Some(p.nit_model.trim().to_owned()).filter(|m| !m.is_empty()),
             effort: effort_for(&p.nit_effort, kind),
+            config_dir: None,
         },
     })
 }
 
+/// The account folder for a Claude login, else `None` for the default.
+fn claude_dir(home: Option<&(AccountAgent, String)>) -> Option<String> {
+    home.filter(|(agent, folder)| *agent == AccountAgent::Claude && !folder.is_empty())
+        .map(|(_, folder)| folder.clone())
+}
+
+/// The account folder for a Codex login, else `None` for the default.
+fn codex_dir(home: Option<&(AccountAgent, String)>) -> Option<String> {
+    home.filter(|(agent, folder)| *agent == AccountAgent::Codex && !folder.is_empty())
+        .map(|(_, folder)| folder.clone())
+}
+
 /// What Settings → AI chose and what this machine has, as the router weighs them. Only the CLI
 /// that may run is asked about: `claude auth status` takes a second.
-async fn weighed(p: &Prefs) -> (Chosen, Here) {
+async fn weighed(p: &Prefs, home: Option<&(AccountAgent, String)>) -> (Chosen, Here) {
     let mut here = Here::saved(p);
     let chosen = Chosen::of(p);
     match chosen {
-        Chosen::Codex { .. } => here.codex = Cli::of(&codex_status().await),
+        Chosen::Codex { .. } => {
+            here.codex = Cli::of(&codex_status(codex_dir(home).as_deref()).await);
+        }
         Chosen::Claude { .. } | Chosen::Auto { .. } => {
-            here.claude = Cli::of(&claude_status().await);
+            here.claude = Cli::of(&claude_status(claude_dir(home).as_deref()).await);
         }
         Chosen::Nit { .. } => {}
     }
@@ -328,7 +350,7 @@ pub async fn decided_for(repo: Option<&RepoScope>) -> AiRuns {
             },
         }
     } else {
-        let (chosen, here) = weighed(&p).await;
+        let (chosen, here) = weighed(&p, account_home(repo).as_ref()).await;
         let both = torn(chosen, &here);
         let (runs, why, provider) = match route(chosen, &here) {
             Ok(way) => {

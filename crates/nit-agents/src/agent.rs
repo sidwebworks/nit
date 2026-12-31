@@ -133,6 +133,10 @@ pub struct SessionConfig {
     pub model: Option<String>,
     pub effort: Option<Effort>,
     pub credential: Credential,
+    /// The login folder for a command-line agent's account: `CLAUDE_CONFIG_DIR` or `CODEX_HOME`.
+    /// `None` is that agent's default login.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub config_dir: Option<PathBuf>,
     /// A `native_id` to pick up again.
     pub resume: Option<String>,
     /// JSON Schema for a structured answer.

@@ -64,6 +64,7 @@ pub(super) async fn session(
         model: None,
         effort: None,
         credential: Credential::External,
+        config_dir: None,
         resume: None,
         output: None,
         unreadable: Vec::new(),
@@ -433,6 +434,7 @@ pub(super) fn claude() -> Setup {
         runs: RunsOn::Claude(Credential::External),
         model: None,
         effort: None,
+        config_dir: None,
     }
 }
 
