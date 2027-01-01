@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Rating } from "~/shared/server/code";
-import { areasLine, levelLabel, parts, readLine, riskChip, riskLine, riskWhy } from "./rating";
+import { areasLine, levelLabel, parts, readLine, riskLine, riskWhy } from "./rating";
 
 const rating = (over: Partial<Rating> = {}): Rating => ({
   level: "medium",
@@ -36,9 +36,8 @@ test("the bar leaves out what the change has none of, code to read first", () =>
   expect(parts(rating()).map((p) => p.key)).toEqual(["read", "tests", "reformatted", "generated"]);
 });
 
-test("each risk has a chip and a line", () => {
+test("each risk has a line", () => {
   const callers = { kind: "callers", name: "pay", path: "a.ts", line: 3, removed: false, uses: 6, others: 0 } as const;
-  expect(riskChip(callers)).toBe("6 uses elsewhere");
   expect(riskLine(callers)).toBe("pay changed, and 6 places outside this change use it");
   expect(riskLine({ ...callers, removed: true, uses: 1, others: 2 })).toBe(
     "pay is gone, but 1 place outside this change still uses it",
@@ -52,11 +51,9 @@ test("each risk has a chip and a line", () => {
     side: "additions",
     count: 1,
   } as const;
-  expect(riskChip({ ...found, count: 2 })).toBe("2 found by AI");
   expect(riskLine(found)).toBe("total drops the cents.");
   expect(riskLine({ ...found, count: 3 })).toBe("total drops the cents. And 2 more");
   const backdated = { kind: "backdated", path: "db/1_a.sql", newest: "2_b.sql" } as const;
-  expect(riskChip(backdated)).toBe("migration out of order");
   expect(riskLine(backdated)).toBe("1_a.sql is dated before the newest migration");
 });
 

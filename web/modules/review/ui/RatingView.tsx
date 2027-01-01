@@ -24,7 +24,6 @@ import {
   NO_RISKS_WHY,
   parts,
   readLine,
-  riskChip,
   riskLine,
   risksLabel,
   riskWhy,
@@ -180,8 +179,7 @@ function RatingPlace() {
 
 /**
  * The level in the review's header. It opens the breakdown, whose risks open where they are;
- * the arrow keys move between them. `wide` says the level and the risks in words, on a row of
- * its own; a risk tints it.
+ * the arrow keys move between them.
  */
 export function RatingButton() {
   const navigation = useService(INavigationService);
@@ -191,20 +189,18 @@ export function RatingButton() {
   const { add, del } = useChangedLines();
   if (isEmpty || rating === null) return null;
   if (!rating) return <RatingPlace />;
-  const said = rating.risks.map(riskChip).join(", ");
   const areas = areasLine(rating.areas);
   // What "+12 −3" counts, which the bar shows with no unit.
   const lines = [add ? `${count(add)} added` : "", del ? `${count(del)} removed` : ""].filter(Boolean).join(", ");
   const trigger = (
     <Tooltip label={lines ? `${levelLabel(rating)}. Lines: ${lines}` : levelLabel(rating)} side="top">
-      {/* Named by what it shows, so the name starts as it reads, then the risks the colour says. */}
+      {/* Named by what it shows, so the name starts as it reads, then how many risks there are. */}
       <Menu.Trigger className={statusItem()}>
         <Bars level={rating.level} />
         <span className="shrink-0 @max-lg/status:sr-only">{LEVEL[rating.level]} review</span>
         <span className="ml-1 @max-4xl/status:hidden">
           <LineCounts add={add} del={del} />
         </span>
-        {said ? <span className="ml-1 max-w-72 truncate text-orange-ink @max-5xl/status:hidden">{said}</span> : null}
         <span className="sr-only">, {risksLabel(rating)}</span>
       </Menu.Trigger>
     </Tooltip>

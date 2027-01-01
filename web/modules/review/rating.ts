@@ -18,18 +18,6 @@ export const BARS: Record<RatingLevel, number> = { quick: 1, light: 2, medium: 3
 
 const file = (path: string) => basename(path);
 
-/** A risk in a few words, for the status bar or a row of the Launchpad. */
-export function riskChip(r: RatingRisk): string {
-  switch (r.kind) {
-    case "callers":
-      return `${counted(r.uses, "use")} elsewhere`;
-    case "backdated":
-      return "migration out of order";
-    case "found":
-      return `${r.count} found by AI`;
-  }
-}
-
 /** A risk as a line of the breakdown. */
 export function riskLine(r: RatingRisk): string {
   switch (r.kind) {

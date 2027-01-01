@@ -1,5 +1,5 @@
 import { Fragment, memo, type ReactNode } from "react";
-import { LEVEL, readLine, riskChip, riskLine } from "~/modules/review/rating";
+import { LEVEL, readLine, riskLine } from "~/modules/review/rating";
 import { Bars } from "~/modules/review/ui/RatingView";
 import { msOf, shortAgo } from "~/shared/lib/date";
 import { count, counted } from "~/shared/lib/words";
@@ -101,7 +101,7 @@ function Flags({ review }: { review: RecentReview | undefined }) {
       ) : null}
       {found ? (
         <Tooltip label={riskLine(found)}>
-          <span className="shrink-0 text-orange-ink">{riskChip(found)}</span>
+          <span className="shrink-0 text-orange-ink">{found.count} found by AI</span>
         </Tooltip>
       ) : null}
     </>
