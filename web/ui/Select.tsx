@@ -1,8 +1,9 @@
 import { Select as BaseSelect } from "@base-ui/react/select";
+import type { ReactNode } from "react";
 import { Check, NavArrowDown } from "./icons";
 import { MENU_ITEM, POPUP } from "./Menu";
 
-export type Option = { value: string; label: string };
+export type Option = { value: string; label: string; icon?: ReactNode };
 
 /** A dropdown, drawn as a field like every other control in a row. `bare` leaves the field to a group it sits in. */
 export function Select<T extends string>({
@@ -23,7 +24,8 @@ export function Select<T extends string>({
   prefix?: string;
   bare?: boolean;
 }) {
-  const shown = options.find((o) => o.value === value)?.label ?? value;
+  const picked = options.find((o) => o.value === value);
+  const shown = picked?.label ?? value;
   return (
     <BaseSelect.Root items={options} value={value} onValueChange={(v) => v && onChange(v as T)}>
       <BaseSelect.Trigger
@@ -33,6 +35,7 @@ export function Select<T extends string>({
         }`}
       >
         {prefix ? <span className="shrink-0 text-ink-3">{prefix}</span> : null}
+        {picked?.icon}
         <BaseSelect.Value className="min-w-0 flex-1 truncate">{() => shown}</BaseSelect.Value>
         <BaseSelect.Icon className="shrink-0 text-ink-3">
           <NavArrowDown width={14} height={14} />
@@ -52,6 +55,7 @@ export function Select<T extends string>({
             <BaseSelect.List>
               {options.map((o) => (
                 <BaseSelect.Item key={o.value} value={o.value} className={`${MENU_ITEM} data-selected:text-ink`}>
+                  {o.icon}
                   <BaseSelect.ItemText className="min-w-0 flex-1 truncate">{o.label}</BaseSelect.ItemText>
                   <BaseSelect.ItemIndicator className="shrink-0 text-ink-2">
                     <Check width={14} height={14} weight="bold" />

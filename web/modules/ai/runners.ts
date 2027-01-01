@@ -6,7 +6,13 @@ import type { AiChoice, KeyProvider, Prefs } from "~/shared/server/wire";
  * (`account:work`), a key saved without a name (`key:anthropic`), an agent found on this machine
  * (`acp:opencode`), or the one you gave a command for (`acp`).
  */
-export type Runner = { id: string; name: string; says?: string };
+export type Runner = {
+  id: string;
+  name: string;
+  says?: string;
+  /** Whose logo it has: a file of `web/assets/agents`, when there is one. */
+  logo: string;
+};
 
 const AGENT_NAMES = { claude: "Claude Code", codex: "Codex" };
 const PROVIDER_NAMES: Record<KeyProvider, string> = {
@@ -18,11 +24,33 @@ const PROVIDER_NAMES: Record<KeyProvider, string> = {
 /** A server's address without what every one has: `openrouter.ai`. */
 const hostOf = (url: string) => (URL.canParse(url) ? new URL(url).host : url);
 
+/** Servers whose address doesn't say the name their logo has. */
+const SERVER_LOGOS: Record<string, string> = {
+  "localhost:11434": "ollama",
+  "127.0.0.1:11434": "ollama",
+  "localhost:1234": "lmstudio",
+  "127.0.0.1:1234": "lmstudio",
+  "api.x.ai": "xai",
+  "api.z.ai": "zai",
+  "api.together.xyz": "togetherai",
+  "api.fireworks.ai": "fireworks-ai",
+  "integrate.api.nvidia.com": "nvidia",
+};
+
+/** Whose logo a server has: `openrouter` for `https://openrouter.ai/api/v1`. */
+function serverLogo(url: string): string {
+  const host = hostOf(url);
+  return SERVER_LOGOS[host] ?? host.split(".").at(-2) ?? "";
+}
+
 /** What an account runs on: `Claude Code · API key`, `openrouter.ai · API key`. */
 function accountSays({ agent, signIn, provider, url }: AccountEntry): string {
   if (agent === "nit") return `${provider === "compatible" ? hostOf(url) : PROVIDER_NAMES[provider]} · API key`;
   return signIn === "api-key" ? `${AGENT_NAMES[agent]} · API key` : AGENT_NAMES[agent];
 }
+
+const accountLogo = ({ agent, provider, url }: AccountEntry) =>
+  agent !== "nit" ? agent : provider === "compatible" ? serverLogo(url) : provider;
 
 export type Known = {
   accounts: AccountEntry[];
@@ -35,16 +63,17 @@ export type Known = {
 /** Everything set up to run AI, in the order the list shows it. */
 export function runnersOf({ accounts, keys, agents, prefs }: Known): Runner[] {
   return [
-    { id: "claude", name: "Claude Code" },
-    { id: "codex", name: "Codex" },
-    ...accounts.map((a) => ({ id: `account:${a.name}`, name: a.name, says: accountSays(a) })),
+    { id: "claude", name: "Claude Code", logo: "claude" },
+    { id: "codex", name: "Codex", logo: "codex" },
+    ...accounts.map((a) => ({ id: `account:${a.name}`, name: a.name, says: accountSays(a), logo: accountLogo(a) })),
     ...keys.map((key) => ({
       id: `key:${key}`,
       name: PROVIDER_NAMES[key],
+      logo: key === "compatible" ? serverLogo(prefs.nitUrl) : key,
       says: key === "compatible" ? `${hostOf(prefs.nitUrl)} · API key` : "API key",
     })),
-    ...agents.map((a) => ({ id: `acp:${a.id}`, name: a.name })),
-    ...(prefs.acpCommand.trim() ? [{ id: "acp", name: prefs.acpCommand.trim(), says: "Command" }] : []),
+    ...agents.map((a) => ({ id: `acp:${a.id}`, name: a.name, logo: a.id })),
+    ...(prefs.acpCommand.trim() ? [{ id: "acp", name: prefs.acpCommand.trim(), says: "Command", logo: "" }] : []),
   ];
 }
 
@@ -54,7 +83,12 @@ export function runnerNamed(runners: Runner[], id: string): Runner {
   if (found) return found;
   const [kind, rest = ""] = id.split(/:(.*)/);
   const name = kind === "key" ? PROVIDER_NAMES[rest as KeyProvider] : rest;
-  return { id, name: name || "Another agent", says: kind === "key" ? "No API key saved" : "Not set up here" };
+  return {
+    id,
+    name: name || "Another agent",
+    says: kind === "key" ? "No API key saved" : "Not set up here",
+    logo: rest,
+  };
 }
 
 const NONE: RepoAi = { reviewer: null, claude: null, codex: null, nit: null, acp: null, account: null };

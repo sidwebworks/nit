@@ -291,6 +291,7 @@ export function Row({
  */
 export function ChoiceRow({
   group,
+  mark,
   label,
   kind,
   find = "",
@@ -301,6 +302,8 @@ export function ChoiceRow({
 }: {
   /** The list it is one of. */
   group: string;
+  /** Its logo, before its name. */
+  mark?: ReactNode;
   label: string;
   /** What it is, after its name, when the name doesn't say. */
   kind?: string | undefined;
@@ -316,7 +319,7 @@ export function ChoiceRow({
   const where = use(Where);
   if (query && !`${where} ${label} ${kind ?? ""} ${find}`.toLowerCase().includes(query)) return null;
   return (
-    <div data-row className="group/row flex min-h-11 items-center gap-3">
+    <div data-row className="group/row flex min-h-12 items-center gap-3">
       <label className="group flex min-w-0 flex-1 cursor-pointer items-center gap-3 self-stretch rounded-chip py-2 has-focus-visible:shadow-focus-field">
         <input
           type="radio"
@@ -329,6 +332,7 @@ export function ChoiceRow({
         <span className="flex size-4 shrink-0 items-center justify-center rounded-full ring ring-line-strong group-has-checked:bg-accent-solid group-has-checked:ring-accent-solid">
           <span className="size-1.5 rounded-full bg-on-accent opacity-0 group-has-checked:opacity-100" />
         </span>
+        {mark}
         <span className="flex min-w-0 flex-col">
           <span className="truncate text-body font-medium text-ink">
             {label}

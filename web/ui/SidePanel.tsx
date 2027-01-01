@@ -19,6 +19,7 @@ export function SidePanel({
   title,
   about,
   width,
+  staysOpen = false,
   children,
 }: {
   open: boolean;
@@ -28,12 +29,14 @@ export function SidePanel({
   about?: string;
   /** Its width at the widest, as a class (`w-[460px]`): a narrow window keeps 40px of the page. */
   width: string;
+  /** A click outside doesn't close it: what it waits for is done in another window. */
+  staysOpen?: boolean;
   /** What marks itself `data-first-focus` takes the focus: a field you came to type in. */
   children: ReactNode;
 }) {
   const popup = useRef<HTMLDivElement>(null);
   return (
-    <Dialog.Root open={open} onOpenChange={onOpenChange}>
+    <Dialog.Root open={open} onOpenChange={onOpenChange} disablePointerDismissal={staysOpen}>
       <Dialog.Portal>
         {/* Its own even over another dialog (a drawer in Settings): Base UI draws none for one inside
             another, and closes on a click outside only on this. */}

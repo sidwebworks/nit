@@ -38,12 +38,15 @@ export function SecretField({
   label,
   placeholder,
   elsewhere,
+  canRemove = true,
 }: {
   saved: boolean;
   /** Saves (or with null removes) the value; resolves to whether one is saved now. */
   store: (value: string | null) => Promise<boolean>;
   label: string;
   placeholder: string;
+  /** It can be taken out here; not what something else can't do without. */
+  canRemove?: boolean;
   /**
    * A value that belongs in another field says so, with a button
    * that saves it there. Nothing moves until it is pressed.
@@ -88,7 +91,7 @@ export function SecretField({
           <Button tone="secondary" loading={saving.isSlow} onClick={() => save(text.trim())}>
             Save
           </Button>
-        ) : saved ? (
+        ) : saved && canRemove ? (
           <Button tone="ghost" loading={saving.isSlow} onClick={() => save(null)}>
             Remove
           </Button>

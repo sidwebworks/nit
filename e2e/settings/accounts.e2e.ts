@@ -18,17 +18,17 @@ test("two API keys for one agent are two accounts, whose keys are in the keychai
   const open = page.getByRole("button", { name: "Add account" });
   const fill = async (name: string, key: string) => {
     await page.getByRole("textbox", { name: "Account name" }).fill(name);
-    await page.getByLabel("API key", { exact: true }).fill(key);
+    await page.getByRole("textbox", { name: "API key", exact: true }).fill(key);
     await page.getByRole("button", { name: "Add account" }).click();
   };
   const form = page.getByRole("dialog", { name: "Add account" });
-  const useKey = async () => {
+  const withKey = async () => {
     await form.getByRole("button", { name: "More options" }).click();
     await form.getByRole("group", { name: "Sign in with" }).getByRole("button", { name: "API key" }).click();
   };
   const add = async (name: string, key: string) => {
     await open.click();
-    await useKey();
+    await withKey();
     await fill(name, key);
     await expect(form).toBeHidden();
     await expect(open).toBeFocused();
@@ -38,7 +38,7 @@ test("two API keys for one agent are two accounts, whose keys are in the keychai
   await expect(form).toBeHidden();
   await open.click();
   await expect(page.getByRole("textbox", { name: "Account name" })).toBeFocused();
-  await useKey();
+  await withKey();
   await fill("acme", "not-a-key");
   await expect(page.getByText("That isn't an Anthropic API key")).toBeVisible();
   await page.getByRole("textbox", { name: "Account name" }).fill("my work");
@@ -51,25 +51,41 @@ test("two API keys for one agent are two accounts, whose keys are in the keychai
   const keys = { acme: `sk-ant-${"a".repeat(24)}`, globex: `sk-ant-${"g".repeat(24)}` };
   for (const [name, key] of Object.entries(keys)) {
     await add(name, key);
-    await expect(page.getByRole("button", { name: `Remove ${name}` })).toBeVisible();
+    await expect(page.getByRole("button", { name: `Configure ${name}` })).toBeVisible();
     expect(config()).toContain(`[accounts.${name}]`);
     expect(config()).not.toContain(key);
     expect(keychain()).toContain(key);
   }
 
   await remove(page, "acme");
-  await expect(page.getByRole("button", { name: "Remove acme" })).toBeHidden();
+  await expect(page.getByRole("button", { name: "Configure acme" })).toBeHidden();
   expect(config()).not.toContain("acme");
   expect(keychain()).not.toContain(keys.acme);
   expect(keychain()).toContain(keys.globex);
+  // A new key takes the old one's place.
+  const replaced = `sk-ant-${"n".repeat(24)}`;
+  const globex = await configure(page, "globex");
+  await globex.getByLabel(/^API key/).fill(replaced);
+  await globex.getByRole("button", { name: "Save" }).click();
+  await expect.poll(keychain).toContain(replaced);
+  expect(keychain()).not.toContain(keys.globex);
+  await page.keyboard.press("Escape");
   await remove(page, "globex");
-  await expect(page.getByRole("button", { name: "Remove globex" })).toBeHidden();
+  await expect(page.getByRole("button", { name: "Configure globex" })).toBeHidden();
 });
 
-/** Takes an account out: the button asks first. */
+/** An account's drawer, opened from its row. */
+const configure = async (page: Page, name: string) => {
+  await page.getByRole("button", { name: `Configure ${name}` }).click();
+  return page.getByRole("dialog", { name, exact: true });
+};
+
+/** Takes an account out in its drawer: the button asks first. */
 const remove = async (page: Page, name: string) => {
-  await page.getByRole("button", { name: `Remove ${name}`, exact: true }).click();
-  await page.getByRole("button", { name: `Remove ${name}?` }).click();
+  const drawer = await configure(page, name);
+  await drawer.getByRole("button", { name: "Remove account" }).click();
+  await drawer.getByRole("button", { name: `Remove ${name}?` }).click();
+  await expect(drawer).toBeHidden();
 };
 
 /** A Claude Code whose login is done once `finish` exists, as the person that file names. */
@@ -122,7 +138,7 @@ test("an account signs in through the agent's own login, is offered to a reposit
   await signIn.click();
   await expect(waiting).toBeVisible();
   writeFileSync(at("finish"), "me@acme.com");
-  const row = page.locator("[data-row]").filter({ has: page.getByRole("button", { name: "Remove work" }) });
+  const row = page.locator("[data-row]").filter({ has: page.getByRole("button", { name: "Configure work" }) });
   await expect(row).toContainText("me@acme.com");
   expect(config()).toContain('signed-in-as = "me@acme.com"');
   const folder = at("data/accounts/work");
@@ -163,9 +179,13 @@ test("an account signs in through the agent's own login, is offered to a reposit
   // Its folder signed in as someone else: said, and taken as it is once you say so.
   writeFileSync(join(folder, "who"), "you@acme.com");
   await page.reload();
-  await expect(row).toContainText("Set up for me@acme.com, but its folder is signed in as you@acme.com");
-  await row.getByRole("button", { name: "Use you@acme.com" }).click();
-  await expect(row).not.toContainText("Set up for");
+  await expect(row).toContainText("Signed in as someone else");
+  const drawer = await configure(page, "work");
+  await expect(drawer).toContainText("Set up for me@acme.com, but its folder is signed in as you@acme.com");
+  await drawer.getByRole("button", { name: "Use you@acme.com" }).click();
+  await expect(drawer).not.toContainText("Set up for");
+  await page.keyboard.press("Escape");
+  await expect(row).toContainText("you@acme.com");
   expect(config()).toContain('signed-in-as = "you@acme.com"');
 
   await remove(page, "work");
@@ -180,22 +200,26 @@ test("a key alone is an account with its own model, and a review picks it for it
   const review = page.url();
   await page.goto(`${nit.url}/settings?page=ai`);
   const add = async (name: string, fill: () => Promise<void>) => {
-    await page.getByRole("button", { name: "Add account" }).click();
+    await page.getByRole("main").getByRole("button", { name: "Add account" }).click();
     await page.getByRole("group", { name: "Runs on" }).getByRole("button", { name: "API key" }).click();
     await page.getByRole("textbox", { name: "Account name" }).fill(name);
     await fill();
-    await page.getByRole("button", { name: "Add account" }).click();
+    await page.getByRole("form", { name: "Add account" }).getByRole("button", { name: "Add account" }).click();
     await expect(page.getByRole("dialog", { name: "Add account" })).toBeHidden();
-    await expect(page.getByRole("button", { name: `Remove ${name}` })).toBeVisible();
   };
   // Nothing else here can run AI, so the first is primary. Its key says whose it is.
   await add("gpt", async () => {
-    await page.getByLabel("API key", { exact: true }).fill(`sk-proj-${"o".repeat(24)}`);
+    await page.getByRole("textbox", { name: "API key", exact: true }).fill(`sk-proj-${"o".repeat(24)}`);
     await expect(page.getByRole("combobox", { name: "Provider" })).toContainText("OpenAI");
   });
   await expect.poll(config).toContain('account = "gpt"');
   const rowOf = (name: string) =>
-    page.locator("[data-row]").filter({ has: page.getByRole("button", { name: `Remove ${name}` }) });
+    page.locator("[data-row]").filter({ has: page.getByRole("button", { name: `Configure ${name}` }) });
+  // It can't run without a model, so its drawer opens on that.
+  const drawer = (name: string) => page.getByRole("dialog", { name, exact: true });
+  await expect(drawer("gpt")).toContainText("In use");
+  await page.keyboard.press("Escape");
+  await expect(drawer("gpt")).toBeHidden();
   await expect(rowOf("gpt")).toContainText("Needs a model");
 
   // A server of your own wants an address, and may want no key.
@@ -205,15 +229,15 @@ test("a key alone is an account with its own model, and a review picks it for it
     await page.getByRole("textbox", { name: "Address" }).fill("http://127.0.0.1:9/v1");
   });
   expect(config()).toContain('url = "http://127.0.0.1:9/v1"');
-  await page
-    .locator("label")
-    .filter({ has: page.getByRole("radio", { name: "local" }) })
-    .click();
-  await expect.poll(config).toContain('account = "local"');
-  const model = page.getByRole("textbox", { name: "Model" });
+  const model = drawer("local").getByRole("textbox", { name: "Model" });
   await model.fill("qwen");
   await model.press("Enter");
   await expect.poll(config).toContain('model = "qwen"');
+  await drawer("local").getByRole("button", { name: "Use this account" }).click();
+  await expect.poll(config).toContain('account = "local"');
+  await expect(drawer("local")).toContainText("In use");
+  await page.keyboard.press("Escape");
+  await expect(drawer("local")).toBeHidden();
   await expect(rowOf("local")).not.toContainText("Needs a model");
   await page
     .locator("label")

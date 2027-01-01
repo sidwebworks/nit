@@ -1,6 +1,8 @@
-import { Dialog } from "@base-ui/react/dialog";
+import { Toggle } from "@base-ui/react/toggle";
+import { ToggleGroup } from "@base-ui/react/toggle-group";
 import { useQuery } from "@tanstack/react-query";
-import { type ReactNode, type RefObject, useId, useRef, useState } from "react";
+import { type ReactNode, useId, useState } from "react";
+import { AgentLogo, AgentMark } from "~/modules/ai/ui/AgentLogo";
 import { reasonOf } from "~/shared/server/answers";
 import { api } from "~/shared/server/api";
 import type { AccountAgent, SignIn } from "~/shared/server/nit";
@@ -8,8 +10,10 @@ import { aiProvidersQuery } from "~/shared/server/query";
 import { IPreferencesService } from "~/shared/services/preferences-service";
 import { useService } from "~/shared/state/service";
 import { Button } from "~/ui/Button";
+import { Key } from "~/ui/icons";
 import { Disclosure } from "~/ui/marks";
 import { Select } from "~/ui/Select";
+import { SidePanel, SidePanelBody } from "~/ui/SidePanel";
 import { useWork } from "~/ui/use-work";
 import { keyOwner } from "../../../engine";
 import { FIELD, Segmented } from "../../controls/fields";
@@ -18,11 +22,12 @@ import { keep, useSignIn, Waiting } from "./sign-in";
 /** What can be added: a login or key of an agent's, a key alone, or an agent by its command. */
 type Kind = AccountAgent | "command";
 
-const KINDS: { value: Kind; label: string }[] = [
-  { value: "claude", label: "Claude Code" },
-  { value: "codex", label: "Codex" },
-  { value: "nit", label: "API key" },
-  { value: "command", label: "Other agent" },
+/** `logo` null is a key's own icon. */
+const KINDS: { value: Kind; label: string; says: string; logo: string | null }[] = [
+  { value: "claude", label: "Claude Code", says: "Another login", logo: "claude" },
+  { value: "codex", label: "Codex", says: "Another login", logo: "codex" },
+  { value: "nit", label: "API key", says: "Nothing to install", logo: null },
+  { value: "command", label: "Other agent", says: "By its command", logo: "" },
 ];
 
 const SIGN_INS = [
@@ -49,28 +54,57 @@ function usePresets() {
 type Props = {
   taken: string[];
   /** It is there now, as the runner `id`. */
-  onAdded: (id: string) => void;
+  onAdded: (id: string, needsModel: boolean) => void;
   onClose: () => void;
 };
 
-/** Adds an account, in a dialog of its own. */
+/** Adds an account, in a drawer as its settings are. */
 export function AddAccount({ open, ...form }: Props & { open: boolean }) {
-  const nameField = useRef<HTMLInputElement>(null);
   return (
-    // A click outside doesn't close it: you may be signing in in another window.
-    <Dialog.Root open={open} disablePointerDismissal onOpenChange={(isOpen) => !isOpen && form.onClose()}>
-      <Dialog.Portal>
-        <Dialog.Backdrop forceRender className="veil fixed inset-0 z-50" />
-        <Dialog.Popup
-          data-modal
-          initialFocus={nameField}
-          className="pop fixed inset-x-0 top-[22vh] z-50 mx-auto w-[min(440px,calc(100vw-32px))] rounded-window bg-overlay p-5 shadow-modal outline-none"
+    <SidePanel
+      open={open}
+      onOpenChange={(isOpen) => !isOpen && form.onClose()}
+      title="Add account"
+      width="w-[480px]"
+      staysOpen
+    >
+      <SidePanelBody className="px-5 pt-5 pb-6">
+        <AddForm {...form} />
+      </SidePanelBody>
+    </SidePanel>
+  );
+}
+
+/** What it runs on, each with its logo: the first thing to say, as the rest follows from it. */
+function Kinds({ kind, onChange }: { kind: Kind; onChange: (kind: Kind) => void }) {
+  return (
+    <ToggleGroup
+      aria-label="Runs on"
+      value={[kind]}
+      onValueChange={(next) => next[0] && onChange(next[0] as Kind)}
+      className="grid grid-cols-2 gap-2"
+    >
+      {KINDS.map((k) => (
+        <Toggle
+          key={k.value}
+          value={k.value}
+          aria-label={k.label}
+          className="flex items-center gap-3 rounded-card bg-surface p-2.5 text-left outline-none inset-ring inset-ring-line-soft transition duration-150 ease-out hover:inset-ring-line focus-visible:shadow-focus-field data-pressed:bg-accent-tint data-pressed:inset-ring-accent-solid"
         >
-          <Dialog.Title className="text-title font-medium text-ink">Add account</Dialog.Title>
-          <AddForm {...form} nameField={nameField} />
-        </Dialog.Popup>
-      </Dialog.Portal>
-    </Dialog.Root>
+          {k.logo === null ? (
+            <span className="flex size-8 shrink-0 items-center justify-center rounded-control bg-inset text-ink">
+              <Key aria-hidden width={16} height={16} />
+            </span>
+          ) : (
+            <AgentMark logo={k.logo} />
+          )}
+          <span className="flex min-w-0 flex-col">
+            <span className="truncate text-body font-medium text-ink">{k.label}</span>
+            <span className="truncate text-caption text-ink-3">{k.says}</span>
+          </span>
+        </Toggle>
+      ))}
+    </ToggleGroup>
   );
 }
 
@@ -84,7 +118,7 @@ const Labelled = ({ name, doc, children }: { name: string; doc?: ReactNode; chil
 );
 
 /** What it runs on and its name, then its login or key. What few need is under More options. */
-function AddForm({ taken, onAdded, onClose, nameField }: Props & { nameField: RefObject<HTMLInputElement | null> }) {
+function AddForm({ taken, onAdded, onClose }: Props) {
   const preferences = useService(IPreferencesService);
   const [typedName, setName] = useState("");
   const [agent, setAgent] = useState<Kind>("claude");
@@ -127,17 +161,18 @@ function AddForm({ taken, onAdded, onClose, nameField }: Props & { nameField: Re
     login.clear();
     if (isCommand) {
       preferences.updatePreferences({ acpCommand: command.trim() });
-      return onAdded("acp");
+      return onAdded("acp", false);
     }
     const id = `account:${name}`;
-    if (!isKey) return login.signIn(name, { agent, folder: folder.trim() }, () => onAdded(id));
+    if (!isKey) return login.signIn(name, { agent, folder: folder.trim() }, () => onAdded(id, false));
     const account: Parameters<typeof api.saveAccount>[1] =
       agent === "nit"
         ? { agent, provider: ownApi ?? ("compatible" as const), url, "sign-in": "api-key" as const }
         : { agent, "sign-in": "api-key" as const };
     saving.start(async () => {
       keep(await api.saveAccount(name, account, key.trim() || undefined), name);
-      onAdded(id);
+      // Only Anthropic has a default nit knows.
+      onAdded(id, agent === "nit" && ownApi !== "anthropic");
     });
   };
   const typeKey = (typed: string) => {
@@ -166,14 +201,13 @@ function AddForm({ taken, onAdded, onClose, nameField }: Props & { nameField: Re
   return (
     <form
       aria-label="Add account"
-      className="mt-4"
       onSubmit={(e) => {
         e.preventDefault();
         if (isReady && !saving.isBusy() && !login.isBusy()) add();
       }}
     >
       <fieldset disabled={saving.isWorking || login.isWorking} className="flex min-w-0 flex-col gap-4">
-        <Segmented label="Runs on" value={agent} options={KINDS} onChange={setAgent} />
+        <Kinds kind={agent} onChange={setAgent} />
         {isCommand ? (
           <Labelled name="Command" doc="Starts an agent that speaks ACP. Applying comments still uses Claude Code.">
             <input
@@ -198,7 +232,7 @@ function AddForm({ taken, onAdded, onClose, nameField }: Props & { nameField: Re
             }
           >
             <input
-              ref={nameField}
+              data-first-focus
               aria-label="Account name"
               aria-invalid={!!problem}
               aria-describedby={problem ? nameProblem : undefined}
@@ -218,9 +252,9 @@ function AddForm({ taken, onAdded, onClose, nameField }: Props & { nameField: Re
                 label="Provider"
                 value={provider}
                 options={[
-                  { value: "anthropic", label: "Anthropic" },
-                  { value: "openai", label: "OpenAI" },
-                  ...presets.map((p) => ({ value: p.id, label: p.name })),
+                  { value: "anthropic", label: "Anthropic", icon: <AgentLogo logo="anthropic" size={14} /> },
+                  { value: "openai", label: "OpenAI", icon: <AgentLogo logo="openai" size={14} /> },
+                  ...presets.map((p) => ({ value: p.id, label: p.name, icon: <AgentLogo logo={p.id} size={14} /> })),
                   { value: OTHER_SERVER, label: "Another server" },
                 ]}
                 onChange={setProvider}

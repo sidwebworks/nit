@@ -1,36 +1,24 @@
 import { useQuery } from "@tanstack/react-query";
-import { type ReactNode, useId, useState } from "react";
+import { useId, useState } from "react";
 import { aiOf, prefsOf, type Runner, runnerNamed, runnerOfAi } from "~/modules/ai/runners";
+import { AgentMark } from "~/modules/ai/ui/AgentLogo";
 import { useRunners } from "~/modules/ai/ui/use-runners";
 import { reasonOf } from "~/shared/server/answers";
 import { api } from "~/shared/server/api";
 import type { AccountEntry, RepoAi } from "~/shared/server/nit";
-import {
-  accountStatusQuery,
-  accountsQuery,
-  claudeAuthQuery,
-  codexAuthQuery,
-  compatibleKeyQuery,
-  launchpadQuery,
-  queryClient,
-  repoAiNowQuery,
-  repoAiQuery,
-} from "~/shared/server/query";
+import { accountsQuery, launchpadQuery, queryClient, repoAiNowQuery, repoAiQuery } from "~/shared/server/query";
 import { IPreferencesService } from "~/shared/services/preferences-service";
 import { useService } from "~/shared/state/service";
-import { Button } from "~/ui/Button";
-import { Plus } from "~/ui/icons";
-import { useConfirm, useWork } from "~/ui/use-work";
-import { type Auth, authStatus } from "../../../engine";
+import { Button, IconButton } from "~/ui/Button";
+import { Plus, Settings } from "~/ui/icons";
+import { useWork } from "~/ui/use-work";
 import { EVERYWHERE, findScopes, reviewOf, type Scope, scopesOf, typedScope, widerScope } from "../../../scopes";
-import type { Def } from "../../../settings-defs";
 import { Status } from "../../controls/CheckAgain";
-import { Card, ChoiceRow, Cmd, Pending, Row, Section } from "../../controls/layout";
+import { Card, ChoiceRow, Pending, Row, Section } from "../../controls/layout";
 import { ScopeSelect } from "../../controls/ScopeSelect";
+import { AccountDrawer } from "./AccountDrawer";
 import { AddAccount } from "./AddAccount";
-import { ModelRow } from "./Model";
-import { PrimaryChoices, ScopedChoices } from "./PrimaryChoices";
-import { keep, useSignIn, Waiting } from "./sign-in";
+import { type AccountState, ownStatus, useAccount } from "./account-state";
 
 /** The saved override of the scope `key`, when it sets something. */
 const savedFor = (repos: { key: string; ai: RepoAi }[], key: string | undefined) =>
@@ -93,7 +81,7 @@ const SAME = "same";
 /**
  * Everything that can run AI in nit, as one choice: your own Claude Code and Codex logins, more
  * accounts and API keys, and other agents. The choice is for everywhere or for a scope, and a
- * review can make another for itself. The model of the one chosen is under the list.
+ * review can make another for itself. Each opens in a drawer, where its sign-in and its model are.
  */
 export function Accounts() {
   const listQ = useQuery(accountsQuery);
@@ -102,17 +90,20 @@ export function Accounts() {
   const preferences = useService(IPreferencesService);
   const [of, setOf] = useState("");
   const [isAdding, setAdding] = useState(false);
+  const [opened, setOpened] = useState<string | null>(null);
   const group = useId();
   const primary = usePrimary(of, known);
   const failed = listQ.error ?? scopedQ.error;
-  const added = (id: string) => {
+  const added = (id: string, needsModel: boolean) => {
     // Nothing could run AI until now: this is what was missing.
     if (known.runs?.runs === null) preferences.updatePreferences(prefsOf(id));
     setAdding(false);
+    if (needsModel) setOpened(id);
   };
   // Taken out while it ran everywhere: nit chooses again. A scope that names it stays off instead,
   // as another login could be the wrong one there.
   const removed = (id: string) => {
+    setOpened(null);
     if (id === known.everywhere) preferences.updatePreferences({ aiAccount: "", reviewer: "auto" });
   };
   const shown = of ? (primary.scopes.find((s) => s.key === of) ?? typedScope(of) ?? EVERYWHERE) : EVERYWHERE;
@@ -123,7 +114,6 @@ export function Accounts() {
   const here = known.runners.filter((r) => r.id === primary.id || !isGone(r.id));
   const runners = here.some((r) => r.id === primary.id) ? here : [runnerNamed(known.runners, primary.id), ...here];
   const accountOf = (id: string) => known.accounts.find((a) => `account:${a.name}` === id);
-  const account = accountOf(primary.id);
   if (!listQ.data || !scopedQ.data)
     return (
       <Section title="Accounts">
@@ -174,6 +164,7 @@ export function Accounts() {
             <ChoiceRow
               group={group}
               label={`Same as ${primary.follows}`}
+              mark={<AgentMark logo={runnerNamed(known.runners, primary.followed).logo} />}
               kind={runnerNamed(known.runners, primary.followed).name}
               find="repository organization folder scope override"
               hint={chosen === SAME ? primary.why : null}
@@ -189,33 +180,27 @@ export function Accounts() {
               why: runner.id === chosen ? primary.why : null,
               isChosen: runner.id === chosen,
               onChoose: () => primary.make(runner.id),
-              onRemoved: () => removed(runner.id),
+              onOpen: () => setOpened(runner.id),
             };
             return one ? (
               <AccountRow key={runner.id} {...row} account={one} />
             ) : (
-              <OwnRow key={runner.id} {...row} claude={known.claude} codex={known.codex} />
+              <RunnerRow key={runner.id} {...row} status={ownStatus(runner, known)} />
             );
           })}
         </Card>
       </Section>
-      {!of || primary.own ? (
-        <Section title="Model" about={`What ${runnerNamed(known.runners, primary.id).name} runs with.`}>
-          <Card>
-            {account ? <AccountModel key={account.name} account={account} /> : null}
-            {primary.own ? (
-              <ScopedChoices
-                key={of}
-                ai={primary.own}
-                agent={account?.agent ?? agentOf(primary.id)}
-                onSave={primary.save}
-              />
-            ) : (
-              <PrimaryChoices id={primary.id} known={known} />
-            )}
-          </Card>
-        </Section>
-      ) : null}
+      <AccountDrawer
+        id={opened}
+        known={known}
+        scope={shown}
+        own={primary.own}
+        isChosen={opened === chosen}
+        onSaveOwn={primary.save}
+        onChoose={primary.make}
+        onRemoved={removed}
+        onClose={() => setOpened(null)}
+      />
       <AddAccount
         open={isAdding}
         taken={known.accounts.map((a) => a.name)}
@@ -226,211 +211,36 @@ export function Accounts() {
   );
 }
 
-/** Which table of an override holds the choices of a runner that isn't an account. */
-const agentOf = (id: string) =>
-  id.startsWith("key:") ? "nit" : id.startsWith("acp") ? "acp" : id === "codex" ? "codex" : "claude";
-
 type RunnerRow = {
   runner: Runner;
   group: string;
   why: string | null;
   isChosen: boolean;
   onChoose: () => void;
-  onRemoved: () => void;
+  onOpen: () => void;
 };
 
-/** Takes a row out, once pressed again: a login nit made is signed out and its folder deleted. */
-function Remove({ name, onRemove }: { name: string; onRemove: () => void }) {
-  const removing = useConfirm({ isBrief: true });
-  const { isAsking, press, leave } = removing;
-  return (
-    <Button
-      size="sm"
-      tone={isAsking ? "secondary" : "ghost"}
-      className={isAsking ? "text-red-ink" : "opacity-0 group-focus-within/row:opacity-100 group-hover/row:opacity-100"}
-      aria-label={isAsking ? `Remove ${name}?` : `Remove ${name}`}
-      onClick={() => press(onRemove)}
-      onBlur={leave}
-    >
-      {isAsking ? `Remove ${name}?` : "Remove"}
-    </Button>
-  );
-}
-
-/** What to do about a login of yours that can't run: install it, or sign in. */
-function fixFor(id: string, auth: Auth): ReactNode {
-  if (!auth || (auth.installed && auth.loggedIn)) return null;
-  if (id === "claude")
-    return auth.installed ? (
-      <>
-        Run <Cmd>claude</Cmd>, then <Cmd>/login</Cmd>
-      </>
-    ) : (
-      "Install Claude Code, then sign in"
-    );
-  return auth.installed ? (
-    <>
-      Run <Cmd>codex login</Cmd>
-    </>
-  ) : (
-    <>
-      Install it: <Cmd>npm i -g @openai/codex</Cmd>
-    </>
-  );
-}
-
-/** Taking out a key saved without a name, or the command of an agent of yours. */
-const REMOVE: Record<string, (preferences: IPreferencesService) => Promise<unknown>> = {
-  "key:anthropic": async () => {
-    await api.saveClaudeKey(null);
-    await queryClient.invalidateQueries({ queryKey: claudeAuthQuery.queryKey });
-  },
-  "key:openai": async () => {
-    await api.saveCodexKey(null);
-    await queryClient.invalidateQueries({ queryKey: codexAuthQuery.queryKey });
-  },
-  "key:compatible": async (preferences) => {
-    queryClient.setQueryData(compatibleKeyQuery.queryKey, await api.saveCompatibleKey(null));
-    preferences.updatePreferences({ nitUrl: "" });
-  },
-  acp: async (preferences) => preferences.updatePreferences({ acpCommand: "" }),
-};
-
-/** One that isn't an account of nit's: your own login, a key saved without a name, or an agent. */
-function OwnRow({ runner, why, onRemoved, claude, codex, ...choice }: RunnerRow & { claude: Auth; codex: Auth }) {
-  const preferences = useService(IPreferencesService);
-  const saving = useWork();
-  const { id, name, says } = runner;
-  const query = id === "claude" ? claudeAuthQuery : id === "codex" ? codexAuthQuery : null;
-  const auth = id === "claude" ? claude : codex;
-  const status = authStatus(name, auth, false);
-  const remove = REMOVE[id];
-  const fix = query ? fixFor(id, auth) : null;
+/** One thing that runs AI: picking it is a click on it, and its settings are behind the gear. */
+function RunnerRow({ runner, why, onOpen, status, ...choice }: RunnerRow & { status: AccountState | null }) {
+  const { name, says, logo } = runner;
   return (
     <ChoiceRow
       {...choice}
       label={name}
+      mark={<AgentMark logo={logo} />}
       kind={says}
-      find="run ai with reviewer account sign in login status subscription api key provider agent acp"
-      hint={saving.error ? reasonOf(saving.error) : (fix ?? why)}
+      find="run ai with reviewer account sign in login status subscription api key provider agent acp model effort"
+      hint={why}
     >
-      {remove ? (
-        <Remove
-          name={name}
-          onRemove={() =>
-            saving.start(async () => {
-              await remove(preferences);
-              onRemoved();
-            })
-          }
-        />
-      ) : null}
-      {!query ? null : status.ok ? (
-        <Status tone={status.tone} text={status.text} />
-      ) : (
-        <Status {...status} onCheck={() => queryClient.refetchQueries({ queryKey: query.queryKey })} />
-      )}
+      {status ? <Status tone={status.tone} text={status.text} /> : null}
+      <IconButton label={`Configure ${name}`} side="top" className="-mr-1.5" onClick={onOpen}>
+        <Settings width={16} height={16} />
+      </IconButton>
     </ChoiceRow>
   );
 }
 
-/** What `saveAccount` takes, from an account as the list has it. */
-const settingsOf = (a: AccountEntry) => ({
-  agent: a.agent,
-  provider: a.provider,
-  url: a.url,
-  model: a.model,
-  folder: a.folder,
-  "sign-in": a.signIn,
-  ...(a.signedInAs ? { "signed-in-as": a.signedInAs } : {}),
-});
-
-/** An account's own model: another provider has other ones, so it isn't shared. */
-function AccountModel({ account }: { account: AccountEntry }) {
-  const saving = useWork();
-  const { name, agent, provider, model } = account;
-  const isOwnDefault = agent !== "nit" || provider === "anthropic";
-  const def: Def = {
-    label: "Model",
-    doc: saving.error ? reasonOf(saving.error) : isOwnDefault ? "" : "Type the provider's name for it.",
-    find: "model",
-    control: { type: "text", placeholder: isOwnDefault ? "Default" : "Its name" },
-    default: "",
-    get: () => model,
-    set: (next) =>
-      saving.start(async () =>
-        keep(await api.saveAccount(name, { ...settingsOf(account), model: String(next) }), name),
-      ),
-  };
-  return (
-    <ModelRow
-      source={agent === "nit" ? provider : agent}
-      account={agent === "nit" ? name : undefined}
-      def={def}
-      ready
-      asked={name}
-    />
-  );
-}
-
-function AccountRow({ runner, why, onRemoved, account, ...choice }: RunnerRow & { account: AccountEntry }) {
-  const { name, agent, provider, folder, model, signIn: way, signedInAs } = account;
-  const isKey = way === "api-key" || agent === "nit";
-  const q = useQuery({ ...accountStatusQuery(name), enabled: !isKey });
-  const login = useSignIn();
-  const saving = useWork();
-  const now = q.data;
-  const isOther = !!signedInAs && !!now?.account && signedInAs.toLowerCase() !== now.account.toLowerCase();
-  const isOut = !!now && !now.loggedIn;
-  // Only Anthropic has a default nit knows.
-  const isModelMissing = agent === "nit" && provider !== "anthropic" && !model;
-  const error = login.error ?? saving.error;
-  const use = (who: string) =>
-    saving.start(async () => keep(await api.saveAccount(name, { ...settingsOf(account), "signed-in-as": who }), name));
-  const remove = () =>
-    saving.start(async () => {
-      keep(await api.saveAccount(name, null), name);
-      onRemoved();
-    });
-  const state = !now
-    ? { tone: "bg-ink-3", text: q.error ? "Couldn't check" : "Checking…" }
-    : !now.installed
-      ? { tone: "bg-orange", text: "Not installed" }
-      : isOut
-        ? { tone: "bg-orange", text: "Not signed in" }
-        : { tone: isOther ? "bg-orange" : "bg-green", text: now.account ?? "Signed in" };
-  return (
-    <ChoiceRow
-      {...choice}
-      label={name}
-      kind={runner.says}
-      find="account login api key"
-      hint={
-        error
-          ? reasonOf(error)
-          : isOther
-            ? `Set up for ${signedInAs}, but its folder is signed in as ${now.account}. Reviews with it are off.`
-            : why
-      }
-    >
-      {login.isWorking ? (
-        <Waiting onCancel={login.cancel} />
-      ) : (
-        <>
-          <Remove name={name} onRemove={remove} />
-          {isOther && now.account ? (
-            <Button size="sm" onClick={() => now.account && use(now.account)}>
-              Use {now.account}
-            </Button>
-          ) : null}
-          {folder && now?.installed && (isOut || isOther) ? (
-            <Button size="sm" onClick={() => login.signIn(name, { agent, folder })}>
-              Sign in
-            </Button>
-          ) : null}
-          {isModelMissing ? <Status tone="bg-orange" text="Needs a model" /> : isKey ? null : <Status {...state} />}
-        </>
-      )}
-    </ChoiceRow>
-  );
+/** An account of nit's: whether its login is in is asked for each. */
+function AccountRow({ account, ...row }: RunnerRow & { account: AccountEntry }) {
+  return <RunnerRow {...row} status={useAccount(account).state} />;
 }

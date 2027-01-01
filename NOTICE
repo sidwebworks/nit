@@ -14,6 +14,10 @@ Plugin logos (web/assets/plugins/)
   Gitleaks logo: Gitleaks, https://github.com/gitleaks
   Grype logo by Anchore, https://anchore.com, CC BY 4.0, https://creativecommons.org/licenses/by/4.0/
 
+Agent and provider logos (web/assets/agents/), each its owner's mark
+  Agents: the Agent Client Protocol registry, https://github.com/agentclientprotocol/registry
+  Providers: models.dev, https://github.com/sst/models.dev
+
 How nit talks to Claude Code (crates/nit-agents/src/claude.rs)
   claude-agent-sdk-python, https://github.com/anthropics/claude-agent-sdk-python
   Copyright (c) 2025 Anthropic, PBC

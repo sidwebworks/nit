@@ -14,7 +14,6 @@ import type { KeyProvider } from "~/shared/server/wire";
 import { INotificationService } from "~/shared/services/notification-service";
 import { useService } from "~/shared/state/service";
 import { useStore } from "~/shared/state/state";
-import type { Option } from "~/ui/Select";
 import { aiOf, runnerNamed, runnerOfAi, runnerOfPrefs, runnersOf } from "../runners";
 
 /** Everything set up to run AI, and which of it runs everywhere. */
@@ -53,9 +52,9 @@ export function useReviewRunner() {
   const others = runners.filter((r) => r.id === picked || (r.id !== primary.id && isHere(r.id)));
   // Picked, and taken out of your accounts since: still what is chosen.
   if (picked && !others.some((r) => r.id === picked)) others.push(runnerNamed(runners, picked));
-  const options: Option[] = [
-    { value: PRIMARY, label: `${primary.name} · default` },
-    ...others.map((r) => ({ value: r.id, label: r.name })),
+  const options = [
+    { value: PRIMARY, label: `${primary.name} · default`, logo: primary.logo },
+    ...others.map((r) => ({ value: r.id, label: r.name, logo: r.logo })),
   ];
   const pick = async (id: string) => {
     try {

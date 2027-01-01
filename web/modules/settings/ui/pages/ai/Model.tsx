@@ -82,8 +82,10 @@ export function ModelRow({
     );
   // The default leaves the choice to the source: empty for a provider, `default` for Claude Code.
   const own = String(def.default);
+  // Only Anthropic's API has a default nit knows: on another, nothing runs until one is picked.
+  const isNeeded = source === "openai" || source === "compatible";
   const options = [
-    { value: own, label: "Default" },
+    { value: own, label: isNeeded ? "Choose a model" : "Default" },
     ...listed.filter((m) => m.id !== own && m.id !== "default").map((m) => ({ value: m.id, label: m.name })),
     // Picked before, and no longer listed: still what is chosen.
     ...(value !== own && !listed.some((m) => m.id === value) ? [{ value, label: value }] : []),
