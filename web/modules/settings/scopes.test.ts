@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { RecentReview } from "~/shared/server/nit";
-import { findScopes, reviewOf, scopesOf, typedScope, widerScope } from "./ai-scopes";
+import { findScopes, reviewOf, scopesOf, typedScope, widerScope } from "./scopes";
 
 const review = (id: string, web: string | null, clone: string | null) => ({ id, web, clone }) as RecentReview;
 const reviews = [

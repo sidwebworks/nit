@@ -21,15 +21,15 @@ import { useService } from "~/shared/state/service";
 import { Button } from "~/ui/Button";
 import { Plus } from "~/ui/icons";
 import { useConfirm, useWork } from "~/ui/use-work";
-import { EVERYWHERE, reviewOf, scopesOf, typedScope, widerScope } from "../../../ai-scopes";
 import { type Auth, authStatus } from "../../../engine";
+import { EVERYWHERE, findScopes, reviewOf, type Scope, scopesOf, typedScope, widerScope } from "../../../scopes";
 import type { Def } from "../../../settings-defs";
 import { Status } from "../../controls/CheckAgain";
 import { Card, ChoiceRow, Cmd, Pending, Row, Section } from "../../controls/layout";
+import { ScopeSelect } from "../../controls/ScopeSelect";
 import { AddAccount } from "./AddAccount";
 import { ModelRow } from "./Model";
 import { PrimaryChoices, ScopedChoices } from "./PrimaryChoices";
-import { ScopeSelect } from "./ScopeSelect";
 import { keep, useSignIn, Waiting } from "./sign-in";
 
 /** The saved override of the scope `key`, when it sets something. */
@@ -71,6 +71,20 @@ function usePrimary(of: string, known: ReturnType<typeof useRunners>) {
     save,
     make: (next: string) => (of ? save(aiOf(next)) : preferences.updatePreferences(prefsOf(next))),
   };
+}
+
+/** The scopes with an account of their own; typing finds any other, or names one, to give it some. */
+function aiScopes(scopes: Scope[], shown: Scope, typed: string) {
+  const known = scopes.includes(shown) || shown === EVERYWHERE ? scopes : [shown, ...scopes];
+  const found = findScopes([EVERYWHERE, ...known], typed);
+  const others = found.filter((s) => s !== EVERYWHERE);
+  // The one picked is listed before anything is chosen for it.
+  const isListed = (s: Scope) => s.isSaved || s.key === shown.key;
+  return [
+    { label: "", items: found.filter((s) => s === EVERYWHERE) },
+    { label: "Exceptions", items: others.filter(isListed) },
+    { label: "Add an exception", items: typed.trim() ? others.filter((s) => !isListed(s)) : [] },
+  ];
 }
 
 /** The choice that leaves a scope to what the wider one runs. */
@@ -136,10 +150,11 @@ export function Accounts() {
         action={
           <div className="flex shrink-0 items-center gap-2">
             <ScopeSelect
+              label="Whose choices"
               shown={shown}
-              scopes={
-                primary.scopes.includes(shown) || shown === EVERYWHERE ? primary.scopes : [shown, ...primary.scopes]
-              }
+              groupsFor={(typed) => aiScopes(primary.scopes, shown, typed)}
+              placeholder="Repository, organization or ~/folder…"
+              empty="Type a repository (acme/shop), an organization (acme) or a folder (~/work)."
               onChange={setOf}
             />
             <Button onClick={() => setAdding(true)}>

@@ -7,7 +7,6 @@ import { IconButton } from "~/ui/Button";
 import { InfoCircle, Undo, WarningTriangle } from "~/ui/icons";
 import { POPUP } from "~/ui/Menu";
 import { Skeleton } from "~/ui/marks";
-import { Select } from "~/ui/Select";
 import { Kbd } from "~/ui/Tooltip";
 
 /**
@@ -390,11 +389,4 @@ export const useSettingsRepo = () => use(SettingsRepoContext);
 export function useRepoName() {
   const { review, choices } = useSettingsRepo();
   return choices.find((c) => c.value === review)?.label ?? "This repository";
-}
-
-/** Which repository a section is for, beside it: only on the Settings page, where there's a choice. */
-export function RepoPicker() {
-  const { review, choices, choose } = useSettingsRepo();
-  if (!choose || !review || !choices.length) return null;
-  return <Select label="Repository" prefix="For" value={review} options={choices} onChange={choose} />;
 }

@@ -13,7 +13,7 @@ export function lines(count: number, line = (n: number) => `line ${n}`) {
 /** A file or folder in the file list, by its own name: the row's full name says its counts and status too. */
 /** Settings → Languages for the review's own repository, over the default for every one. */
 export async function forThisRepository(page: Page) {
-  await page.getByRole("combobox", { name: "Repositories" }).click();
+  await page.getByRole("combobox", { name: "Repository", exact: true }).click();
   await page.getByRole("option").nth(1).click();
 }
 

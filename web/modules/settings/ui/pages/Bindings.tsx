@@ -11,8 +11,9 @@ import { Tooltip } from "~/ui/Tooltip";
 import { useWork } from "~/ui/use-work";
 import { Status, Unread } from "../controls/CheckAgain";
 import { TextField } from "../controls/fields";
-import { Card, Cmd, Page, Pending, RepoPicker, Row, Section, useSettingsRepo } from "../controls/layout";
+import { Card, Cmd, Page, Pending, Row, Section, useSettingsRepo } from "../controls/layout";
 import { Problems } from "../controls/Problems";
+import { RepoPicker } from "../controls/RepoPicker";
 
 /** A command, saved to your config file when you leave the field or press Enter. */
 function CommandRow({

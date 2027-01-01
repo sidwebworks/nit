@@ -1,5 +1,6 @@
 import { SETTINGS } from "../../../settings-defs";
-import { Card, Page, RepoPicker, Row, Section } from "../../controls/layout";
+import { Card, Page, Row, Section } from "../../controls/layout";
+import { RepoPicker } from "../../controls/RepoPicker";
 import { Setting } from "../../controls/Setting";
 import { Learned } from "./Learned";
 

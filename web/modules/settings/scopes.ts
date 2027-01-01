@@ -1,11 +1,11 @@
 import type { RecentReview } from "~/shared/server/nit";
 
 /**
- * Whose AI choices Settings shows: everywhere's, or those of a `[repo."…".ai]` key, which is a
+ * Whose choices Settings shows: everywhere's, or those of a `[repo."…".ai]` key, which is a
  * repository (`github.com/acme/shop`), an organization (`github.com/acme`) or a folder (`~/work`).
  */
 export type Scope = {
-  /** As config.toml has it. */
+  /** As config.toml has it; a review's id where a setting is asked for by review. */
   key: string;
   kind: "everywhere" | "organization" | "repository" | "folder";
   /** As it is read: github.com goes unsaid. */
@@ -24,6 +24,13 @@ function scopeOf(key: string, isSaved = false): Scope {
   const kind = key.split("/").length > 2 ? "repository" : "organization";
   return { key, kind, name: key.replace(/^github\.com\//i, ""), isSaved };
 }
+
+/** A repository nit reviewed, by the id of a review of it. */
+export const reviewedScope = (review: string, name: string): Scope => ({
+  ...scopeOf(name),
+  key: review,
+  kind: "repository",
+});
 
 /** A review's repository, `github.com/Acme/shop`; its clone's folder when it is on no host. */
 const repoOf = (r: RecentReview) => r.web?.replace(/^https?:\/\//, "") ?? r.clone;

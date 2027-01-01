@@ -14,14 +14,14 @@ import { Button, IconButton } from "~/ui/Button";
 import { Switch } from "~/ui/Field";
 import { Check, Code, Copy, Download, Plus, Sparks, Undo, WarningTriangle } from "~/ui/icons";
 import { POPUP } from "~/ui/Menu";
-import { Select } from "~/ui/Select";
 import { SidePanel, SidePanelBody } from "~/ui/SidePanel";
 import { Tooltip } from "~/ui/Tooltip";
 import { useWork } from "~/ui/use-work";
 import { ILanguageServersService, newForm } from "../language-servers-service";
 import { Unread } from "./controls/CheckAgain";
 import { Segmented } from "./controls/fields";
-import { About, Find, Page, Pending, Section, useRepoName, useSettingsRepo } from "./controls/layout";
+import { About, Find, Page, Pending, Section, useSettingsRepo } from "./controls/layout";
+import { RepoPicker } from "./controls/RepoPicker";
 import { ABOVE, type Health, HealthLine, TILE, TILE_OPEN } from "./controls/tiles";
 import { ServerForm } from "./ServerForm";
 
@@ -115,33 +115,6 @@ function bucketOf(language: Language): Exclude<State, "all"> {
  * its default, or the one picked, where it is that repository's own choice over the default.
  */
 type Scope = "every" | "here";
-const EVERY = "every";
-
-/** Every repository, or one of them: what the page's switches change. */
-function ScopePicker({ scope, onScope }: { scope: Scope; onScope: (scope: Scope) => void }) {
-  const { review, choices, choose } = useSettingsRepo();
-  const label = useRepoName();
-  if (!review) return null;
-  // The one shown first after every repository, then the others.
-  const current = { value: review, label };
-  const repos = [current, ...(choose ? choices.filter((c) => c.value !== review) : [])];
-  return (
-    <Select
-      label="Repositories"
-      prefix="For"
-      value={scope === "every" ? EVERY : review}
-      options={[{ value: EVERY, label: "Every repository" }, ...repos]}
-      onChange={(v) => {
-        if (v === EVERY) {
-          onScope("every");
-          return;
-        }
-        if (v !== review) choose?.(v);
-        onScope("here");
-      }}
-    />
-  );
-}
 
 /**
  * Every language nit reads, in one table: a server or none, each is a language. For every
@@ -184,7 +157,9 @@ export function LanguageServers() {
       action={
         <div className="flex items-center gap-2">
           <Segmented label="Server state" value={filter} options={filters} onChange={setFilter} />
-          <ScopePicker scope={scope} onScope={setScope} />
+          <RepoPicker
+            everywhere={{ isShown: scope === "every", onChange: (isShown) => setScope(isShown ? "every" : "here") }}
+          />
         </div>
       }
     >
