@@ -17,7 +17,7 @@ import { currentFileOf, IReviewService } from "~/modules/review/review-service";
 import { ChangesPane } from "~/modules/review/ui/ChangesPane";
 import { FilePane } from "~/modules/review/ui/FilePane";
 import { FocusRail } from "~/modules/review/ui/Focus";
-import { StaleBar } from "~/modules/review/ui/StaleBar";
+import { StaleToast } from "~/modules/review/ui/StaleToast";
 import { useFindMarks } from "~/modules/search/marks";
 import { loadSettings, SettingsDialog } from "~/modules/settings/ui/SettingsEntry";
 import { HoverCard } from "~/modules/symbols/ui/HoverCard";
@@ -218,7 +218,7 @@ function ReviewWindow() {
       {/* Under a side pane's overlay nothing takes the focus or a click: the pane has them. */}
       <div inert={narrow && (files || right)} className="flex min-h-0 flex-1 flex-col">
         {focus ? null : <TitleBar />}
-        <StaleBar />
+        <StaleToast />
         <div className="flex min-h-0 flex-1">
           {focus ? <FocusRail /> : null}
           {files && !narrow ? <LeftPane /> : null}

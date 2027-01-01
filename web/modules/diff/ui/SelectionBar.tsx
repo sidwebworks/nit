@@ -34,7 +34,10 @@ export function SelectionBar() {
   return (
     // About the selected lines: pressing it mustn't let them go (useQuietingClicks), or the bar is
     // gone before its click lands.
-    <div data-about-cursor="" className="pointer-events-none absolute inset-x-0 bottom-4 z-20 flex justify-center">
+    <div
+      data-about-cursor=""
+      className="pointer-events-none absolute inset-x-0 bottom-[calc(1rem+var(--standing-room,0px))] z-20 flex justify-center"
+    >
       <div className="pop pointer-events-auto starting:scale-97 starting:opacity-0 flex h-8 items-center gap-0.5 rounded-card bg-overlay py-1 pr-1 pl-3 shadow-pop">
         <span className="mr-1.5 text-caption text-ink-3 tabular-nums">{lines} lines</span>
         {actions.map(({ action, word }) => (

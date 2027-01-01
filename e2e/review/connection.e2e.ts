@@ -32,7 +32,7 @@ test("while nit isn't answering, a card at the bottom centre of every screen say
 
   await gone();
   await expect(page.getByText("Run nit in a terminal to start it.")).toBeVisible();
-  const box = await page.locator(".connection").boundingBox();
+  const box = await page.locator(".standing:has(.standing-card)").boundingBox();
   const bar = await page.locator("[data-foot-bar]").boundingBox();
   if (!box) throw new Error("the connection card has no box");
   if (!bar) throw new Error("the foot bar has no box");

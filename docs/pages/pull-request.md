@@ -30,7 +30,7 @@ GitHub's Dependabot alerts and code scanning alerts for the changed files show b
 
 ## New commits
 
-When the branch gets new commits, a bar says the review is out of date. Refresh in that bar, or `key:reload`, reads them.
+When the branch gets new commits, a card at the foot of the window says the review is out of date. Refresh in that card, or `key:reload`, reads them.
 
 ## Compare with something else
 

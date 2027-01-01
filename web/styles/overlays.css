@@ -341,27 +341,37 @@
    --toast-index (0 is the newest), --toast-height, --toast-frontmost-height, --toast-offset-y
    (the heights of the newer ones below), --toast-swipe-movement-y. */
 .toast-viewport,
-.connection {
+.standing {
   --foot: 16px;
   position: fixed;
   inset-inline: 0;
   bottom: var(--foot);
-  z-index: 60;
   width: min(420px, calc(100vw - 32px));
   margin-inline: auto;
 }
+.toast-viewport {
+  z-index: 60;
+}
 /* A page with a bar at its foot (the status bar, focus mode's key hints) keeps it in sight. */
-body:has([data-foot-bar]) :is(.toast-viewport, .connection) {
+body:has([data-foot-bar]) :is(.toast-viewport, .standing) {
   --foot: 44px;
 }
-/* nit isn't answering (app/Connection.tsx): the card stays at the foot, the toasts above it. */
-body:has(.connection-card) .toast-viewport {
-  bottom: calc(var(--foot) + 64px);
+/* A card that stays (ui/StandingCard.tsx: nit isn't answering, the review is out of date) is at the
+   foot. What else is there moves up by its room: the toasts, the selected lines' bar
+   (SelectionBar.tsx), and the end of the code, whose last lines would be under it for good. */
+body:has(.standing-card) {
+  --standing-room: 64px;
 }
-body:has([data-unreachable]) .connection {
+.toast-viewport {
+  bottom: calc(var(--foot) + var(--standing-room, 0px));
+}
+[data-diff-scroll] {
+  padding-bottom: var(--standing-room, 0px);
+}
+body:has([data-unreachable]) .standing {
   display: none;
 }
-.connection-card {
+.standing-card {
   transition:
     transform 180ms var(--ease-out),
     opacity 180ms var(--ease-out);

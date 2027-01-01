@@ -58,7 +58,7 @@ export function afterLooking(news: AgentNews | null, looked: AnswerAt[]): AgentN
 const byAgent = (stale: Stale) => stale.agent.length > 0;
 
 /**
- * What the bar over the code says, one thing at a time:
+ * what the card at the foot says, one thing at a time:
  * - `waiting`: your agent answered while you write; its changes come in when you're done.
  * - `stale`: the code moved, and not by your agent on your comments. Yours to refresh.
  * - `changed`: your agent's changes are in, and you haven't looked at them.

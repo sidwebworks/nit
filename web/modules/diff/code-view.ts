@@ -166,10 +166,12 @@ function revealLine(side: "additions" | "deletions", line: number, tries = 10) {
   }
   const row = el.getBoundingClientRect();
   const box = scroller.getBoundingClientRect();
+  // The room kept under the code for a card at the window's foot (overlays.css): a line there is hidden.
+  const foot = box.bottom - (Number.parseFloat(getComputedStyle(scroller).paddingBottom) || 0) - EDGE;
   if (row.bottom < box.top || row.top > box.bottom)
     scroller.scrollTop += row.top - box.top - (box.height - row.height) / 2;
   else if (row.top < box.top + EDGE) scroller.scrollTop -= box.top + EDGE - row.top;
-  else if (row.bottom > box.bottom - EDGE) scroller.scrollTop += row.bottom - (box.bottom - EDGE);
+  else if (row.bottom > foot) scroller.scrollTop += row.bottom - foot;
 }
 
 /** The code on screen, while a pane shows code: the page's keys reach it without loading it. */
