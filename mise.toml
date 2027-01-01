@@ -77,6 +77,8 @@ run = ["cargo test --manifest-path crates/Cargo.toml", "bun test"]
 description = "The browser tests: a debug nit and a stand-in GitHub for each worker, Chromium through Playwright (e2e/README.md): mise e2e -- [folder or file]"
 depends = ["build:ui"]
 dir = "e2e"
+# A run that takes over the last one's warm session fails its first tests: "Must start tracing".
+env = { FLASHWRIGHT_SESSION = "0" }
 run = """
 bun install --frozen-lockfile
 bun check -p .
