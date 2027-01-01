@@ -236,13 +236,8 @@ fn callers(reaching: &[(&Value, usize)]) -> Option<Risk> {
 }
 
 /// Each changed file the risks are in, in the change's order: the places its declarations
-/// reach, how many of them no test uses, and whether it is a backdated migration.
-fn at_risk(
-    paths: &[&str],
-    reaching: &[(&Value, usize)],
-    untested: &[&str],
-    backdated: &[&str],
-) -> Vec<FileRisk> {
+/// reach, and whether it is a backdated migration.
+fn at_risk(paths: &[&str], reaching: &[(&Value, usize)], backdated: &[&str]) -> Vec<FileRisk> {
     paths
         .iter()
         .map(|&path| FileRisk {
@@ -252,10 +247,9 @@ fn at_risk(
                 .filter(|(d, _)| d["path"] == path)
                 .map(|(_, n)| n)
                 .sum(),
-            untested: untested.iter().filter(|p| **p == path).count(),
             backdated: backdated.contains(&path),
         })
-        .filter(|r| r.uses > 0 || r.untested > 0 || r.backdated)
+        .filter(|r| r.uses > 0 || r.backdated)
         .collect()
 }
 
@@ -284,26 +278,11 @@ async fn work_out(s: &AppState, text: &str) -> Rating {
             newest,
         });
     }
-    let untested: Vec<_> = super::agent::tested(s, text, &categories)
-        .await
-        .into_iter()
-        .filter(|t| t.in_change.is_empty() && t.elsewhere.is_empty())
-        .collect();
-    if let Some(first) = untested.first() {
-        risks.push(Risk::Untested {
-            name: first.name.clone(),
-            path: first.path.clone(),
-            line: first.line,
-            count: untested.len(),
-        });
-    }
-    let untested_paths: Vec<&str> = untested.iter().map(|t| t.path.as_str()).collect();
     let backdated: Vec<&str> = backdated.iter().map(|(p, _)| p.as_str()).collect();
     Rating {
         at_risk: at_risk(
             &files.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(),
             &reaching,
-            &untested_paths,
             &backdated,
         ),
         ..rate(&lines, risks)
@@ -397,29 +376,17 @@ mod tests {
     }
 
     #[test]
-    fn each_file_the_risks_are_in_says_what_it_reaches_what_is_untested_and_if_it_is_backdated() {
+    fn each_file_the_risks_are_in_says_what_it_reaches_and_if_it_is_backdated() {
         let impact = json!({"symbols": [
             {"name": "pay", "path": "a.ts", "line": 9, "uses": 6, "places": [{}], "readers": []},
             {"name": "refund", "path": "a.ts", "line": 20, "uses": 2, "places": [{}], "readers": []},
         ]});
         let reaching = reaching(&impact, &BTreeMap::new());
-        let risky = at_risk(
-            &["a.ts", "b.ts", "c.sql", "d.ts"],
-            &reaching,
-            &["b.ts", "a.ts", "b.ts"],
-            &["c.sql"],
-        );
+        let risky = at_risk(&["a.ts", "b.ts", "c.sql"], &reaching, &["c.sql"]);
         let summary: Vec<_> = risky
             .iter()
-            .map(|r| (r.path.as_str(), r.uses, r.untested, r.backdated))
+            .map(|r| (r.path.as_str(), r.uses, r.backdated))
             .collect();
-        assert_eq!(
-            summary,
-            [
-                ("a.ts", 8, 1, false),
-                ("b.ts", 0, 2, false),
-                ("c.sql", 0, 0, true)
-            ]
-        );
+        assert_eq!(summary, [("a.ts", 8, false), ("c.sql", 0, true)]);
     }
 }

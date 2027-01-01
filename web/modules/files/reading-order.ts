@@ -22,12 +22,9 @@ const KINDS = Object.keys(KIND_NAME) as (keyof typeof KIND_NAME)[];
 
 const fill = (f: ChangedFile) => (f.viewed ? "viewed" : "read");
 
-/** How far a risk reaches: a migration out of order first, then the most used, then the least tested. */
+/** How far a risk reaches: a migration out of order first, then the most used. */
 const weigh = (a: ChangedFile, b: ChangedFile) =>
-  Number(a.viewed) - Number(b.viewed) ||
-  Number(b.isBackdated) - Number(a.isBackdated) ||
-  b.uses - a.uses ||
-  b.untested - a.untested;
+  Number(a.viewed) - Number(b.viewed) || Number(b.isBackdated) - Number(a.isBackdated) || b.uses - a.uses;
 
 export function stagesOf(files: readonly ChangedFile[]): Stage[] {
   const closely = files.filter((f) => f.isAtRisk).toSorted(weigh);
@@ -73,7 +70,6 @@ export function reasonsOf(f: ChangedFile, rating: Rating | undefined): { n: stri
   return [
     ...(f.isBackdated ? [{ n: "", words: "dated before the newest migration" }] : []),
     ...(f.uses ? [{ n: count(f.uses), words: `${f.uses === 1 ? "place uses" : "places use"} ${what}` }] : []),
-    ...(f.untested ? [{ n: count(f.untested), words: "untested" }] : []),
   ];
 }
 

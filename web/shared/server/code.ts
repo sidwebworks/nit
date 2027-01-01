@@ -16,10 +16,6 @@ export type FileRisk = {
    */
   uses: number;
   /**
-   * Its changed declarations that no test uses.
-   */
-  untested: number;
-  /**
    * A migration dated before the base's newest.
    */
   backdated: boolean;
@@ -193,7 +189,7 @@ export type Rating = {
   risks: Array<RatingRisk>;
   /**
    * Each file the risks are in, in the change's order. [`rate`] leaves it empty: the caller
-   * that read the uses and the tests fills it. No default, so a rating kept from before it
+   * that read the uses fills it. No default, so a rating kept from before it
    * existed is worked out again.
    */
   atRisk: Array<FileRisk>;
@@ -202,7 +198,7 @@ export type Rating = {
 export type RatingLevel = "quick" | "light" | "medium" | "heavy";
 
 /**
- * Something the change can break or leaves unchecked, with the place to look.
+ * Something the change can break, with the place to look.
  */
 export type RatingRisk =
   | {
@@ -218,13 +214,6 @@ export type RatingRisk =
     "kind": "backdated";
     path: string;
     newest: string;
-  }
-  | {
-    "kind": "untested";
-    name: string;
-    path: string;
-    line: number;
-    count: number;
   }
   | {
     "kind": "found";

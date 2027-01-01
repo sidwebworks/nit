@@ -38,13 +38,12 @@ test("the bar leaves out what the change has none of, code to read first", () =>
 
 test("each risk has a chip and a line", () => {
   const callers = { kind: "callers", name: "pay", path: "a.ts", line: 3, removed: false, uses: 6, others: 0 } as const;
-  expect(riskChip(callers)).toBe("6 places");
-  expect(riskLine(callers)).toBe("pay changed shape; 6 places use it");
-  expect(riskLine({ ...callers, removed: true, uses: 1, others: 2 })).toBe("pay removed; 1 place still uses it");
+  expect(riskChip(callers)).toBe("6 uses elsewhere");
+  expect(riskLine(callers)).toBe("pay changed, and 6 places outside this change use it");
+  expect(riskLine({ ...callers, removed: true, uses: 1, others: 2 })).toBe(
+    "pay is gone, but 1 place outside this change still uses it",
+  );
   expect(riskWhy({ ...callers, others: 2 })).toContain("2 more changed names are used outside it too.");
-  const untested = { kind: "untested", name: "pay", path: "a.ts", line: 3, count: 1 } as const;
-  expect(riskLine(untested)).toBe("pay changed and no test uses it");
-  expect(riskLine({ ...untested, count: 3 })).toBe("3 changes no test uses");
   const found = {
     kind: "found",
     said: "total drops the cents.",
@@ -56,7 +55,9 @@ test("each risk has a chip and a line", () => {
   expect(riskChip({ ...found, count: 2 })).toBe("2 found by AI");
   expect(riskLine(found)).toBe("total drops the cents.");
   expect(riskLine({ ...found, count: 3 })).toBe("total drops the cents. And 2 more");
-  expect(riskChip({ kind: "backdated", path: "db/1_a.sql", newest: "2_b.sql" })).toBe("Out of order");
+  const backdated = { kind: "backdated", path: "db/1_a.sql", newest: "2_b.sql" } as const;
+  expect(riskChip(backdated)).toBe("migration out of order");
+  expect(riskLine(backdated)).toBe("1_a.sql is dated before the newest migration");
 });
 
 test("the ring's name says what its colour does: risks found, or none", () => {

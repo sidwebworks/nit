@@ -148,7 +148,7 @@ function StartReading({ files, stages }: { files: ChangedFile[]; stages: Stage[]
   );
 }
 
-/** What can break: each file that something outside the change leans on, or nothing tests, and why. */
+/** What can break: each file that something outside the change leans on, and why. */
 function Closely({ stage, rating, found }: { stage: Stage; rating: Rating; found: RatingRisk[] }) {
   return (
     <section aria-label={NAME.closely}>

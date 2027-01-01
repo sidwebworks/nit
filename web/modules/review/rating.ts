@@ -18,15 +18,13 @@ export const BARS: Record<RatingLevel, number> = { quick: 1, light: 2, medium: 3
 
 const file = (path: string) => basename(path);
 
-/** A risk in a few words, for a chip on a row. */
+/** A risk in a few words, for the status bar or a row of the Launchpad. */
 export function riskChip(r: RatingRisk): string {
   switch (r.kind) {
     case "callers":
-      return counted(r.uses, "place");
+      return `${counted(r.uses, "use")} elsewhere`;
     case "backdated":
-      return "Out of order";
-    case "untested":
-      return `${r.count} untested`;
+      return "migration out of order";
     case "found":
       return `${r.count} found by AI`;
   }
@@ -37,12 +35,10 @@ export function riskLine(r: RatingRisk): string {
   switch (r.kind) {
     case "callers":
       return r.removed
-        ? `${r.name} removed; ${counted(r.uses, "place")} still use${r.uses === 1 ? "s" : ""} it`
-        : `${r.name} changed shape; ${counted(r.uses, "place")} use${r.uses === 1 ? "s" : ""} it`;
+        ? `${r.name} is gone, but ${counted(r.uses, "place")} outside this change still use${r.uses === 1 ? "s" : ""} it`
+        : `${r.name} changed, and ${counted(r.uses, "place")} outside this change use${r.uses === 1 ? "s" : ""} it`;
     case "backdated":
-      return "Migration dated before the base's newest";
-    case "untested":
-      return r.count === 1 ? `${r.name} changed and no test uses it` : `${r.count} changes no test uses`;
+      return `${file(r.path)} is dated before the newest migration`;
     case "found":
       return r.count === 1 ? r.said : `${r.said} And ${r.count - 1} more`;
   }
@@ -55,18 +51,16 @@ export function riskWhy(r: RatingRisk): string {
       const more = r.others
         ? ` ${counted(r.others, "more changed name")} ${r.others === 1 ? "is" : "are"} used outside it too.`
         : "";
-      return `Places outside the change that use ${r.name} may break.${more} Open it to see where.`;
+      return `They may break.${more} Open it to see where.`;
     }
     case "backdated":
-      return `${file(r.path)} sorts before ${r.newest}: a database that ran the newer one runs it out of order, or never.`;
-    case "untested":
-      return `No test uses ${r.count === 1 ? "it" : `them; ${r.name} in ${file(r.path)} is the first`}, in the change or outside it.`;
+      return `A database that ran ${r.newest} runs this one out of order, or never.`;
     case "found":
       return "A co-review found this and nit checked the code it cites. It's a proposed comment there: dismiss it if it's wrong.";
   }
 }
 
-/** The breakdown's first line: the code to read, and what the rest of the change was. */
+/** The code to read, which the level comes from. */
 export function readLine(r: Rating): string {
   if (!r.read) return r.total ? "No code to read" : "No changes";
   return `${counted(r.read, "line")} to read in ${counted(r.files, "file")}`;
@@ -100,4 +94,4 @@ export function levelLabel(r: Rating): string {
 }
 
 export const NO_RISKS_WHY =
-  "Nothing outside the change uses what it changed the shape of, no migration is out of order, and a test in the change touches each change.";
+  "Nothing outside this change uses a function or type it removed or gave another signature, and no migration is out of order.";

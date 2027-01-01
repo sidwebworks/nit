@@ -126,8 +126,8 @@ function factsAt(s: State, file: FileDiffMetadata): Fact[] {
   const { comments: drafts, findings } = draftTallyAt(s.drafts, path);
   const merge = mergeCheck(s);
   const conflict = !!itemAt(merge?.conflicts, path);
-  // What the rating found here: places outside the change it reaches, code no test uses, a
-  // migration dated too early. Orange, like the rating's risk row.
+  // What the rating found here: places outside the change it reaches, a migration
+  // dated too early. Orange, like the rating's risk row.
   const risk = itemAt(ratingNow(s)?.atRisk, path);
   // The last co-review read it: a small accent mark before the counts, what it checked last in the
   // title. One it should have read and didn't say it did gets a hollow mark instead.
@@ -156,14 +156,9 @@ function factsAt(s: State, file: FileDiffMetadata): Fact[] {
       said: "Migration dated before the base's newest",
       marks: [{ text: "!  ", color: "var(--orange)" }],
     },
-    // One mark: what it reaches outside the change, else that no test covers it. The title says both.
     !!risk?.uses && {
       said: `Reaches ${counted(risk.uses, "place")} outside the change`,
       marks: [{ text: `↗${risk.uses}  `, color: "var(--orange)" }],
-    },
-    !!risk?.untested && {
-      said: `${counted(risk.untested, "changed declaration")} no test uses`,
-      marks: risk.uses ? [] : [{ text: "◌  ", color: "var(--orange)" }],
     },
     {
       ...(packages ? { said: `Packages: ${packageCounts(packages)}` } : {}),

@@ -33,7 +33,6 @@ export const TO_REVIEW: Telling = {
   words: (f) => [
     ...(f.uses ? [`used in ${counted(f.uses, "place")} outside`] : []),
     ...(f.isBackdated ? ["dated before the base's newest"] : []),
-    ...(f.untested ? [`${counted(f.untested, "change")} no test uses`] : []),
     ...factsOf(f),
   ],
 };

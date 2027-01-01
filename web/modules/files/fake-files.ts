@@ -8,7 +8,6 @@ export const changedFile = (path: string, more: Partial<ChangedFile> = {}): Chan
   kind: "read",
   viewed: false,
   uses: 0,
-  untested: 0,
   isBackdated: false,
   isAtRisk: false,
   flagged: 0,

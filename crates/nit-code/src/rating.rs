@@ -51,7 +51,7 @@ pub enum Level {
     Heavy,
 }
 
-/// Something the change can break or leaves unchecked, with the place to look.
+/// Something the change can break, with the place to look.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(
     any(test, feature = "testing"),
@@ -74,14 +74,6 @@ pub enum Risk {
     /// A migration dated before the base's newest: it runs out of order, or never.
     #[serde(rename_all = "camelCase")]
     Backdated { path: String, newest: String },
-    /// Changed declarations no test uses, in the change or outside it: the first, and how many.
-    #[serde(rename_all = "camelCase")]
-    Untested {
-        name: String,
-        path: String,
-        line: u32,
-        count: usize,
-    },
     /// What a co-review found and nit checked, still waiting for the reviewer: the first
     /// finding's opening sentence and its lines, and how many there are.
     #[serde(rename_all = "camelCase")]
@@ -102,8 +94,6 @@ pub struct FileRisk {
     pub path: String,
     /// Places outside the change that its changed or removed declarations reach.
     pub uses: usize,
-    /// Its changed declarations that no test uses.
-    pub untested: usize,
     /// A migration dated before the base's newest.
     pub backdated: bool,
 }
@@ -130,7 +120,7 @@ pub struct Rating {
     pub areas: Vec<String>,
     pub risks: Vec<Risk>,
     /// Each file the risks are in, in the change's order. [`rate`] leaves it empty: the caller
-    /// that read the uses and the tests fills it. No default, so a rating kept from before it
+    /// that read the uses fills it. No default, so a rating kept from before it
     /// existed is worked out again.
     pub at_risk: Vec<FileRisk>,
 }

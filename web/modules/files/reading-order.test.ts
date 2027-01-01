@@ -21,13 +21,12 @@ test("what can break is read first, then the code, then what only needs a skim",
 
 test("of what can break, a migration out of order is first, then the most used, and what you viewed is last", () => {
   const files = [
-    risky("untested.ts", { untested: 3 }),
     risky("done.ts", { uses: 90, viewed: true }),
     risky("some.ts", { uses: 4 }),
     risky("most.ts", { uses: 67 }),
     risky("late.sql", { isBackdated: true }),
   ];
-  expect(pathsOf(files)[0]).toEqual(["late.sql", "most.ts", "some.ts", "untested.ts", "done.ts"]);
+  expect(pathsOf(files)[0]).toEqual(["late.sql", "most.ts", "some.ts", "done.ts"]);
 });
 
 test("a large change groups its tests, docs and generated files, and a small one names them", () => {
@@ -48,7 +47,7 @@ test("a reason names what is used only where the count is that name's own", () =
     risks: [{ kind: "callers", name: "LiveEvent", path: "types.rs", line: 1, removed: false, uses: 67, others: 0 }],
   } as unknown as Rating;
   const said = (f: ChangedFile) => reasonsOf(f, rating).map((r) => `${r.n} ${r.words}`);
-  expect(said(risky("types.rs", { uses: 67, untested: 2 }))).toEqual(["67 places use LiveEvent", "2 untested"]);
+  expect(said(risky("types.rs", { uses: 67 }))).toEqual(["67 places use LiveEvent"]);
   expect(said(risky("types.rs", { uses: 70 }))).toEqual(["70 places use it"]);
   expect(said(risky("live.rs", { uses: 1 }))).toEqual(["1 place uses it"]);
 });

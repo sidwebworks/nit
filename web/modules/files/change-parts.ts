@@ -22,8 +22,6 @@ export type ChangedFile = {
   viewed: boolean;
   /** Places outside the change that use what it changed. */
   uses: number;
-  /** Of what it changed, how much no test uses. */
-  untested: number;
   /** A migration dated before the base's newest. */
   isBackdated: boolean;
   isAtRisk: boolean;
@@ -51,7 +49,6 @@ export function riskOf(rating: Rating | null | undefined) {
     const risk = risks.get(path);
     return {
       uses: risk?.uses ?? 0,
-      untested: risk?.untested ?? 0,
       isBackdated: !!risk?.backdated,
       isAtRisk: !!risk,
     };

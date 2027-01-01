@@ -31,7 +31,6 @@ const COLUMNS: { name: string; look: string; why?: string }[] = [
   { name: "Size", look: LEVELS, why: "How much there is to read" },
   { name: "Files", look: FILES, why: "Its files, and how many you viewed once you started" },
   { name: "Affects", look: RISK, why: "Places outside the change that use what it changed or removed" },
-  { name: "Untested", look: RISK, why: "Changed functions and types that no test uses" },
 ];
 
 /** The columns' names, over the rows they are for. */
@@ -130,7 +129,6 @@ function Columns({
 }) {
   const rating = review?.rating;
   const callers = rating?.risks.find((r) => r.kind === "callers");
-  const untested = rating?.risks.find((r) => r.kind === "untested");
   return (
     <>
       {whose.web ? (
@@ -165,7 +163,6 @@ function Columns({
         {review ? <span className="sr-only"> {review.progress?.files === 1 ? "file" : "files"}</span> : null}
       </span>
       <Risk risk={callers} n={callers?.uses} />
-      <Risk risk={untested} n={untested?.count} />
       {/* The time gives way to the row's buttons on the one you point at. */}
       <span
         className={`${WHEN} ${hasButtons ? "group-has-focus-visible/row:opacity-0 group-hover/row:opacity-0" : ""}`}

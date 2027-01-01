@@ -8,7 +8,7 @@ import { useService } from "~/shared/state/service";
 import { isAiBusy, useStore } from "~/shared/state/state";
 import { EXPLAINED_OFF } from "~/ui/Button";
 import { LineCounts } from "~/ui/files";
-import { Sparks } from "~/ui/icons";
+import { NavArrowRight, ShieldCheck, Sparks, WarningTriangle } from "~/ui/icons";
 import { MENU_ITEM, POPUP } from "~/ui/Menu";
 import { Spinner, statusItem } from "~/ui/marks";
 import { Tooltip } from "~/ui/Tooltip";
@@ -32,8 +32,8 @@ import {
 
 /**
  * A review's rating (`server/rating.rs`): a ring of four arcs filled to the effort level, green
- * when nit found no risk and orange when it found one. The breakdown under it says why: the share
- * of the change that needs reading, then each risk, which opens where it is.
+ * when nit found no risk and orange when it found one. The breakdown under it says why: what the
+ * changed lines are, then each risk, which opens where it is.
  */
 
 /** An arc of the ring's circle, from one angle to another, in degrees from twelve o'clock. */
@@ -46,24 +46,18 @@ function arc(size: number, stroke: number, from: number, to: number) {
   return `M${at(from)} A${r} ${r} 0 0 1 ${at(to)}`;
 }
 
-/**
- * The ring. Its gaps keep it apart from the viewed-files ring beside it in the header; a small
- * ring needs wider ones to show them.
- */
+/** The ring. Its gaps keep it apart from the viewed-files ring beside it in the header. */
 export function Ring({ rating, size = 14 }: { rating: Rating; size?: number }) {
-  const large = size > 20;
-  const stroke = large ? 5 : 2;
-  const gap = large ? 12 : 30;
   const tone = rating.risks.length ? "var(--orange)" : "var(--green)";
   return (
     <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} aria-hidden="true" className="shrink-0">
       {[0, 1, 2, 3].map((i) => (
         <path
           key={i}
-          d={arc(size, stroke, i * 90 + gap / 2, (i + 1) * 90 - gap / 2)}
+          d={arc(size, 2, i * 90 + 15, (i + 1) * 90 - 15)}
           fill="none"
           stroke={i < BARS[rating.level] ? tone : "var(--line-strong)"}
-          strokeWidth={stroke}
+          strokeWidth={2}
           strokeLinecap="round"
         />
       ))}
@@ -72,28 +66,37 @@ export function Ring({ rating, size = 14 }: { rating: Rating; size?: number }) {
 }
 
 const SHADE: Record<string, string> = {
-  read: "bg-ink-2",
-  tests: "bg-ink-3",
+  read: "bg-accent-solid",
+  tests: "bg-ink-2",
   docs: "bg-ink-3",
-  reformatted: "bg-line-strong",
-  generated: "bg-line",
+  reformatted: "bg-ink-3/60",
+  generated: "bg-line-strong",
 };
 
-/** The change by what it asks: code to read first, what needs no reading last. */
-export function ShareBar({ rating }: { rating: Rating }) {
+/**
+ * What the changed lines are: code to read first, what needs no reading last. Each part of the bar
+ * is named under it. All code to read needs no bar: the line over it says so.
+ */
+function Shares({ rating }: { rating: Rating }) {
   const shown = parts(rating);
-  if (!shown.length) return null;
-  const said = shown.map((p) => `${p.label} ${count(p.lines)}`).join(" · ");
+  if (shown.length < 2) return null;
   return (
-    <div>
-      <Tooltip label={said}>
-        <div role="img" aria-label={said} className="flex h-1.5 gap-px">
-          {shown.map((p) => (
-            <span key={p.key} className={`h-full min-w-0.5 ${SHADE[p.key]}`} style={{ flexGrow: p.lines }} />
-          ))}
-        </div>
-      </Tooltip>
-    </div>
+    <>
+      <div aria-hidden className="mt-3 flex h-1.5 gap-px overflow-hidden rounded-full">
+        {shown.map((p) => (
+          <span key={p.key} className={`h-full min-w-1 ${SHADE[p.key]}`} style={{ flexGrow: p.lines }} />
+        ))}
+      </div>
+      <ul aria-label="Changed lines" className="mt-2 text-caption">
+        {shown.map((p) => (
+          <li key={p.key} className="flex h-6 items-center gap-2 text-ink-2">
+            <span aria-hidden className={`size-2 shrink-0 rounded-xs ${SHADE[p.key]}`} />
+            <span className="min-w-0 flex-1 truncate">{p.label}</span>
+            <span className="text-ink-3 tabular-nums">{counted(p.lines, "line")}</span>
+          </li>
+        ))}
+      </ul>
+    </>
   );
 }
 
@@ -121,66 +124,6 @@ function useLookForRisks() {
     : "A co-review that looks only for what these counts can't see: changed behaviour behind the same signature, permissions, money and time, work running at once. What it finds is checked against the code and proposed as comments.";
   return { label, why, running, look: () => gate(() => jobs.coreview("risks")) };
 }
-
-const DOT = "mt-[7px] size-1.5 shrink-0 rounded-full";
-
-/** What a change with no risk says in place of its risks, so green never stands unexplained. */
-function NoRisks() {
-  return (
-    <Tooltip label={NO_RISKS_WHY}>
-      <li className="flex gap-2 py-1 text-body text-green-ink">
-        <span className={`${DOT} bg-green`} />
-        <span>No risks found</span>
-      </li>
-    </Tooltip>
-  );
-}
-
-/** The size of the change in words: the lines to read, and the areas when there are several. */
-function SizeLines({ rating }: { rating: Rating }) {
-  const areas = areasLine(rating.areas);
-  const setAside = rating.total - rating.read;
-  return (
-    <>
-      <li className="flex gap-2 py-1 text-body text-ink-2">
-        <span className={`${DOT} bg-ink-2`} />
-        <span>
-          {readLine(rating)}
-          {setAside > 0 && rating.read > 0 ? (
-            <span className="text-ink-3"> of {count(rating.total)} changed</span>
-          ) : null}
-        </span>
-      </li>
-      {areas ? (
-        <li className="flex gap-2 py-1 text-body text-ink-2">
-          <span className={`${DOT} bg-line-strong`} />
-          <span>{areas}</span>
-        </li>
-      ) : null}
-    </>
-  );
-}
-
-/** The large ring with the level as a number, then the level: the top of the breakdown. */
-function Head({ rating }: { rating: Rating }) {
-  return (
-    <div className="flex items-center gap-3.5">
-      <div className="relative shrink-0">
-        <Ring rating={rating} size={56} />
-        <span className="absolute inset-0 flex items-center justify-center tabular-nums">
-          <span className="text-display font-semibold text-ink">{BARS[rating.level]}</span>
-          <span className="mt-1.5 text-caption text-ink-3">/4</span>
-        </span>
-      </div>
-      <div className="min-w-0">
-        <h3 className="text-caption text-ink-3">Review effort</h3>
-        <div className="text-display font-semibold text-ink">{LEVEL[rating.level]}</div>
-      </div>
-    </div>
-  );
-}
-
-const usesElsewhere = (n: number) => `${counted(n, "use")} elsewhere`;
 
 /**
  * The level as four bars that rise, as many filled as it takes, in the level's colour: a list of
@@ -248,7 +191,8 @@ export function RatingButton() {
   const { add, del } = useChangedLines();
   if (isEmpty || rating === null) return null;
   if (!rating) return <RatingPlace />;
-  const said = rating.risks.map((r) => (r.kind === "callers" ? usesElsewhere(r.uses) : riskChip(r))).join(", ");
+  const said = rating.risks.map(riskChip).join(", ");
+  const areas = areasLine(rating.areas);
   // What "+12 −3" counts, which the bar shows with no unit.
   const lines = [add ? `${count(add)} added` : "", del ? `${count(del)} removed` : ""].filter(Boolean).join(", ");
   const trigger = (
@@ -272,28 +216,34 @@ export function RatingButton() {
         <Menu.Positioner className="z-50 outline-none" side="top" sideOffset={6} align="start">
           <Menu.Popup className={`${POPUP} w-[340px] p-1`}>
             <div className="px-2.5 pt-2 pb-2.5">
-              <Head rating={rating} />
-              <div className="mt-3">
-                <ShareBar rating={rating} />
-              </div>
-              <ul className="mt-1.5">
-                <SizeLines rating={rating} />
-                {rating.risks.length ? null : <NoRisks />}
-              </ul>
+              <h3 className="flex items-center gap-2 text-title font-semibold text-ink">
+                <Ring rating={rating} size={16} />
+                {LEVEL[rating.level]} review
+              </h3>
+              <p className="mt-1 text-body text-ink-2">{readLine(rating)}</p>
+              {areas ? <p className="text-caption text-pretty text-ink-3">{areas}</p> : null}
+              <Shares rating={rating} />
             </div>
-            {rating.risks.length ? <div className="mx-1 mb-1 h-px bg-line" /> : null}
+            <div className="mx-1 mb-1 h-px bg-line" />
+            {rating.risks.length ? null : (
+              // Green never stands unexplained.
+              <div className="flex gap-2 px-2.5 py-1">
+                <ShieldCheck width={14} height={14} className="mt-[3px] shrink-0 text-green" />
+                <div className="min-w-0">
+                  <p className="text-body text-ink">No risks found</p>
+                  <p className="text-caption text-pretty text-ink-3">{NO_RISKS_WHY}</p>
+                </div>
+              </div>
+            )}
             {rating.risks.map((r) => (
               <Tooltip key={r.kind} label={riskWhy(r)} side="top">
                 <Menu.Item
                   className={`${MENU_ITEM} h-auto min-h-7 items-start py-1`}
                   onClick={() => navigation.openLocation(placeOf(r))}
                 >
-                  <span className={`${DOT} bg-orange`} />
-                  <span className="min-w-0 flex-1">
-                    <span className="block text-caption font-medium text-orange-ink">{riskChip(r)}</span>
-                    {riskLine(r)}
-                  </span>
-                  <span className="shrink-0 text-caption text-ink-3">Open</span>
+                  <WarningTriangle width={14} height={14} className="mt-[3px] shrink-0 text-orange" />
+                  <span className="min-w-0 flex-1 text-pretty">{riskLine(r)}</span>
+                  <NavArrowRight aria-hidden width={14} height={14} className="mt-[3px] shrink-0 text-ink-3" />
                 </Menu.Item>
               </Tooltip>
             ))}
