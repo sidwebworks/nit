@@ -540,7 +540,7 @@ pub async fn read_again(s: &AppState) {
     .collect();
     let sorted = sorted(s, &hide, &unsaid).await;
     keep_shape(s, &sorted).await;
-    super::rating::rate_now(s, true).await;
+    super::rating::rated(s).await;
 }
 
 /// The review as it stands. A page that has the patch already says so (`have`, its fingerprint)

@@ -37,32 +37,30 @@ pub(super) async fn rating(s: Shared, _: NoInput) -> Result<Rating, ApiError> {
     Ok(rated(&s).await)
 }
 
-/// The review's rating now: what nit measured, kept while the patch is the same, with what a
-/// co-review found that the reviewer hasn't dismissed. Proposals change without the patch, so
-/// they are read each time.
+/// The review's rating now: what nit measured, with what a co-review found that the reviewer
+/// hasn't dismissed. Proposals change without the patch, so they are read each time. What was
+/// measured is kept while the patch, the commit it is against, the base's tip and nit are the
+/// same: the code searched for callers and tests is then the same too.
 pub async fn rated(s: &AppState) -> Rating {
-    rate_now(s, false).await
-}
-
-/// The rating measured `anew`, whatever is kept: what calls a changed name can change without
-/// the patch.
-pub(super) async fn rate_now(s: &AppState, anew: bool) -> Rating {
     // One at a time: the page and the warm-up on opening ask together.
     let _one = s.rating.lock().await;
     // Kept by the files' fingerprint: a rating kept for them needs no patch written.
-    let files = s.files(false).await;
-    let rev = files.rev().to_owned();
+    let (files, tip) = tokio::join!(
+        s.files(false),
+        git::out(&s.root, ["rev-parse", s.base.as_str()])
+    );
+    let of = json!([files.rev(), &*s.merge_base(), tip, crate::this_nit::VERSION]);
     let key = rating_key(&s.review);
     let saved = s.store.setting(&key);
     let measured = match serde_json::from_value::<Rating>(saved["measured"].clone()) {
-        Ok(kept) if !anew && saved["rev"] == rev.as_str() => kept,
+        Ok(kept) if saved["of"] == of => kept,
         _ => work_out(s, &files.whole().await).await,
     };
     let mut rating = measured.clone();
     rating
         .risks
         .extend(found(&s.store.drafts().unwrap_or_default()));
-    let now = json!({ "rev": rev, "measured": measured, "rating": rating });
+    let now = json!({ "of": of, "measured": measured, "rating": rating });
     if now != saved {
         let _ = s.store.set_setting(&key, &now);
     }
