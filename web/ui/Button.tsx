@@ -1,4 +1,4 @@
-import { type ButtonHTMLAttributes, Children, isValidElement, type MouseEvent, type ReactNode } from "react";
+import { type ButtonHTMLAttributes, Children, isValidElement, type MouseEvent, type ReactNode, type Ref } from "react";
 import { IconContext } from "./icons";
 import { keyLabel } from "./keys";
 import { Spinner } from "./marks";
@@ -59,6 +59,7 @@ export function Button({
   loading?: boolean;
   /** Returning a promise shows the button as loading until it settles. */
   onClick?: (event: MouseEvent<HTMLButtonElement>) => unknown;
+  ref?: Ref<HTMLButtonElement> | undefined;
   children: ReactNode;
 }) {
   const [pending, click] = usePending(onClick);

@@ -1,15 +1,17 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { reasonOf } from "~/shared/server/answers";
 import { api } from "~/shared/server/api";
 import type { AccountAgent, AccountEntry, SignIn } from "~/shared/server/nit";
 import { accountStatusQuery, accountsQuery, queryClient, repoAiQuery } from "~/shared/server/query";
 import { Button } from "~/ui/Button";
-import { Field } from "~/ui/Field";
-import { Select } from "~/ui/Select";
+import { Plus } from "~/ui/icons";
+import { Disclosure } from "~/ui/marks";
 import { useWork } from "~/ui/use-work";
 import { Status } from "../../controls/CheckAgain";
-import { Card, Example, Row, Section } from "../../controls/layout";
+import { FIELD, Segmented } from "../../controls/fields";
+import { Card, Example, Pending, Row, Section } from "../../controls/layout";
 
 const AGENTS = [
   { value: "claude", label: "Claude Code" },
@@ -17,11 +19,15 @@ const AGENTS = [
 ] as const;
 
 const SIGN_INS = [
-  { value: "account", label: "Login" },
+  { value: "account", label: "Browser login" },
   { value: "api-key", label: "API key" },
 ] as const;
 
-const KEY_PLACEHOLDERS = { claude: "sk-ant-…", codex: "sk-…" };
+/** What each agent's fields take, by example. */
+const EXAMPLES = {
+  claude: { key: "sk-ant-…", folder: "~/.claude-work" },
+  codex: { key: "sk-…", folder: "~/.codex-work" },
+};
 
 export const agentName = (agent: AccountAgent) => AGENTS.find((a) => a.value === agent)?.label ?? agent;
 
@@ -70,18 +76,46 @@ function Waiting({ onCancel }: { onCancel: () => void }) {
  */
 export function Accounts() {
   const q = useQuery(accountsQuery);
-  const accounts = q.data?.accounts ?? [];
+  const [isAdding, setAdding] = useState(false);
+  const opener = useRef<HTMLButtonElement>(null);
+  const accounts = q.data?.accounts;
+  const close = () => {
+    flushSync(() => setAdding(false));
+    opener.current?.focus();
+  };
   return (
     <Section
       title="Accounts"
-      about="More logins and API keys for reviews, such as one for work. Pick which repositories use one above. Your own Claude Code and Codex logins stay as they are."
+      about="More logins and API keys for reviews, such as one for work. Pick who uses them under Reviews in nit."
+      action={
+        accounts && !isAdding ? (
+          <Button ref={opener} onClick={() => setAdding(true)}>
+            <Plus width={14} height={14} />
+            Add account
+          </Button>
+        ) : null
+      }
     >
-      <Card>
-        {accounts.map((account) => (
-          <AccountRow key={account.name} account={account} />
-        ))}
-        <AddAccount key="add" taken={accounts.map((account) => account.name)} />
-      </Card>
+      {!accounts && !q.error ? (
+        <Pending labels={["Accounts"]} />
+      ) : (
+        <Card>
+          {accounts?.map((account) => (
+            <AccountRow key={account.name} account={account} />
+          ))}
+          {accounts ? null : (
+            <Row label="Accounts" failed={{ said: "Couldn't read your accounts.", retry: () => void q.refetch() }} />
+          )}
+          {accounts?.length === 0 && !isAdding ? (
+            <Row
+              label="No other accounts"
+              doc="Reviews use your own Claude Code and Codex logins."
+              find="add new account login api key"
+            />
+          ) : null}
+          {accounts && isAdding ? <AddAccount taken={accounts.map((account) => account.name)} onClose={close} /> : null}
+        </Card>
+      )}
     </Section>
   );
 }
@@ -155,82 +189,138 @@ function AccountRow({ account }: { account: AccountEntry }) {
   );
 }
 
-function AddAccount({ taken }: { taken: string[] }) {
-  const [name, setName] = useState("");
+/** An account being added: its name, its agent, and how it signs in. It closes once the account is there. */
+function AddAccount({ taken, onClose }: { taken: string[]; onClose: () => void }) {
+  const [typedName, setName] = useState("");
   const [agent, setAgent] = useState<AccountAgent>("claude");
   const [way, setWay] = useState<SignIn>("account");
-  const [secret, setSecret] = useState("");
+  const [key, setKey] = useState("");
+  const [folder, setFolder] = useState("");
+  const [isFolderOpen, setFolderOpen] = useState(false);
   const saving = useWork();
   const login = useSignIn();
+  const nameField = useRef<HTMLInputElement>(null);
+  const nameProblem = useId();
+  useEffect(() => nameField.current?.focus(), []);
+  const name = typedName.trim();
   const isKey = way === "api-key";
-  const isTaken = taken.includes(name.trim());
+  const problem = taken.includes(name)
+    ? `There is an account named ${name} already.`
+    : name && !/^[A-Za-z0-9_-]+$/.test(name)
+      ? "Use letters, digits, - and _."
+      : null;
   const error = saving.error ?? login.error;
-  const clear = () => {
-    setName("");
-    setSecret("");
-  };
+  const isReady = !!name && !problem && (!isKey || !!key.trim());
   const add = () => {
-    const [id, value] = [name.trim(), secret.trim()];
-    if (!isKey) return login.signIn(id, { agent, folder: value }, clear);
+    saving.clear();
+    login.clear();
+    if (!isKey) return login.signIn(name, { agent, folder: folder.trim() }, onClose);
     saving.start(async () => {
-      keep(await api.saveAccount(id, { agent, "sign-in": way }, value), id);
-      clear();
+      keep(await api.saveAccount(name, { agent, "sign-in": way }, key.trim()), name);
+      onClose();
     });
   };
   return (
-    <>
-      <Row label="Add an account" find="new account login api key">
-        <Select label="Agent" value={agent} options={AGENTS} onChange={setAgent} />
-        <Select
-          label="Sign-in"
-          value={way}
-          options={SIGN_INS}
-          onChange={(next) => {
-            // A key never turns into the text of a folder.
-            setSecret("");
-            setWay(next);
-          }}
-        />
-      </Row>
-      <Example>
-        <div className="flex items-center gap-2">
-          <Field
+    <form
+      aria-label="Add an account"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (isReady && !saving.isBusy() && !login.isBusy()) add();
+      }}
+    >
+      <fieldset disabled={saving.isWorking || login.isWorking} className="min-w-0 divide-y divide-line-soft">
+        <Row
+          wide
+          label="Name"
+          doc="What you pick it by, such as work."
+          hint={
+            problem ? (
+              <span id={nameProblem} role="alert" className="text-red-ink">
+                {problem}
+              </span>
+            ) : undefined
+          }
+        >
+          <input
+            ref={nameField}
             aria-label="Account name"
-            className="w-32"
-            value={name}
+            aria-invalid={!!problem}
+            aria-describedby={problem ? nameProblem : undefined}
+            value={typedName}
             onChange={(e) => setName(e.target.value)}
-            placeholder="work"
-          />
-          <Field
-            key={way}
-            type={isKey ? "password" : "text"}
             autoComplete="off"
             spellCheck={false}
-            aria-label={isKey ? "API key" : "Login folder"}
-            className="min-w-0 flex-1 font-mono"
-            value={secret}
-            onChange={(e) => setSecret(e.target.value)}
-            placeholder={isKey ? KEY_PLACEHOLDERS[agent] : "Folder (empty: nit makes one)"}
+            className={`${FIELD} w-full`}
           />
+        </Row>
+        <Row label="Agent">
+          <Segmented label="Agent" value={agent} options={AGENTS} onChange={setAgent} />
+        </Row>
+        <Row label="Sign in with">
+          <Segmented label="Sign in with" value={way} options={SIGN_INS} onChange={setWay} />
+        </Row>
+        {isKey ? (
+          <Row wide label="API key" doc="Kept in your keychain, never in config.toml.">
+            <input
+              type="password"
+              aria-label="API key"
+              value={key}
+              onChange={(e) => setKey(e.target.value)}
+              placeholder={EXAMPLES[agent].key}
+              autoComplete="off"
+              spellCheck={false}
+              className={`${FIELD} w-full font-mono text-caption`}
+            />
+          </Row>
+        ) : (
+          <div className="py-3">
+            <button
+              type="button"
+              aria-expanded={isFolderOpen}
+              onClick={() => {
+                // Closed, it is nit's own folder again: a path out of sight is never sent.
+                setFolder("");
+                setFolderOpen(!isFolderOpen);
+              }}
+              className="flex items-center gap-1 rounded-chip text-caption font-medium text-ink-2 outline-none hover:text-ink focus-visible:shadow-focus-field"
+            >
+              <Disclosure open={isFolderOpen} />
+              Use a login folder you already have
+              <span className="font-normal text-ink-3">optional</span>
+            </button>
+            {isFolderOpen ? (
+              <input
+                aria-label="Login folder"
+                value={folder}
+                onChange={(e) => setFolder(e.target.value)}
+                placeholder={EXAMPLES[agent].folder}
+                autoComplete="off"
+                spellCheck={false}
+                className={`${FIELD} mt-2 w-full font-mono text-caption`}
+              />
+            ) : null}
+          </div>
+        )}
+      </fieldset>
+      <Example>
+        <div className="flex items-center justify-end gap-2">
+          {error ? (
+            <p role="alert" className="min-w-0 flex-1 text-caption text-pretty text-red-ink">
+              {reasonOf(error)}
+            </p>
+          ) : null}
           {login.isWorking ? (
             <Waiting onCancel={login.cancel} />
           ) : (
-            <Button
-              tone="primary"
-              disabled={!name.trim() || (isKey && !secret.trim()) || isTaken || saving.isWorking}
-              onClick={add}
-            >
-              {isKey ? "Add account" : "Sign in"}
-            </Button>
+            <>
+              <Button onClick={onClose}>Cancel</Button>
+              <Button type="submit" tone="primary" loading={saving.isSlow} disabled={!isReady}>
+                {isKey ? "Add account" : `Sign in with ${agentName(agent)}`}
+              </Button>
+            </>
           )}
         </div>
-        {isTaken ? <p className="pt-2 text-caption text-ink-2">There is an account of that name already.</p> : null}
-        {error ? (
-          <p role="alert" className="pt-2 text-caption text-red">
-            {reasonOf(error)}
-          </p>
-        ) : null}
       </Example>
-    </>
+    </form>
   );
 }

@@ -169,7 +169,8 @@ type RowProps = {
   changed?: boolean | undefined;
   /** While a promise it gives is under way, the button shows it. */
   onReset?: (() => unknown) | undefined;
-  children: ReactNode;
+  /** Its control; none on a row that only says something. */
+  children?: ReactNode;
 };
 
 /** The name, a dot when the value was changed, and what is there to know about it. */

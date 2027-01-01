@@ -14,18 +14,35 @@ test("two API keys for one agent are two accounts, whose keys are in the keychai
     const file = join(nit.home, "keychain", "secrets");
     return existsSync(file) ? readFileSync(file, "utf8") : "";
   };
-  const add = async (name: string, key: string) => {
+  const open = page.getByRole("button", { name: "Add account" });
+  const fill = async (name: string, key: string) => {
     await page.getByRole("textbox", { name: "Account name" }).fill(name);
     await page.getByLabel("API key", { exact: true }).fill(key);
     await page.getByRole("button", { name: "Add account" }).click();
   };
-  const signIn = page.getByRole("combobox", { name: "Sign-in" });
-  await signIn.click();
-  await page.getByRole("option", { name: "API key" }).click();
+  const form = page.getByRole("form", { name: "Add an account" });
+  const add = async (name: string, key: string) => {
+    await open.click();
+    await form.getByRole("button", { name: "API key" }).click();
+    await fill(name, key);
+    await expect(form).toBeHidden();
+    await expect(open).toBeFocused();
+  };
 
-  // One that isn't a key is refused, and nothing is written.
-  await add("acme", "not-a-key");
+  // The form shows once asked for. One that isn't a key is refused, and nothing is written.
+  await expect(page.getByText("No other accounts")).toBeVisible();
+  await expect(form).toBeHidden();
+  await open.click();
+  await expect(page.getByRole("textbox", { name: "Account name" })).toBeFocused();
+  await form.getByRole("button", { name: "API key" }).click();
+  await fill("acme", "not-a-key");
   await expect(page.getByText("That isn't an Anthropic API key")).toBeVisible();
+  await page.getByRole("textbox", { name: "Account name" }).fill("my work");
+  await expect(page.getByText("Use letters, digits, - and _.")).toBeVisible();
+  await expect(open).toBeDisabled();
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await expect(form).toBeHidden();
+  expect(config()).not.toContain("[accounts");
 
   const keys = { acme: `sk-ant-${"a".repeat(24)}`, globex: `sk-ant-${"g".repeat(24)}` };
   for (const [name, key] of Object.entries(keys)) {
@@ -78,10 +95,11 @@ test("an account signs in through the agent's own login, is offered to a reposit
   };
   const repo = await shop.open({ "a.ts": "a\n" }, { "a.ts": "b\n" });
   await page.goto(`${nit.url}/settings?page=ai`);
-  const signIn = page.getByRole("button", { name: "Sign in", exact: true });
+  const signIn = page.getByRole("button", { name: "Sign in with Claude Code" });
   const waiting = page.getByText("Finish signing in in your browser.");
 
   // Cancelled: the login is stopped, and there is no account.
+  await page.getByRole("button", { name: "Add account" }).click();
   await page.getByRole("textbox", { name: "Account name" }).fill("work");
   await signIn.click();
   await expect(waiting).toBeVisible();
