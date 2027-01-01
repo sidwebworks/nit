@@ -250,7 +250,10 @@ test("Settings puts the minimap and sticky scroll away, and the diff gets its sc
 
   await page.goto(`${nit.url}/settings?page=diff`);
   for (const name of ["Minimap", "Sticky scroll"]) {
+    // Saved before the page is left: a review opened first reads the settings as they were.
+    const saved = page.waitForResponse((r) => r.url().endsWith("/settings/prefs") && r.ok());
     await page.getByRole("switch", { name }).click();
+    await saved;
     await expect(page.getByRole("switch", { name })).toHaveAttribute("aria-checked", "false");
   }
   await openInsidePay();
