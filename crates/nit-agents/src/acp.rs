@@ -3,8 +3,10 @@
 //! no file system and no terminal of its own: the agent works in the session's folder with its
 //! own tools and asks before it acts. Only protocol version 1 is spoken here.
 
+use std::collections::hash_map::RandomState;
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::hash::BuildHasher;
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use async_trait::async_trait;
 use serde::Serialize;
@@ -15,7 +17,9 @@ use crate::agent::{
     target_of, Access, AgentDriver, AgentError, AgentEvent, AgentSession, Auth, Decision,
     FailureClass, Item, ItemKind, Outcome, Probe, Request, RequestId, SessionConfig, Status, Turn,
 };
-use crate::rpc::{lock, next_frame, refused, Frames, Rpc, Waiting, AUTH_REQUIRED, NO_METHOD};
+use crate::rpc::{
+    lock, next_frame, refused, Frames, Rpc, Waiting, WeakRpc, AUTH_REQUIRED, NO_METHOD,
+};
 use crate::transport::{wire, ChildTransport, Launch, Spawner, TransportError};
 
 pub struct AcpDriver {
@@ -27,7 +31,18 @@ pub struct AcpDriver {
     spawn: Spawner,
     /// What to set on each session, by the choice's category: (`model`, `gpt-5`).
     wanted: Vec<(String, String)>,
+    /// What nit's tools server is called in the agent's list of them.
+    server: String,
 }
+
+/// The name nit's tools server goes by, new each time nit starts. A checkout can hold the config
+/// of MCP servers of its own, which some agents load: one called `nit` there must not pass for
+/// nit's, whose tools run without asking ([`OwnTools`]).
+static SERVER: LazyLock<String> =
+    LazyLock::new(|| format!("nit_{:016x}", RandomState::new().hash_one("nit")));
+
+/// How many times one turn is asked to go on after a refusal ended it.
+const GOES_ON: u32 = 5;
 
 /// The category of the choice that is the agent's model, in ACP's words.
 pub const MODEL: &str = "model";
@@ -99,7 +114,10 @@ fn choices_of(result: &Value) -> Vec<Choice> {
 impl AcpDriver {
     #[must_use]
     pub fn new(id: &'static str, name: &'static str, command: &[String]) -> Self {
-        Self::with_spawner(id, name, command, ChildTransport::spawner())
+        Self {
+            server: SERVER.clone(),
+            ..Self::with_spawner(id, name, command, ChildTransport::spawner())
+        }
     }
 
     /// A driver whose agent is whatever `spawn` returns: a recorded transcript, in tests.
@@ -117,6 +135,7 @@ impl AcpDriver {
             args: command.get(1..).unwrap_or_default().to_vec(),
             spawn,
             wanted: Vec::new(),
+            server: "nit".into(),
         }
     }
 
@@ -221,7 +240,7 @@ impl AgentDriver for AcpDriver {
         let servers = match &config.tools {
             Some(tools) if capabilities["mcpCapabilities"]["http"] == true => json!([{
                 "type": "http",
-                "name": "nit",
+                "name": self.server,
                 "url": tools.url,
                 "headers": [{"name": "Authorization", "value": format!("Bearer {}", tools.token)}],
             }]),
@@ -253,10 +272,15 @@ impl AgentDriver for AcpDriver {
         let (events_tx, events) = mpsc::channel(256);
         let reader = Reader {
             state: Arc::clone(&agent.state),
-            out: agent.rpc.out.downgrade(),
+            rpc: agent.rpc.weak(),
+            session: session.clone(),
+            own: config.tools.as_ref().map(|tools| OwnTools {
+                server: self.server.clone(),
+                names: tools.names.clone(),
+            }),
             events: events_tx,
             read_only,
-            watch: watch.then(|| session.clone()),
+            watch,
             tried: None,
             changing: HashMap::new(),
             structured: config.output.is_some(),
@@ -264,6 +288,7 @@ impl AgentDriver for AcpDriver {
             tools: HashMap::new(),
             last_text: String::new(),
             cost_usd: None,
+            went_on: 0,
         };
         let frames = agent.take_frames();
         tokio::spawn(reader.run(frames));
@@ -282,8 +307,39 @@ impl AgentDriver for AcpDriver {
 struct State {
     /// The id of the running turn's `session/prompt`: its answer ends the turn.
     turn: Option<u64>,
-    /// Permission requests waiting for `respond`: the JSON-RPC id to answer, and the options.
-    pending: HashMap<RequestId, (Value, Value)>,
+    /// Permission requests waiting for `respond`.
+    pending: HashMap<RequestId, Pending>,
+    /// What nit refused last, until the agent says something after it: some agents (Antigravity)
+    /// end their turn at a refusal, with no answer.
+    refused: Option<String>,
+}
+
+/// A permission request the agent waits on: the JSON-RPC id to answer, the options to answer
+/// with, and what it asked to do.
+struct Pending {
+    id: Value,
+    options: Value,
+    what: String,
+}
+
+/// nit's own tools, as the agent names them when it asks to call one.
+struct OwnTools {
+    server: String,
+    names: Vec<String>,
+}
+
+impl OwnTools {
+    /// Whether this is a call to one of them. ACP has no field for the server a tool is from:
+    /// this is how Antigravity says it. The other agents call them without asking.
+    fn called_by(&self, call: &Value) -> bool {
+        let input = &call["rawInput"];
+        call["name"] == "call_mcp_tool"
+            && input["ServerName"] == self.server.as_str()
+            && self
+                .names
+                .iter()
+                .any(|name| input["ToolName"] == name.as_str())
+    }
 }
 
 /// One running agent, after `initialize`.
@@ -431,6 +487,7 @@ impl AgentSession for AcpSession {
         let params = json!({"sessionId": self.session, "prompt": [{"type": "text", "text": text}]});
         // Held across the send, so the answer can't arrive before its id is known.
         let mut state = lock(&self.agent.state);
+        state.refused = None;
         state.turn = Some(self.agent.rpc.request("session/prompt", &params, None)?);
         Ok(())
     }
@@ -440,24 +497,33 @@ impl AgentSession for AcpSession {
     }
 
     async fn respond(&mut self, request: RequestId, decision: Decision) -> Result<(), AgentError> {
-        let Some((id, options)) = lock(&self.agent.state).pending.remove(&request) else {
-            return Err(AgentError::UnknownRequest(request));
+        let asked = {
+            let mut state = lock(&self.agent.state);
+            let Some(asked) = state.pending.remove(&request) else {
+                return Err(AgentError::UnknownRequest(request));
+            };
+            if decision == Decision::Reject {
+                state.refused = Some(asked.what.clone());
+            }
+            asked
         };
         self.agent
             .rpc
-            .send(&answer_permission(&id, &options, decision))
+            .send(&answer_permission(&asked.id, &asked.options, decision))
     }
 
     async fn interrupt(&mut self) -> Result<bool, AgentError> {
         let (running, waiting) = {
             let mut state = lock(&self.agent.state);
+            // A turn being stopped isn't asked to go on.
+            state.refused = None;
             (state.turn.is_some(), std::mem::take(&mut state.pending))
         };
         if !running {
             return Ok(false);
         }
         // A cancelled turn's open questions are answered as cancelled, as ACP asks.
-        for (id, _) in waiting.into_values() {
+        for Pending { id, .. } in waiting.into_values() {
             let cancelled = json!({"outcome": {"outcome": "cancelled"}});
             self.agent.rpc.send(&Frames::ACP.answer(&id, cancelled))?;
         }
@@ -496,11 +562,13 @@ fn answer_permission(id: &Value, options: &Value, decision: Decision) -> Value {
 struct Reader {
     state: Arc<Mutex<State>>,
     /// Weak, so the session dropping its connection is what stops the agent.
-    out: mpsc::WeakUnboundedSender<String>,
+    rpc: WeakRpc,
+    session: String,
+    own: Option<OwnTools>,
     events: mpsc::Sender<AgentEvent>,
     read_only: bool,
-    /// The session, when a read-only turn must be stopped as soon as the agent runs a change.
-    watch: Option<String>,
+    /// Whether a read-only turn must be stopped as soon as the agent runs a change.
+    watch: bool,
     /// The change a read-only turn ran without asking, which fails it.
     tried: Option<String>,
     /// The turn's tool calls that change the checkout or run a command, their titles by id:
@@ -514,6 +582,8 @@ struct Reader {
     /// The turn's last message: the answer, when a structured one was asked for.
     last_text: String,
     cost_usd: Option<f64>,
+    /// How many times this turn was asked to go on after a refusal ended it.
+    went_on: u32,
 }
 
 impl Reader {
@@ -529,7 +599,7 @@ impl Reader {
                 _ => {
                     // nit offers no file system and no terminal: a request for one is refused.
                     if !frame["id"].is_null() {
-                        self.send(&Frames::ACP.refuse(
+                        self.rpc.send(&Frames::ACP.refuse(
                             &frame["id"],
                             NO_METHOD,
                             "nit doesn't offer this",
@@ -543,13 +613,6 @@ impl Reader {
                     return;
                 }
             }
-        }
-    }
-
-    /// An answer to the agent, while the session is still there to want one.
-    fn send(&self, message: &Value) {
-        if let Some(out) = self.out.upgrade() {
-            let _ = out.send(message.to_string());
         }
     }
 
@@ -582,6 +645,9 @@ impl Reader {
                     return Vec::new();
                 };
                 let thought = kind == "agent_thought_chunk";
+                if !thought && !text.trim().is_empty() {
+                    lock(&self.state).refused = None;
+                }
                 let mut events = Vec::new();
                 if self.message.as_ref().is_some_and(|(_, t, _)| *t != thought) {
                     events.extend(self.close_message());
@@ -615,9 +681,9 @@ impl Reader {
     /// didn't ask about can run: nit refuses every change asked of it in a read-only session
     /// ([`Self::permission`]), and a change proposed and refused leaves the turn going.
     fn stop_a_change(&mut self, update: &Value) {
-        let Some(session) = &self.watch else {
+        if !self.watch || self.is_own(update) {
             return;
-        };
+        }
         let Some(id) = update["toolCallId"].as_str() else {
             return;
         };
@@ -633,8 +699,13 @@ impl Reader {
             return;
         };
         self.tried = Some(what.clone());
-        let cancel = Frames::ACP.notify("session/cancel", json!({"sessionId": session}));
-        self.send(&cancel);
+        let cancel = Frames::ACP.notify("session/cancel", json!({"sessionId": self.session}));
+        self.rpc.send(&cancel);
+    }
+
+    /// Whether a tool call is to one of nit's own tools.
+    fn is_own(&self, call: &Value) -> bool {
+        self.own.as_ref().is_some_and(|own| own.called_by(call))
     }
 
     /// A tool call as it stands after this update.
@@ -676,6 +747,13 @@ impl Reader {
 
     fn permission(&mut self, id: &Value, params: &Value) -> Vec<AgentEvent> {
         let call = &params["toolCall"];
+        // The agent was given them to use, and they only read what the job may.
+        if self.is_own(call) {
+            self.rpc
+                .send(&answer_permission(id, &params["options"], Decision::Once));
+            return Vec::new();
+        }
+        let what = call["title"].as_str().unwrap_or("act").to_owned();
         let resources: Vec<String> = call["locations"]
             .as_array()
             .into_iter()
@@ -686,33 +764,68 @@ impl Reader {
         // read is the job's to decide (`nit-ai`'s `confine`).
         if self.read_only && changes(call) {
             if let Some(each) = call["toolCallId"].as_str() {
-                let what = call["title"].as_str().unwrap_or("a change");
-                self.changing.insert(each.to_owned(), what.to_owned());
+                self.changing.insert(each.to_owned(), what.clone());
             }
-            self.send(&answer_permission(id, &params["options"], Decision::Reject));
+            lock(&self.state).refused = Some(what);
+            self.rpc
+                .send(&answer_permission(id, &params["options"], Decision::Reject));
             return Vec::new();
         }
         let request = call["toolCallId"]
             .as_str()
             .map_or_else(|| id.to_string(), str::to_owned);
-        lock(&self.state)
-            .pending
-            .insert(request.clone(), (id.clone(), params["options"].clone()));
+        let asked = Pending {
+            id: id.clone(),
+            options: params["options"].clone(),
+            what: what.clone(),
+        };
+        lock(&self.state).pending.insert(request.clone(), asked);
         vec![AgentEvent::Request(Request {
             id: request,
-            action: call["title"].as_str().unwrap_or("act").to_owned(),
+            action: what,
             resources,
         })]
+    }
+
+    /// Asks an agent that ended its turn at a refusal, with no answer, to go on without what was
+    /// refused; whether it did. nit's turn is then still running.
+    fn go_on(&mut self, answer: &Value) -> bool {
+        let ended = answer["result"]["stopReason"] == "end_turn" && self.tried.is_none();
+        let answered = self.structured && json_in(&self.last_text).is_some();
+        if !ended || answered || self.went_on == GOES_ON {
+            return false;
+        }
+        // Held across the send, so a stop comes before this and prevents it, or after and
+        // cancels the new request, and the answer can't arrive before its id is known.
+        let mut state = lock(&self.state);
+        let Some(what) = &state.refused else {
+            return false;
+        };
+        let text = format!("nit refused this, and will refuse it again: {what}. Go on without it, with nit's tools and the files in this folder, and finish what you were asked, in the form it was asked for.");
+        let params = json!({"sessionId": self.session, "prompt": [{"type": "text", "text": text}]});
+        let Some(id) = self.rpc.request("session/prompt", params) else {
+            return false;
+        };
+        state.turn = Some(id);
+        state.refused = None;
+        state.pending.clear();
+        self.went_on += 1;
+        true
     }
 
     /// The turn's end: the answer to its `session/prompt`.
     fn done(&mut self, answer: &Value) -> Vec<AgentEvent> {
         let mut events: Vec<_> = self.close_message().into_iter().collect();
-        {
+        if self.go_on(answer) {
+            return events;
+        }
+        self.went_on = 0;
+        let refused = {
             let mut state = lock(&self.state);
             state.turn = None;
             state.pending.clear();
-        }
+            state.refused.take()
+        };
         self.changing.clear();
         let failed = |class, message: String| Outcome {
             cost_usd: self.cost_usd,
@@ -743,6 +856,13 @@ impl Reader {
                 Some("end_turn") | None => {
                     let structured = self.structured.then(|| json_in(&self.last_text));
                     match structured {
+                        Some(None) if refused.is_some() => failed(
+                            FailureClass::Permission,
+                            format!(
+                                "the agent stopped without an answer each time nit refused what it asked to do, last: {}",
+                                refused.unwrap_or_default()
+                            ),
+                        ),
                         Some(None) => failed(
                             FailureClass::Invalid,
                             "the agent's answer wasn't the JSON nit asked for".into(),
@@ -771,6 +891,7 @@ impl Reader {
     fn lost(&mut self, why: &str) -> Vec<AgentEvent> {
         self.tried = None;
         self.changing.clear();
+        self.went_on = 0;
         if lock(&self.state).turn.take().is_none() {
             return Vec::new();
         }

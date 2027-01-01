@@ -4,12 +4,13 @@
 
 mod common;
 
-use common::{config, finish, replay};
+use common::{config, finish, replay, watched};
 use nit_agents::acp::AcpDriver;
 use nit_agents::{
-    Access, AgentDriver, AgentEvent, Item, ItemKind, SessionConfig, Status, ToolServer, Turn,
+    Access, AgentDriver, AgentEvent, FailureClass, Item, ItemKind, Outcome, SessionConfig, Status,
+    ToolServer, Turn,
 };
-use serde_json::json;
+use serde_json::{json, Value};
 
 const ASK: &str = include_str!("transcripts/acp_ask.ndjson");
 const CHOICES: &str = include_str!("transcripts/acp_choices.ndjson");
@@ -85,6 +86,135 @@ async fn a_read_only_turn_streams_refuses_changes_and_returns_the_structured_ans
     assert_eq!(outcome.status, Status::Done, "{outcome:?}");
     assert_eq!(outcome.structured, Some(json!({"answer": "4"})));
     assert_eq!(outcome.cost_usd, Some(0.01));
+}
+
+/// The agent asks to make this tool call, under this request id.
+fn asks(id: u64, call: &Value) -> String {
+    let options = json!([{"optionId": "allow", "kind": "allow_once"}, {"optionId": "deny", "kind": "reject_once"}]);
+    json!({"emit_inbound": {"jsonrpc": "2.0", "id": id, "method": "session/request_permission",
+        "params": {"sessionId": "s-1", "toolCall": call, "options": options}}})
+    .to_string()
+}
+
+/// The agent's turn, asked for as request `id`, ends.
+fn ends(id: u64) -> String {
+    json!({"emit_inbound": {"jsonrpc": "2.0", "id": id, "result": {"stopReason": "end_turn"}}})
+        .to_string()
+}
+
+fn says(text: &str) -> String {
+    json!({"emit_inbound": {"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "s-1",
+        "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}}}}})
+    .to_string()
+}
+
+/// nit sends exactly this.
+fn expects(frame: &Value) -> String {
+    json!({"expect_outbound": frame}).to_string()
+}
+
+fn picks(id: u64, option: &str) -> String {
+    expects(
+        &json!({"jsonrpc": "2.0", "id": id, "result": {"outcome": {"outcome": "selected", "optionId": option}}}),
+    )
+}
+
+fn mcp(server: &str, tool: &str) -> Value {
+    json!({"toolCallId": "t1", "name": "call_mcp_tool", "kind": "execute", "title": format!("MCP Tool {tool}"),
+        "rawInput": {"ServerName": server, "ToolName": tool, "Arguments": {}}})
+}
+
+fn command() -> Value {
+    json!({"toolCallId": "t2", "name": "run_command", "kind": "execute", "title": "uname -a",
+        "rawInput": {"CommandLine": "uname -a", "ServerName": "nit", "ToolName": "grep"}})
+}
+
+/// nit asks the agent, as request `id`, to go on without [`command`].
+fn goes_on(id: u64) -> String {
+    let text = "nit refused this, and will refuse it again: uname -a. Go on without it, with nit's tools and the files in this folder, and finish what you were asked, in the form it was asked for.";
+    expects(
+        &json!({"jsonrpc": "2.0", "id": id, "method": "session/prompt",
+        "params": {"sessionId": "s-1", "prompt": [{"type": "text", "text": text}]}}),
+    )
+}
+
+/// Runs one read-only turn that wants JSON, opened as in [`ASK`] (the prompt is request 3) and
+/// going on with `steps`.
+#[allow(clippy::unwrap_used)] // a test helper: a failure here is a failed test
+async fn asked_for_json(steps: &[String]) -> Outcome {
+    let opened: Vec<&str> = ASK.lines().take(5).collect();
+    let transcript = format!("{}\n{}\n", opened.join("\n"), steps.join("\n"));
+    let (spawner, _) = watched(transcript);
+    let command = ["agy".to_owned(), "acp".to_owned()];
+    let driver = AcpDriver::with_spawner("acp", "Antigravity", &command, spawner);
+    let mut session = driver
+        .open(SessionConfig {
+            output: Some(json!({"type": "object"})),
+            tools: Some(ToolServer {
+                url: "http://localhost:41414/r/abc/mcp/tok".into(),
+                token: "tok".into(),
+                names: vec!["grep".into()],
+            }),
+            ..config("/scratch/work/acp", Access::ReadOnly)
+        })
+        .await
+        .unwrap();
+    let text = "What is 2+2?".into();
+    session.prompt(Turn { text }).await.unwrap();
+    finish(session.as_mut()).await.1
+}
+
+#[tokio::test]
+async fn a_read_only_agent_may_call_nits_own_tools_and_no_others() {
+    let steps = [
+        asks(9, &mcp("nit", "grep")),
+        picks(9, "allow"),
+        asks(10, &mcp("nit", "deploy")),
+        picks(10, "deny"),
+        asks(11, &mcp("other", "grep")),
+        picks(11, "deny"),
+        // A command doesn't pass for one by carrying its fields.
+        asks(12, &command()),
+        picks(12, "deny"),
+        says(r#"{"a": 1}"#),
+        ends(3),
+    ];
+    let outcome = asked_for_json(&steps).await;
+    assert_eq!(outcome.structured, Some(json!({"a": 1})), "{outcome:?}");
+}
+
+#[tokio::test]
+async fn a_turn_that_ends_at_a_refusal_is_asked_to_go_on() {
+    let steps = [
+        says("Looking at the machine first."),
+        asks(9, &command()),
+        picks(9, "deny"),
+        ends(3),
+        goes_on(4),
+        says(r#"{"a": 1}"#),
+        ends(4),
+    ];
+    let outcome = asked_for_json(&steps).await;
+    assert_eq!(outcome.structured, Some(json!({"a": 1})), "{outcome:?}");
+}
+
+#[tokio::test]
+async fn an_agent_that_stops_at_every_refusal_fails_with_what_was_refused() {
+    let mut steps = Vec::new();
+    for turn in 3..=8 {
+        if turn > 3 {
+            steps.push(goes_on(turn));
+        }
+        steps.extend([
+            asks(100 + turn, &command()),
+            picks(100 + turn, "deny"),
+            ends(turn),
+        ]);
+    }
+    let outcome = asked_for_json(&steps).await;
+    let failure = outcome.failure.unwrap();
+    assert_eq!(failure.class, FailureClass::Permission);
+    assert!(failure.message.contains("uname -a"), "{failure:?}");
 }
 
 #[tokio::test]

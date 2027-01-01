@@ -85,7 +85,7 @@ pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// The calling side of one connection.
 pub(crate) struct Rpc {
     pub out: mpsc::UnboundedSender<String>,
-    next_id: AtomicU64,
+    next_id: Arc<AtomicU64>,
     calls: Calls,
     pub frames: Frames,
     /// Who is on the other end, for the error when it doesn't answer.
@@ -96,7 +96,7 @@ impl Rpc {
     pub fn new(out: mpsc::UnboundedSender<String>, frames: Frames, who: &'static str) -> Self {
         Self {
             out,
-            next_id: AtomicU64::new(1),
+            next_id: Arc::new(AtomicU64::new(1)),
             calls: Arc::default(),
             frames,
             who,
@@ -106,6 +106,15 @@ impl Rpc {
     /// The calls waiting for an answer, for the reader that gives them theirs ([`settle`]).
     pub fn waiting(&self) -> Waiting {
         Waiting(Arc::clone(&self.calls))
+    }
+
+    /// This side for the connection's own reader, which must not keep the connection open.
+    pub fn weak(&self) -> WeakRpc {
+        WeakRpc {
+            out: self.out.downgrade(),
+            next_id: Arc::clone(&self.next_id),
+            frames: self.frames,
+        }
     }
 
     pub fn send(&self, message: &Value) -> Result<(), AgentError> {
@@ -155,6 +164,29 @@ impl Rpc {
         self.ask(method, &params)
             .await?
             .map_err(|error| refused(method, &error))
+    }
+}
+
+/// An [`Rpc`] that stops sending once the connection is dropped.
+pub(crate) struct WeakRpc {
+    out: mpsc::WeakUnboundedSender<String>,
+    next_id: Arc<AtomicU64>,
+    frames: Frames,
+}
+
+impl WeakRpc {
+    /// Whether the connection was still there to send on.
+    pub fn send(&self, message: &Value) -> bool {
+        self.out
+            .upgrade()
+            .is_some_and(|out| out.send(message.to_string()).is_ok())
+    }
+
+    /// Sends a request whose answer the reader itself takes; its id, when it was sent.
+    pub fn request(&self, method: &str, params: Value) -> Option<u64> {
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        self.send(&self.frames.request(&json!(id), method, params))
+            .then_some(id)
     }
 }
 
