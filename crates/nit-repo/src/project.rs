@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
+use nit_app::conf::file::{line_of, line_of_key, Problem};
 use nit_app::conf::settings::Files;
 use nit_app::term;
 
@@ -136,6 +137,154 @@ pub async fn read(root: &Path) -> Project {
         .unwrap_or_default()
 }
 
+/// The repository's file as Settings shows it: where it is, whether git tracks it, and what is
+/// wrong with it, each with what to do about it.
+#[derive(Debug, Default, serde::Serialize)]
+#[cfg_attr(any(test, feature = "testing"), derive(ts_rs::TS))]
+pub struct RepoFileState {
+    /// Its path, as it is typed; `None` when there is none, or nit reads neither of two.
+    pub file: Option<String>,
+    pub tracked: bool,
+    pub problems: Vec<Problem>,
+}
+
+/// Names an older nit read, which this one doesn't.
+const OLD: [&str; 2] = [".nit.toml", ".nit.local.toml"];
+/// Says in the log that an old file in `root` is no longer read.
+pub(crate) fn warn_of_old(root: &Path) {
+    for old in OLD
+        .map(|name| root.join(name))
+        .iter()
+        .filter(|f| f.is_file())
+    {
+        term::warn(&format!(
+            "nit no longer reads {}: move its settings to {ROOT_FILE} or {FILE}",
+            term::tilde(old)
+        ));
+    }
+}
+
+/// The patterns `[files]` holds.
+const FILES: [&str; 3] = ["generated", "tests", "docs"];
+
+/// [`RepoFileState`] for the checkout at `root`.
+pub async fn state(root: &Path) -> RepoFileState {
+    let found = find(root).await;
+    let mut dirs = vec![root.to_path_buf()];
+    // Compared resolved: git gives the real path, and `root` can reach it through a link.
+    let here = root.canonicalize().ok();
+    dirs.extend(
+        crate::git::main_root(root)
+            .await
+            .filter(|m| m.canonicalize().ok() != here),
+    );
+    let whole = |message| Problem {
+        key: String::new(),
+        line: None,
+        message,
+    };
+    let mut state = RepoFileState::default();
+    if found.is_none() {
+        if let Some(dir) = dirs.iter().find(|d| both(d)) {
+            state.problems.push(whole(format!(
+                "{ROOT_FILE} and {FILE} both exist in {}, so nit reads neither. Remove one.",
+                term::tilde(dir)
+            )));
+        }
+    }
+    let target = found.as_ref().map_or(FILE, |f| f.name);
+    for old in dirs.iter().flat_map(|d| OLD.map(|name| d.join(name))) {
+        if old.is_file() {
+            state.problems.push(whole(format!(
+                "nit no longer reads {}. Move its settings to {target}, then delete it.",
+                term::tilde(&old)
+            )));
+        }
+    }
+    if let Some(found) = found {
+        state.file = Some(term::tilde(&found.path));
+        state.tracked = crate::git::tracked(&found.root, found.name);
+        match std::fs::read_to_string(&found.path) {
+            Ok(text) => state
+                .problems
+                .extend(problems_in(&text, found.name, state.tracked)),
+            Err(e) => state.problems.push(whole(format!("It can't be read: {e}"))),
+        }
+    }
+    state
+}
+
+/// What is wrong in the text of the repository's file `name`.
+fn problems_in(text: &str, name: &str, tracked: bool) -> Vec<Problem> {
+    let table = match toml::from_str::<Project>(text).and_then(|_| toml::from_str(text)) {
+        Ok(toml::Value::Table(table)) => table,
+        Ok(_) => return Vec::new(),
+        Err(e) => {
+            return vec![Problem {
+                key: String::new(),
+                line: e.span().map(|s| line_of(text, s.start)),
+                message: format!(
+                    "{}. Until it is fixed, nit uses nothing in {name}.",
+                    e.message()
+                ),
+            }]
+        }
+    };
+    let mut problems = Vec::new();
+    let mut wrong = |path: &[&str], message: String| {
+        problems.push(Problem {
+            key: path.join("."),
+            line: line_of_key(text, path),
+            message,
+        });
+    };
+    for (key, value) in &table {
+        match key.as_str() {
+            "files" => {
+                for name in value.as_table().into_iter().flat_map(toml::Table::keys) {
+                    if !FILES.contains(&name.as_str()) {
+                        wrong(
+                            &["files", name],
+                            format!("nit has no such setting. Use {}.", FILES.join(", ")),
+                        );
+                    }
+                }
+            }
+            "commands" if tracked => wrong(
+                &["commands"],
+                format!("Ignored, because {name} is committed and could run a command on a reviewer's machine. To use it, run git rm --cached {name}."),
+            ),
+            "commands" => {
+                let commands = value.as_table();
+                if commands.is_none() {
+                    wrong(&["commands"], "It isn't a table: write [commands].".into());
+                }
+                for (name, run) in commands.into_iter().flatten() {
+                    if !crate::config::COMMANDS.contains(&name.as_str()) {
+                        wrong(
+                            &["commands", name],
+                            format!(
+                                "nit has no such command. Use {}.",
+                                crate::config::COMMANDS.join(" or ")
+                            ),
+                        );
+                    } else if run.as_str().is_none_or(|r| r.trim().is_empty()) {
+                        wrong(
+                            &["commands", name],
+                            "Write the command as text in quotes.".into(),
+                        );
+                    }
+                }
+            }
+            other => wrong(
+                &[other],
+                "nit doesn't read this here, only [files] and [commands]. Put it in config.toml, under [repo.\"…\"].".into(),
+            ),
+        }
+    }
+    problems
+}
+
 /// Adds `path` to the repository's generated files, keeping whatever else the file says.
 ///
 /// # Errors
@@ -240,6 +389,63 @@ mod tests {
         std::fs::write(root.join(FILE), "[files]\ngenerated = [\"in-nit/**\"]\n").unwrap();
         assert_eq!(read(root).await.files.generated, Vec::<String>::new());
         assert!(add_generated(root, "x.ts").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn what_is_wrong_with_the_file_is_said_with_its_line_and_what_to_do() {
+        use crate::git::tests::git;
+        let dir = crate::git::tests::repo();
+        let root = dir.path();
+        let said = |s: &RepoFileState| {
+            s.problems
+                .iter()
+                .map(|p| (p.key.clone(), p.line))
+                .collect::<Vec<_>>()
+        };
+        let none = state(root).await;
+        assert!(none.file.is_none() && none.problems.is_empty(), "{none:?}");
+
+        // The old names are said, with the file to move them to.
+        std::fs::write(root.join(".nit.toml"), "").unwrap();
+        std::fs::write(root.join(".nit.local.toml"), "").unwrap();
+        let old = state(root).await;
+        assert_eq!(old.problems.len(), 2, "{old:?}");
+        assert!(old.problems[0].message.contains(".nit/config.toml"));
+        std::fs::remove_file(root.join(".nit.toml")).unwrap();
+        std::fs::remove_file(root.join(".nit.local.toml")).unwrap();
+
+        let file = root.join(ROOT_FILE);
+        let good = "[files]\ntests = [\"e2e/**\"]\n[commands]\neditor = \"zed\"\n";
+        std::fs::write(&file, good).unwrap();
+        let clean = state(root).await;
+        assert!(!clean.tracked && clean.problems.is_empty(), "{clean:?}");
+        assert!(clean.file.unwrap().ends_with("nit.toml"));
+
+        let wrong = "[files]\ntest = []\n[commands]\neditor = 1\nlint = \"x\"\n[ai]\nreviewer = \"codex\"\n";
+        std::fs::write(&file, wrong).unwrap();
+        let mut found = said(&state(root).await);
+        found.sort();
+        assert_eq!(
+            found,
+            [
+                ("ai".to_owned(), Some(6)),
+                ("commands.editor".to_owned(), Some(4)),
+                ("commands.lint".to_owned(), Some(5)),
+                ("files.test".to_owned(), Some(2)),
+            ]
+        );
+        std::fs::write(&file, "[files]\n\ntests = \"e2e\"\n").unwrap();
+        assert_eq!(said(&state(root).await), [(String::new(), Some(3))]);
+
+        // Committed: its commands are ignored, and it says how to use them.
+        std::fs::write(&file, good).unwrap();
+        git(root, &["add", ROOT_FILE]);
+        let committed = state(root).await;
+        assert!(committed.tracked);
+        assert_eq!(said(&committed), [("commands".to_owned(), Some(3))]);
+        assert!(committed.problems[0]
+            .message
+            .contains("git rm --cached nit.toml"));
     }
 
     #[tokio::test]

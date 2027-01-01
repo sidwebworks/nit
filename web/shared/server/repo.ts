@@ -57,10 +57,9 @@ export type CommandSettings = {
   checkout: CommandSetting;
   editor: CommandSetting;
   /**
-   * Said when the repository's own file can't be used for commands: a committed one, or both
-   * names at once.
+   * The repository's own file, when Settings is about one.
    */
-  repoNote: string | null;
+  repo: RepoFileState | null;
 };
 
 /**
@@ -113,6 +112,18 @@ export type CommitSize = {
   add: number;
   del: number;
   files: Array<CommitFile>;
+};
+
+/**
+ * Something wrong in the file: where, and what.
+ */
+export type ConfigProblem = {
+  /**
+   * The key, dotted; empty for the file as a whole.
+   */
+  key: string;
+  line: number | null;
+  message: string;
 };
 
 /**
@@ -378,6 +389,19 @@ export type Remade = {
    * How many of them committed lines that neither side nor their base had.
    */
   novel: number;
+};
+
+/**
+ * The repository's file as Settings shows it: where it is, whether git tracks it, and what is
+ * wrong with it, each with what to do about it.
+ */
+export type RepoFileState = {
+  /**
+   * Its path, as it is typed; `None` when there is none, or nit reads neither of two.
+   */
+  file: string | null;
+  tracked: boolean;
+  problems: Array<ConfigProblem>;
 };
 
 /**

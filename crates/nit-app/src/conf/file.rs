@@ -47,8 +47,17 @@ pub struct Loaded {
     pub broken: bool,
 }
 
-fn line_of(text: &str, at: usize) -> usize {
+#[must_use]
+pub fn line_of(text: &str, at: usize) -> usize {
     text[..at.min(text.len())].matches('\n').count() + 1
+}
+
+/// The line the key `path` is on in `text`, when it is TOML and has it.
+#[must_use]
+pub fn line_of_key(text: &str, path: &[&str]) -> Option<usize> {
+    let doc = toml_edit::Document::parse(text).ok()?;
+    let path: Vec<String> = path.iter().map(|p| (*p).to_owned()).collect();
+    key_line(&doc, text, &path)
 }
 
 /// The line `path`'s key is on.
@@ -172,6 +181,32 @@ fn wrong_accounts(config: &Config) -> Vec<(Vec<String>, String)> {
                     format!("no account \"{name}\" (known: {})", names.join(", ")),
                 ));
             }
+        }
+    }
+    for (repo, settings) in &config.repo {
+        let ai = &settings.ai;
+        let beside = [
+            (ai.reviewer.is_some(), vec!["reviewer"]),
+            (
+                ai.claude.as_ref().is_some_and(|c| c.sign_in.is_some()),
+                vec!["claude", "sign-in"],
+            ),
+            (
+                ai.codex.as_ref().is_some_and(|c| c.sign_in.is_some()),
+                vec!["codex", "sign-in"],
+            ),
+        ];
+        for (_, key) in beside
+            .iter()
+            .filter(|(set, _)| *set && ai.account.is_some())
+        {
+            let mut path = vec!["repo".to_owned(), repo.clone(), "ai".to_owned()];
+            path.extend(key.iter().map(|k| (*k).to_owned()));
+            wrong.push((
+                path,
+                "the account beside it already says the agent and how it signs in: remove this"
+                    .into(),
+            ));
         }
     }
     for (name, account) in &config.accounts {

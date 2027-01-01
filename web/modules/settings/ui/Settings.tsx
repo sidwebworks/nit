@@ -54,6 +54,7 @@ import { Select } from "~/ui/Select";
 import { Tooltip } from "~/ui/Tooltip";
 import { authStatus } from "../engine";
 import { Find, useSettingsRepo } from "./controls/layout";
+import { Problems } from "./controls/Problems";
 import { useConfig } from "./controls/Setting";
 import { LanguageDrawer } from "./LanguageDrawer";
 import { LanguageServers } from "./LanguageServers";
@@ -182,19 +183,7 @@ function ConfigFile() {
           <Popover.Portal>
             <Popover.Positioner side="top" align="start" sideOffset={6} collisionPadding={12} className="z-[60]">
               <Popover.Popup className={`${POPUP} w-[min(320px,calc(100vw-24px))] p-1`}>
-                <ul>
-                  {(config?.problems ?? []).map((p) => (
-                    <li key={`${p.key}:${p.line}:${p.message}`} className="flex gap-2 px-2 py-1.5 text-caption">
-                      <span className="w-9 shrink-0 font-mono text-micro text-ink-3 tabular-nums">
-                        {p.line ? `:${p.line}` : ""}
-                      </span>
-                      <span className="min-w-0 text-ink-2">
-                        {p.key ? <span className="font-mono text-micro text-ink">{p.key} </span> : null}
-                        {p.message}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
+                <Problems of={config?.problems ?? []} className="px-2 py-1.5" />
               </Popover.Popup>
             </Popover.Positioner>
           </Popover.Portal>

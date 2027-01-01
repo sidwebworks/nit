@@ -2,16 +2,17 @@ import { useQuery } from "@tanstack/react-query";
 import { reasonOf } from "~/shared/server/answers";
 import { api } from "~/shared/server/api";
 import { commandsQuery, queryClient } from "~/shared/server/query";
-import type { CommandSetting, CommandSettings } from "~/shared/server/repo";
+import type { CommandSetting, CommandSettings, RepoFileState } from "~/shared/server/repo";
 import { IKeybindingService } from "~/shared/services/keybinding-service";
 import { useService } from "~/shared/state/service";
 import { Button } from "~/ui/Button";
 import { NavArrowRight } from "~/ui/icons";
 import { Tooltip } from "~/ui/Tooltip";
 import { useWork } from "~/ui/use-work";
-import { Unread } from "../controls/CheckAgain";
+import { Status, Unread } from "../controls/CheckAgain";
 import { TextField } from "../controls/fields";
 import { Card, Cmd, Page, Pending, RepoPicker, Row, Section, useSettingsRepo } from "../controls/layout";
+import { Problems } from "../controls/Problems";
 
 /** A command, saved to your config file when you leave the field or press Enter. */
 function CommandRow({
@@ -88,6 +89,23 @@ function CommandRow({
   );
 }
 
+/** The repository's own file: where it is, whether its commands count, and what is wrong with it. */
+function RepoFile({ file, tracked, problems }: RepoFileState) {
+  return (
+    <Row
+      label="Repository file"
+      doc={file ?? "nit.toml at the root, or .nit/config.toml."}
+      find="repository file nit.toml .nit/config.toml commands"
+      hint={problems.length ? <Problems of={problems} className="py-0.5" /> : undefined}
+    >
+      <Status
+        tone={problems.length ? "bg-orange" : file ? "bg-green" : "bg-ink-3"}
+        text={file ? (tracked ? "Committed" : "Only on this machine") : problems.length ? "Not read" : "None"}
+      />
+    </Row>
+  );
+}
+
 export function Bindings() {
   const keybindings = useService(IKeybindingService);
   const { review } = useSettingsRepo();
@@ -112,9 +130,7 @@ export function Bindings() {
         about={
           q.error ? (
             <span className="text-red">{q.error.message}</span>
-          ) : !s ? undefined : s.repoNote ? (
-            <span className="text-orange">{s.repoNote}</span>
-          ) : s.editable ? (
+          ) : !s ? undefined : s.editable ? (
             <>
               Saved to <Cmd>{s.file}</Cmd>
             </>
@@ -144,6 +160,7 @@ export function Bindings() {
               placeholder="my-checkout $NIT_PR"
               editable={s.editable}
             />
+            {s.repo ? <RepoFile {...s.repo} /> : null}
           </Card>
         ) : q.error ? (
           <Unread label="Config file" find="editor checkout" onCheck={() => void q.refetch()} />

@@ -6,7 +6,7 @@ Make nit look and work the way you like, for every review or for one repository.
 
 ## Where they're kept
 
-Your settings are in `~/.config/nit/config.toml`. You can edit it by hand: nit reads it again when Settings opens. A repository can override them with `nit.toml` at its root, or `.nit/config.toml`. A file git tracks may set file categories only: a pull request can't ship commands or AI choices that run on your machine.
+Your settings are in `~/.config/nit/config.toml`. You can edit it by hand: nit reads it again when Settings opens. A repository can override them with `nit.toml` at its root, or `.nit/config.toml`. A file git tracks may set file categories only: a pull request can't ship commands or AI choices that run on your machine. **Repository file** in Bindings says which one nit reads, whether it is committed, and what is wrong in it, with the line. nit no longer reads `.nit.toml` and `.nit.local.toml`: move what they hold to one of the two.
 
 ## What's in it
 
