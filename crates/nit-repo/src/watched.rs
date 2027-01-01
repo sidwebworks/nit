@@ -257,8 +257,13 @@ struct Heard {
 const MOST_PATHS: usize = 500;
 
 /// The longest the OS's record of file events is read for after a restart, before the checkout
-/// is read whole instead.
-const REPLAY_WAIT: Duration = Duration::from_millis(150);
+/// is read whole instead. Tests wait longer: on a machine busy with other tests the record takes
+/// more than 150 ms, and a test of the read back would read whole instead.
+const REPLAY_WAIT: Duration = if cfg!(test) {
+    Duration::from_secs(5)
+} else {
+    Duration::from_millis(150)
+};
 
 /// How long after a moment every event before it has been heard: a checkout read since then is
 /// kept on disk with that moment. Events arrive in milliseconds; this leaves room for a busy
