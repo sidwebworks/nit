@@ -148,18 +148,18 @@ export function changes(
   );
 }
 
-/** How you keep the home's sidebar: the repositories you archived, and whether their list is folded. */
-export type HomeChoices = { archived: string[]; folded: boolean };
+/** How you keep the home: the repositories you archived, whether their list is folded, and the groups you closed. */
+export type HomeChoices = { archived: string[]; folded: boolean; closed: string[] };
 
 const KEY = "nit.home";
-const NONE: HomeChoices = { archived: [], folded: false };
+const NONE: HomeChoices = { archived: [], folded: false, closed: [] };
 
 /** What was kept, or nothing where it can't be read: storage turned off, or another version's shape. */
 export function readChoices(storage: Pick<Kept, "read">): HomeChoices {
   try {
     const kept = JSON.parse(storage.read(KEY) ?? "null") as Partial<HomeChoices> | null;
-    const archived = Array.isArray(kept?.archived) ? kept.archived.filter((r) => typeof r === "string") : [];
-    return { archived, folded: kept?.folded === true };
+    const names = (of: unknown) => (Array.isArray(of) ? of.filter((name) => typeof name === "string") : []);
+    return { archived: names(kept?.archived), folded: kept?.folded === true, closed: names(kept?.closed) };
   } catch {
     return NONE;
   }
@@ -181,5 +181,9 @@ export function useHomeChoices() {
       change(({ archived }) => ({ archived: [...archived.filter((r) => r !== repo), ...(isArchived ? [repo] : [])] })),
     bringAllBack: () => change(() => ({ archived: [] })),
     setFolded: (folded: boolean) => change(() => ({ folded })),
+    toggleGroup: (group: string) =>
+      change(({ closed }) => ({
+        closed: closed.includes(group) ? closed.filter((name) => name !== group) : [...closed, group],
+      })),
   };
 }

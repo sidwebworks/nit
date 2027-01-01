@@ -446,12 +446,16 @@ export function Group({
   title,
   count: total,
   isWhole = false,
+  isOpen,
+  onToggle,
   children,
 }: {
   title: string;
   count: number;
   /** It is all the list shows, so the list's own title says what it is. */
   isWhole?: boolean;
+  isOpen: boolean;
+  onToggle: () => void;
   children: ReactNode;
 }) {
   return (
@@ -460,11 +464,25 @@ export function Group({
           below, the strip is as tall as a row, so the whole list keeps one beat. */}
       <div className="sticky top-0 z-10 bg-page py-1">
         <div className="flex h-7 items-center gap-4 rounded-control bg-canvas px-2.5 text-caption text-ink-3">
-          <span className="flex min-w-0 flex-1 items-center gap-2">
-            <h2 className={`truncate font-medium text-ink ${isWhole ? "sr-only" : ""}`}>{title}</h2>
-            <span className={`shrink-0 tabular-nums ${isWhole ? "sr-only" : ""}`}>{total}</span>
-          </span>
-          <ColumnNames />
+          {isWhole ? (
+            <h2 className="flex-1">
+              <span className="sr-only">{title}</span>
+            </h2>
+          ) : (
+            <h2 className="flex min-w-0 flex-1">
+              <button
+                type="button"
+                aria-expanded={isOpen}
+                onClick={onToggle}
+                className="flex h-7 min-w-0 flex-1 items-center gap-2 rounded-control text-left outline-none focus-visible:shadow-focus-field"
+              >
+                <Disclosure open={isOpen} />
+                <span className="truncate font-medium text-ink">{title}</span>
+                <span className="shrink-0 tabular-nums">{total}</span>
+              </button>
+            </h2>
+          )}
+          {isOpen ? <ColumnNames /> : null}
         </div>
       </div>
       {children}

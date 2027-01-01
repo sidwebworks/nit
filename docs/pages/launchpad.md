@@ -6,6 +6,8 @@ It is at `http://nit.localhost:5486`. The list has the pull requests waiting for
 
 ![The Launchpad, with the pull requests waiting for you above the reviews open now](/shots/launchpad.webp)
 
+Click a group's name to close it. It stays closed until you open it again. The filter still searches a closed group.
+
 The disc on a row fills as you view its files. The number beside the time counts the comments you haven't posted.
 
 Click a review's title to open it. Click anywhere else on its row, or press `kbd:Space`, to see it beside the list first: what to look closely at, which parts of the code it changes the most, and how far you got. Open a part to see its files, and click one to open the review there.

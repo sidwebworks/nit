@@ -224,7 +224,7 @@ export function Launchpad() {
   const { archived } = choices;
   const listed = useMemo(() => all.filter((e) => !archived.includes(e.repo)), [all, archived]);
   const known = new Map(reviews.data?.reviews.map((r) => [r.id, r]));
-  const shown = useMemo(
+  const rows = useMemo(
     () =>
       rowsOf(
         (place.repo ? all : listed).filter((e) => isIn(e, place)),
@@ -233,6 +233,11 @@ export function Launchpad() {
       ),
     [all, listed, place, filter, unfolded],
   );
+  // Every queue but the one for review is one group: its name would say the title again, and closed
+  // it would leave an empty page. What you type looks in closed groups too.
+  const isWhole = !!place.show && place.show !== "review";
+  const closed = isWhole || filter.trim() ? NO_GROUPS : choices.closed;
+  const shown = useMemo(() => rows.filter((e) => !closed.includes(e.group)), [rows, closed]);
   const { at, setKey: setActiveKey } = useActiveRow(shown);
   useNearMaps(shown, at);
   const previewed = shown.find((e) => e.key === previewKey);
@@ -352,15 +357,16 @@ export function Launchpad() {
                   </code>
                 }
               />
-            ) : shown.length ? (
+            ) : rows.length ? (
               <div ref={list} className="min-h-0 flex-1 scrolls pb-4">
-                {groupsOf(shown, unfolded).map((g) => (
-                  // Every queue but the one for review is one group: its name would say the title again.
+                {groupsOf(rows, unfolded, closed).map((g) => (
                   <Group
                     key={g.title}
                     title={g.title}
                     count={g.rows.length + g.hidden}
-                    isWhole={!!place.show && place.show !== "review"}
+                    isWhole={isWhole}
+                    isOpen={!closed.includes(g.title)}
+                    onToggle={() => choices.toggleGroup(g.title)}
                   >
                     {g.rows.map(({ e, index }) => (
                       <EntryRow
@@ -419,18 +425,23 @@ export function Launchpad() {
   );
 }
 
-/** Rows that follow each other in one group. `hidden`: its reviews that are folded away, counted with the rest. */
+const NO_GROUPS: string[] = [];
+
+/** Rows that follow each other in one group. `hidden`: its reviews that aren't drawn, counted with the rest. */
 type RowGroup = { title: string; hidden: number; rows: { e: Entry; index: number }[] };
 
-function groupsOf(shown: Entry[], unfolded: ReadonlySet<string>): RowGroup[] {
+/** The rows by group, each with its place among those drawn: a `closed` group has none. */
+function groupsOf(rows: Entry[], unfolded: ReadonlySet<string>, closed: string[]): RowGroup[] {
   const groups: RowGroup[] = [];
-  for (const [index, e] of shown.entries()) {
+  let index = 0;
+  for (const e of rows) {
     let group = groups.at(-1);
     if (!group || group.title !== e.group) {
       group = { title: e.group, hidden: 0, rows: [] };
       groups.push(group);
     }
-    group.rows.push({ e, index });
+    if (closed.includes(e.group)) group.hidden += 1;
+    else group.rows.push({ e, index: index++ });
     if (e.kind === "review" && e.older && !unfolded.has(branchOf(e.review))) group.hidden += e.older;
   }
   return groups;
