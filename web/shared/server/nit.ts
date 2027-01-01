@@ -1339,6 +1339,10 @@ export type RecentReview = {
   web: string | null;
   folder: string;
   root: string;
+  /**
+   * Your own clone of the repository; none when nit made the copy it reviews.
+   */
+  clone: string | null;
   branch: string;
   base: string;
   title: string | null;

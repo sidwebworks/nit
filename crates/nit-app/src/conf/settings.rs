@@ -174,6 +174,32 @@ fn expanded(key: &str) -> PathBuf {
     }
 }
 
+/// Whether `key` can name a scope in `[repo."…"]`: a folder that is there, or a repository or
+/// organization with its host.
+///
+/// # Errors
+/// What is wrong with it, in words for the page.
+pub fn check_scope(key: &str) -> Result<(), String> {
+    if is_dir_key(key) {
+        return if expanded(key).is_dir() {
+            Ok(())
+        } else {
+            Err(format!("There is no folder {key} on this machine."))
+        };
+    }
+    let parts: Vec<&str> = key.split('/').collect();
+    let is_named = parts
+        .iter()
+        .all(|p| !p.is_empty() && !p.contains(char::is_whitespace));
+    // Two names with no host would be `owner/name`, which matches nothing.
+    if is_named && (parts.len() > 2 || (parts.len() == 2 && parts[0].contains('.'))) {
+        return Ok(());
+    }
+    Err(format!(
+        "\"{key}\" isn't a repository (github.com/acme/shop), an organization (github.com/acme) or a folder (~/work)."
+    ))
+}
+
 fn canonical(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }

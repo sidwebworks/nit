@@ -61,6 +61,8 @@ pub(super) async fn launchpad(State(d): State<Arc<Daemon>>) -> Json<Launchpad> {
                 web: web_of(&spec),
                 folder: folder(&spec.clone),
                 root: term::tilde(&spec.root),
+                clone: (!spec.clone.starts_with(nit_repo::copies::dir()))
+                    .then(|| term::tilde(&spec.clone)),
                 branch,
                 base,
                 reopen: spec.reopens_in().map(|p| p.display().to_string()),
@@ -103,6 +105,8 @@ pub(crate) struct RecentReview {
     web: Option<String>,
     folder: String,
     root: String,
+    /// Your own clone of the repository; none when nit made the copy it reviews.
+    clone: Option<String>,
     branch: String,
     base: String,
     title: Option<String>,
@@ -579,6 +583,7 @@ mod answer_tests {
             web: Some("https://github.com/acme/shop".into()),
             folder: "shop".into(),
             root: "~/shop".into(),
+            clone: Some("~/shop".into()),
             branch: "fix/cart".into(),
             base: "main".into(),
             title: None,
@@ -599,7 +604,7 @@ mod answer_tests {
             }),
             json!({"reviews": [{
                 "id": "r1", "repo": "acme/shop", "web": "https://github.com/acme/shop", "folder": "shop", "root": "~/shop",
-                "branch": "fix/cart", "base": "main", "title": null, "pr": 7, "reopen": null,
+                "clone": "~/shop", "branch": "fix/cart", "base": "main", "title": null, "pr": 7, "reopen": null,
                 "drafts": 2, "open": true, "running": "guide", "openedAt": 5, "archived": false,
                 "rating": null, "progress": null,
             }], "version": "1.0.0"})

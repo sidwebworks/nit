@@ -2,62 +2,43 @@ import { useQuery } from "@tanstack/react-query";
 import { reasonOf } from "~/shared/server/answers";
 import { api } from "~/shared/server/api";
 import type { RepoAi, RepoAiNow } from "~/shared/server/nit";
-import { accountsQuery, agentsQuery, queryClient, repoAiNowQuery, repoAiQuery } from "~/shared/server/query";
+import {
+  accountsQuery,
+  agentsQuery,
+  launchpadQuery,
+  queryClient,
+  repoAiNowQuery,
+  repoAiQuery,
+} from "~/shared/server/query";
 import type { Reviewer } from "~/shared/server/wire";
 import { type Option, Select } from "~/ui/Select";
 import { useWork } from "~/ui/use-work";
+import { EVERYWHERE, reviewOf, scopesOf, typedScope, widerScope } from "../../../ai-scopes";
 import { SETTINGS } from "../../../settings-defs";
 import { Status, Unread } from "../../controls/CheckAgain";
 import { TextField } from "../../controls/fields";
-import { Card, Pending, Row, useSettingsRepo } from "../../controls/layout";
+import { Card, Pending, Row } from "../../controls/layout";
 import { agentName } from "./Accounts";
-import { ExceptionSelect, type Place, placeName } from "./ExceptionSelect";
+import { ScopeSelect } from "./ScopeSelect";
 
-/** Whose AI choices Reviews in nit shows: everyone's, or a `[repo."…".ai]` key's. */
-export const EVERY = "every";
-/** The picked repository's own key, whatever it is once it has loaded. */
-const THIS = "this";
-/** Another repository on the Settings page, by a review of it. */
-const OTHER = "review:";
-
-const keyOf = (now: RepoAiNow) => now.origin ?? now.folder ?? now.repo;
-
-/** The picker of whose choices show: the key they are saved under, null while it is every repository's. */
-export function useScope(picked: string, pick: (scope: string) => void) {
-  const { review, choices, choose } = useSettingsRepo();
-  const now = useQuery(repoAiNowQuery(review)).data;
+/** The saved scopes and the ones your reviews could be given, with those reviews. */
+function useScopes() {
+  const reviews = useQuery(launchpadQuery).data?.reviews ?? [];
   const saved = (useQuery(repoAiQuery).data?.repos ?? []).map((entry) => entry.key);
-  const own = now ? keyOf(now) : null;
-  const isSaved = (key: string) => saved.some((k) => k.toLowerCase() === key.toLowerCase());
-  const place = (value: string, key: string): Place => {
-    const name = placeName(key);
-    // Keys are saved in lower case: a repository nit has reviewed keeps its own.
-    const reviewed = choices.find((c) => c.label.toLowerCase() === name.toLowerCase());
-    return { value, name: reviewed?.label ?? name, isException: isSaved(key) };
-  };
-  const here = now ? [now.organization, now.folder].filter((key) => key !== null) : [];
-  const found = [
-    ...(own ? [place(THIS, own)] : []),
-    ...saved.map((key) => place(key, key)),
-    ...here.map((key) => place(key, key)),
-    ...(choose ? choices : []).map((c) => place(OTHER + c.value, c.label)),
-  ];
-  // A repository is there once, whether its key, its review or both name it.
-  const names = found.map((p) => p.name.toLowerCase());
-  const places = found.filter((p, i) => names.indexOf(p.name.toLowerCase()) === i);
-  const value = picked === own ? THIS : picked;
-  const picker = (
-    <ExceptionSelect
-      value={value}
-      every={{ value: EVERY, name: "Every repository", isException: false }}
-      places={places}
-      onChange={(next) => {
-        if (next.startsWith(OTHER)) choose?.(next.slice(OTHER.length));
-        pick(next.startsWith(OTHER) ? THIS : next);
-      }}
+  return { reviews, scopes: scopesOf(saved, reviews) };
+}
+
+/** The picker of whose choices show: `of` is a scope's key, or empty for everywhere. */
+export function ScopePicker({ of, onPick }: { of: string; onPick: (key: string) => void }) {
+  const { scopes } = useScopes();
+  const shown = of ? (scopes.find((s) => s.key === of) ?? typedScope(of) ?? EVERYWHERE) : EVERYWHERE;
+  return (
+    <ScopeSelect
+      shown={shown}
+      scopes={scopes.includes(shown) || shown === EVERYWHERE ? scopes : [shown, ...scopes]}
+      onChange={onPick}
     />
   );
-  return { picker, key: value === EVERY ? null : value === THIS ? own : value, now: value === THIS ? now : undefined };
 }
 
 const SAME = "same";
@@ -105,7 +86,10 @@ const NONE: RepoAi = { reviewer: null, claude: null, codex: null, nit: null, acp
 const WAYS: Record<string, string> = { nit: "An API key", claude: "Claude Code", codex: "Codex", acp: "Another agent" };
 
 /** One repository's, organization's or folder's AI choices, saved as each is made. */
-export function ScopedAi({ of, now }: { of: string; now: RepoAiNow | undefined }) {
+export function ScopedAi({ of }: { of: string }) {
+  const { scopes, reviews } = useScopes();
+  const wider = widerScope(of, scopes, reviews);
+  const now = useQuery(repoAiNowQuery(reviewOf(of, reviews))).data;
   const listQ = useQuery(repoAiQuery);
   const accounts = useQuery(accountsQuery).data?.accounts ?? [];
   const found = useQuery(agentsQuery).data ?? [];
@@ -129,7 +113,7 @@ export function ScopedAi({ of, now }: { of: string; now: RepoAiNow | undefined }
       ? `acp:${ai.acp.agent}`
       : (reviewer ?? SAME);
   const options: Option[] = [
-    { value: SAME, label: "Same as every repository" },
+    { value: SAME, label: `Same as ${wider?.name ?? "everywhere"}` },
     ...accounts.map((a) => ({ value: ACCOUNT + a.name, label: `${a.name} · ${agentName(a.agent)}` })),
     { value: "claude", label: "Claude Code" },
     { value: "codex", label: "Codex" },
@@ -154,7 +138,11 @@ export function ScopedAi({ of, now }: { of: string; now: RepoAiNow | undefined }
     <Card>
       <Row
         label="Run AI with"
-        doc="The narrowest choice wins: the repository's, then its folder's, then its organization's."
+        doc={
+          wider && value !== SAME
+            ? `Goes over the choices of ${wider.name}.`
+            : "The narrowest choice wins: the repository's, then its folder's, then its organization's."
+        }
         find="reviewer account repository organization folder override"
         changed={value !== SAME}
         onReset={() => save(NONE)}
@@ -185,7 +173,7 @@ export function ScopedAi({ of, now }: { of: string; now: RepoAiNow | undefined }
               <Select
                 label={f.label}
                 value={table[f.key] ?? SAME}
-                options={[{ value: SAME, label: "Same as every repository" }, ...f.options]}
+                options={[{ value: SAME, label: "Same as everywhere" }, ...f.options]}
                 onChange={(next) => set(f.key, next === SAME ? null : next)}
               />
             ) : (
@@ -193,7 +181,7 @@ export function ScopedAi({ of, now }: { of: string; now: RepoAiNow | undefined }
                 key={saving.failures}
                 label={f.label}
                 value={table[f.key] ?? ""}
-                placeholder={f.placeholder ?? "Same as every repository"}
+                placeholder={f.placeholder ?? "Same as everywhere"}
                 onSave={(next) => set(f.key, next)}
                 mono
               />
@@ -217,7 +205,7 @@ function RunsOn({ now: { effective } }: { now: RepoAiNow }) {
   );
 }
 
-/** Says, under every repository's choices, which don't follow them. */
+/** Says, under everywhere's choices, which scopes don't follow them. */
 export function Overrides({ onPick }: { onPick: (key: string) => void }) {
   const repos = useQuery(repoAiQuery).data?.repos ?? [];
   if (!repos.length) return null;

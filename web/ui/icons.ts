@@ -68,6 +68,7 @@ export { GitCommitIcon as GitCommit } from "@phosphor-icons/react/dist/csr/GitCo
 export { GitDiffIcon as GitCompare } from "@phosphor-icons/react/dist/csr/GitDiff";
 export { GitMergeIcon as GitMerge } from "@phosphor-icons/react/dist/csr/GitMerge";
 export { GitPullRequestIcon as GitPullRequest } from "@phosphor-icons/react/dist/csr/GitPullRequest";
+export { GlobeIcon as Globe } from "@phosphor-icons/react/dist/csr/Globe";
 export { InfoIcon as InfoCircle } from "@phosphor-icons/react/dist/csr/Info";
 export { LinkIcon as Link } from "@phosphor-icons/react/dist/csr/Link";
 export { ListIcon as List } from "@phosphor-icons/react/dist/csr/List";

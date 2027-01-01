@@ -8,6 +8,7 @@ const review = (id: string, repo: string | null, archived = false): RecentReview
   web: null,
   folder: `~/code/${id}`,
   root: `~/code/${id}`,
+  clone: `~/code/${id}`,
   branch: "main",
   base: "origin/main",
   title: null,

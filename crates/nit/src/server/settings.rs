@@ -448,6 +448,10 @@ async fn save_repo_ai<S: Scope>(State(s): State<S>, Json(body): Json<RepoAiSet>)
     if key.is_empty() {
         return Err(fail(400, "a repository key is required"));
     }
+    // One that is wrong can still be taken out.
+    if !body.ai.is_empty() {
+        conf::settings::check_scope(key).map_err(|e| fail(400, e))?;
+    }
     let file = ConfigFile::shared();
     let now = file
         .get()
@@ -865,6 +869,26 @@ mod tests {
             panic!("an agent that didn't answer is its state")
         };
         assert_eq!(failed.status(), axum::http::StatusCode::OK);
+    }
+
+    #[test]
+    fn a_scope_is_a_repository_or_an_organization_with_its_host_or_a_folder_that_is_there() {
+        let check = conf::settings::check_scope;
+        let dir = tempfile::tempdir().unwrap();
+        let there = dir.path().display().to_string();
+        for key in [
+            "github.com/acme/shop",
+            "github.com/acme",
+            "gitlab.com/a/b/c",
+            "~",
+            &there,
+        ] {
+            assert_eq!(check(key), Ok(()), "{key}");
+        }
+        let gone = format!("{there}/gone");
+        for key in ["acme/shop", "acme", "github.com/", "github.com/a b", &gone] {
+            assert!(check(key).is_err(), "{key}");
+        }
     }
 
     /// The chosen agent's choices, or why it couldn't be asked: one object, with one of the two.

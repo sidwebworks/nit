@@ -105,21 +105,21 @@ test("an account signs in through the agent's own login, is offered to a reposit
   const option = page.getByRole("option", { name: repo.name });
   await scope.click();
   // With no choices of its own it isn't listed: typing finds it.
-  await expect(page.getByRole("option")).toHaveText(["Every repository"]);
-  await page.getByRole("combobox", { name: "Find a repository" }).fill(repo.name);
+  await expect(page.getByRole("option")).toHaveText(["Everywhere"]);
+  await page.getByRole("combobox", { name: "Find a scope" }).fill(repo.name);
   await option.click();
   const runs = page.getByRole("combobox", { name: "Run AI with" });
   await runs.click();
   await page.getByRole("option", { name: "work · Claude Code" }).click();
   await expect.poll(config).toContain('account = "work"');
   await scope.click();
-  await expect(page.getByRole("option")).toHaveText(["Every repository", repo.name]);
+  await expect(page.getByRole("option")).toHaveText(["Everywhere", `${repo.name}Repository`]);
   // Focus is in the list's own field before the key is pressed: Esc closes the list, not Settings.
-  await expect(page.getByRole("combobox", { name: "Find a repository" })).toBeFocused();
+  await expect(page.getByRole("combobox", { name: "Find a scope" })).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(page.locator("[data-row]").filter({ hasText: "Reviews run on" })).toContainText("Claude Code");
   await runs.click();
-  await page.getByRole("option", { name: "Same as every repository" }).click();
+  await page.getByRole("option", { name: "Same as everywhere" }).click();
   await expect.poll(config).not.toContain('account = "work"');
 
   // Its folder signed in as someone else: said, and taken as it is once you say so.

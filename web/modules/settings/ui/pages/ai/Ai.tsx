@@ -7,9 +7,9 @@ import { useStore } from "~/shared/state/state";
 import type { Auth } from "../../../engine";
 import { SETTINGS } from "../../../settings-defs";
 import { Segmented } from "../../controls/fields";
-import { Card, Pending, Row, Section } from "../../controls/layout";
+import { Card, Row, Section } from "../../controls/layout";
 import { ApiKey } from "./ApiKey";
-import { EVERY, Overrides, ScopedAi, useScope } from "./RepoAi";
+import { Overrides, ScopedAi, ScopePicker } from "./RepoAi";
 import { Subscription, WAYS } from "./Subscription";
 
 /** What runs AI when nit reviews: your subscription or an API key, and the model it uses. */
@@ -23,8 +23,7 @@ export function Reviews() {
   const codex: Auth = codexQ.data ?? null;
   const found = agentsQ.data ?? [];
   const runsQ = useQuery(aiRunsQuery);
-  const [scope, setScope] = useState(EVERY);
-  const { picker, key, now } = useScope(scope, setScope);
+  const [scope, setScope] = useState("");
   const check = () => {
     void claudeQ.refetch();
     void codexQ.refetch();
@@ -46,12 +45,12 @@ export function Reviews() {
   const head = {
     title: "Reviews in nit",
     about: "The AI nit runs when you ask it to review: your subscription, or an API key.",
-    action: picker,
+    action: <ScopePicker of={scope} onPick={setScope} />,
   };
-  if (scope !== EVERY)
+  if (scope)
     return (
       <Section {...head}>
-        {key ? <ScopedAi key={key} of={key} now={now} /> : <Pending labels={["Run AI with"]} />}
+        <ScopedAi key={scope} of={scope} />
       </Section>
     );
   return (
