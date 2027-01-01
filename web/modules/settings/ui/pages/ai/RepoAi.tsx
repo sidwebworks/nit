@@ -11,6 +11,7 @@ import { Status, Unread } from "../../controls/CheckAgain";
 import { TextField } from "../../controls/fields";
 import { Card, Pending, Row, useSettingsRepo } from "../../controls/layout";
 import { agentName } from "./Accounts";
+import { ExceptionSelect, type Place, placeName } from "./ExceptionSelect";
 
 /** Whose AI choices Reviews in nit shows: everyone's, or a `[repo."…".ai]` key's. */
 export const EVERY = "every";
@@ -27,24 +28,29 @@ export function useScope(picked: string, pick: (scope: string) => void) {
   const now = useQuery(repoAiNowQuery(review)).data;
   const saved = (useQuery(repoAiQuery).data?.repos ?? []).map((entry) => entry.key);
   const own = now ? keyOf(now) : null;
-  const here = now ? [now.organization, now.folder].filter((key) => key && key !== own) : [];
-  const keys = [...new Set([...here, ...saved])].filter((key) => key !== null && key !== own) as string[];
-  const options: Option[] = [
-    { value: EVERY, label: "Every repository" },
-    ...(own ? [{ value: THIS, label: own }] : []),
-    ...keys.map((key) => ({ value: key, label: key === now?.organization ? `${key}/…` : key })),
-    ...(choose ? choices.filter((c) => c.value !== review) : []).map((c) => ({
-      value: OTHER + c.value,
-      label: c.label,
-    })),
+  const isSaved = (key: string) => saved.some((k) => k.toLowerCase() === key.toLowerCase());
+  const place = (value: string, key: string): Place => {
+    const name = placeName(key);
+    // Keys are saved in lower case: a repository nit has reviewed keeps its own.
+    const reviewed = choices.find((c) => c.label.toLowerCase() === name.toLowerCase());
+    return { value, name: reviewed?.label ?? name, isException: isSaved(key) };
+  };
+  const here = now ? [now.organization, now.folder].filter((key) => key !== null) : [];
+  const found = [
+    ...(own ? [place(THIS, own)] : []),
+    ...saved.map((key) => place(key, key)),
+    ...here.map((key) => place(key, key)),
+    ...(choose ? choices : []).map((c) => place(OTHER + c.value, c.label)),
   ];
+  // A repository is there once, whether its key, its review or both name it.
+  const names = found.map((p) => p.name.toLowerCase());
+  const places = found.filter((p, i) => names.indexOf(p.name.toLowerCase()) === i);
   const value = picked === own ? THIS : picked;
   const picker = (
-    <Select
-      label="Whose choices"
-      prefix="For"
+    <ExceptionSelect
       value={value}
-      options={options}
+      every={{ value: EVERY, name: "Every repository", isException: false }}
+      places={places}
       onChange={(next) => {
         if (next.startsWith(OTHER)) choose?.(next.slice(OTHER.length));
         pick(next.startsWith(OTHER) ? THIS : next);
