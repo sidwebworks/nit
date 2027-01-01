@@ -6,8 +6,9 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-/// Reading a spec stops here: it only builds records.
-const READ_TIME: Duration = Duration::from_millis(50);
+/// Reading a spec stops here: it only builds records. By the clock, so it leaves room for a busy
+/// machine: a plugin stopped here is broken until its files change.
+const READ_TIME: Duration = Duration::from_secs(1);
 const READ_MEMORY: usize = 8 << 20;
 
 /// The registration API shared by the metadata VM and the worker VM.
@@ -200,18 +201,19 @@ pub fn read(dir: &Path, source: &str) -> Result<Spec, String> {
     let name = dir
         .file_name()
         .map_or_default(|n| n.to_string_lossy().into_owned());
-    parse(source, Some(&name), &name)
+    parse(source, Some(&name), &name, Some(READ_TIME))
 }
 
-/// Reads a bundled plugin's source, which has no folder of its own.
+/// Reads a bundled plugin's source, which has no folder of its own. Never stopped: it is nit's
+/// own code, and is read once, so GitHub would be gone until nit restarts.
 pub(crate) fn read_named(name: &str, source: &str) -> Result<Spec, String> {
-    parse(source, Some(name), name)
+    parse(source, Some(name), name, None)
 }
 
 /// Reads a plugin source from a folder not yet named after it: what `plugin add` needs before it
 /// knows which folder to install under.
 pub(crate) fn inspect(source: &str) -> Result<Spec, String> {
-    parse(source, None, "plugin")
+    parse(source, None, "plugin", Some(READ_TIME))
 }
 
 /// Installs the registration API a `plugin.lua` uses, returning its `nit` table and registry.
@@ -298,13 +300,18 @@ fn option_table_to_json(t: &Table) -> serde_json::Value {
     serde_json::Value::Object(map)
 }
 
-fn parse(source: &str, expected: Option<&str>, at: &str) -> Result<Spec, String> {
+fn parse(
+    source: &str,
+    expected: Option<&str>,
+    at: &str,
+    limit: Option<Duration>,
+) -> Result<Spec, String> {
     let lua = Lua::new_with(
         StdLib::STRING | StdLib::TABLE | StdLib::MATH | StdLib::UTF8 | StdLib::BIT,
         LuaOptions::new(),
     )
     .map_err(|e| e.to_string())?;
-    let registry = powerless(&lua).map_err(|e| e.to_string())?;
+    let registry = powerless(&lua, limit).map_err(|e| e.to_string())?;
     let result: Value = lua
         .load(source)
         .set_name(format!("@{at}/plugin.lua"))
@@ -369,8 +376,8 @@ fn check_name(declared: Option<&str>, expected: Option<&str>) -> Result<String, 
 }
 
 /// The VM a spec is read in: only registration and pure functions are reachable, `nit.*` outside
-/// a callback explains itself, and it stops at 50 ms or 8 MB.
-fn powerless(lua: &Lua) -> mlua::Result<Table> {
+/// a callback explains itself, and it stops at `limit` or 8 MB.
+fn powerless(lua: &Lua, limit: Option<Duration>) -> mlua::Result<Table> {
     lua.set_memory_limit(READ_MEMORY)?;
     let (nit, registry) = install_registration(lua)?;
     nit.set(
@@ -402,8 +409,8 @@ fn powerless(lua: &Lua) -> mlua::Result<Table> {
     lua.sandbox(true)?;
     let started = Instant::now();
     lua.set_interrupt(move |_| {
-        if started.elapsed() > READ_TIME {
-            Err(Error::runtime("reading the spec took longer than 50 ms"))
+        if limit.is_some_and(|limit| started.elapsed() > limit) {
+            Err(Error::runtime("reading the spec took longer than a second"))
         } else {
             Ok(VmState::Continue)
         }
@@ -1259,7 +1266,7 @@ mod tests {
         let e = spec("linear", "while true do end").err();
         assert!(
             e.as_deref()
-                .is_some_and(|e| e.contains("longer than 50 ms")),
+                .is_some_and(|e| e.contains("longer than a second")),
             "{e:?}"
         );
         let e = spec("linear", "local s = string.rep('x', 1e8)").err();
