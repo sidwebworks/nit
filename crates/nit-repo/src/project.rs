@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-use nit_app::conf::file::{line_of, line_of_key, Problem};
+use nit_app::conf::file::{line_of, line_of_key, write_whole, Problem};
 use nit_app::conf::settings::Files;
 use nit_app::term;
 
@@ -312,6 +312,11 @@ pub async fn add_generated(root: &Path, path: &str) -> Result<(), String> {
 }
 
 fn add_to(file: &Path, path: &str) -> Result<(), String> {
+    // One at a time: two read together would each write back the file without the other's.
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ONE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let text = std::fs::read_to_string(file).unwrap_or_default();
     let mut doc: toml_edit::DocumentMut = text
         .parse()
@@ -328,21 +333,7 @@ fn add_to(file: &Path, path: &str) -> Result<(), String> {
     if !list.iter().any(|v| v.as_str() == Some(&pattern)) {
         list.push(pattern);
     }
-    write_atomic(file, &doc.to_string())
-}
-
-/// Writes through a temporary file and renames it, so a reader never sees half of it.
-fn write_atomic(file: &Path, text: &str) -> Result<(), String> {
-    if let Some(dir) = file.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    }
-    let tmp = file.with_extension(format!("toml.{}.tmp", std::process::id()));
-    let out = std::fs::write(&tmp, text).and_then(|()| std::fs::rename(&tmp, file));
-    if let Err(e) = out {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(e.to_string());
-    }
-    Ok(())
+    write_whole(file, &doc.to_string()).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -389,6 +380,28 @@ mod tests {
         std::fs::write(root.join(FILE), "[files]\ngenerated = [\"in-nit/**\"]\n").unwrap();
         assert_eq!(read(root).await.files.generated, Vec::<String>::new());
         assert!(add_generated(root, "x.ts").await.is_err());
+    }
+
+    #[test]
+    fn two_writes_at_once_both_stay() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(FILE);
+        std::thread::scope(|s| {
+            for n in 0..8 {
+                let file = &file;
+                s.spawn(move || add_to(file, &format!("out/{n}.ts")).unwrap());
+            }
+        });
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(
+            (0..8).all(|n| text.contains(&format!("out/{n}.ts"))),
+            "{text}"
+        );
+        // Nothing of the writes is left beside it.
+        assert_eq!(
+            std::fs::read_dir(file.parent().unwrap()).unwrap().count(),
+            1
+        );
     }
 
     #[tokio::test]

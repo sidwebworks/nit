@@ -11,7 +11,7 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use crate::project;
-use nit_app::conf::file::user_config_path;
+use nit_app::conf::file::ConfigFile;
 use nit_app::term;
 
 pub(crate) const COMMANDS: [&str; 2] = ["checkout", "editor"];
@@ -83,12 +83,15 @@ fn sets_commands(text: &str) -> bool {
 /// 2. the repository's own file (`nit.toml` or `.nit/config.toml`): yours, this repo, only when
 ///    git doesn't track it, since a pull request could otherwise run a command on your machine
 /// 3. `NIT_COMMANDS_<NAME>` environment variables: this run
-async fn load_commands(root: Option<&Path>) -> Commands {
+async fn load_commands(file: &ConfigFile, root: Option<&Path>) -> Commands {
     let mut commands = Commands::new();
 
-    let user = user_config_path();
-    if let Ok(text) = std::fs::read_to_string(&user) {
-        commands.extend(commands_in(&text, &term::tilde(&user)));
+    let yours = file.get().config.commands.clone();
+    for (name, run) in [("checkout", yours.checkout), ("editor", yours.editor)] {
+        if !run.trim().is_empty() {
+            let from = term::tilde(file.path());
+            commands.insert(name, Configured { run, from });
+        }
     }
 
     // A repository's own file, when there's one git doesn't track. A file git tracks may set file
@@ -122,16 +125,6 @@ async fn load_commands(root: Option<&Path>) -> Commands {
     commands
 }
 
-/// Your config file, parsed; an empty table when there's none.
-fn user_config() -> Result<toml::Table, String> {
-    match std::fs::read_to_string(user_config_path()) {
-        Ok(text) => text
-            .parse::<toml::Table>()
-            .map_err(|e| e.message().to_owned()),
-        Err(_) => Ok(toml::Table::new()),
-    }
-}
-
 /// The commands as configured, for Settings: your config file, and each command in it.
 #[derive(Debug, serde::Serialize)]
 #[cfg_attr(any(test, feature = "testing"), derive(ts_rs::TS))]
@@ -153,28 +146,24 @@ pub struct CommandSetting {
     effective: Option<Configured>,
 }
 
-/// [`CommandSettings`], yours (the user file) and the ones in effect in `root`.
-#[must_use]
-pub async fn command_settings(root: Option<&Path>) -> Value {
-    let parsed = user_config().unwrap_or_default();
-    let yours = parsed.get("commands").and_then(toml::Value::as_table);
-    let mut effective = load_commands(root).await;
+/// [`CommandSettings`], yours (in `file`) and the ones in effect in `root`.
+pub async fn command_settings(file: &ConfigFile, root: Option<&Path>) -> Value {
+    let loaded = file.get();
+    let mut effective = load_commands(file, root).await;
     let repo = match root {
         Some(root) => Some(project::state(root).await),
         None => None,
     };
-    let mut one = |name: &str| CommandSetting {
-        yours: (yours
-            .and_then(|y| y.get(name))
-            .and_then(toml::Value::as_str))
-        .map(str::to_owned),
+    let yours = &loaded.config.commands;
+    let mut one = |name: &str, run: &str| CommandSetting {
+        yours: Some(run.to_owned()).filter(|r| !r.trim().is_empty()),
         effective: effective.remove(name),
     };
     json!(CommandSettings {
-        file: term::tilde(&user_config_path()),
-        editable: user_config().is_ok(),
-        checkout: one("checkout"),
-        editor: one("editor"),
+        file: term::tilde(file.path()),
+        editable: !loaded.broken,
+        checkout: one("checkout", &yours.checkout),
+        editor: one("editor", &yours.editor),
         repo,
     })
 }
@@ -185,22 +174,21 @@ pub async fn command_settings(root: Option<&Path>) -> Value {
 /// # Errors
 /// When a name is unknown or the file can't be written, with a message for the page.
 pub fn save_user_commands(
-    file: &nit_app::conf::file::ConfigFile,
+    file: &ConfigFile,
     store: &nit_app::store::Store,
     patch: &serde_json::Map<String, Value>,
 ) -> Result<(), String> {
-    let mut pairs = Vec::new();
+    let mut keys = Vec::new();
     for (name, run) in patch {
         let Some(known) = COMMANDS.into_iter().find(|c| c == name) else {
             return Err(format!("unknown command \"{name}\""));
         };
         let run = run.as_str().map(str::trim).filter(|r| !r.is_empty());
-        pairs.push((known, run.map_or(Value::Null, Value::from)));
+        keys.push((
+            format!("commands.{known}"),
+            run.map_or(Value::Null, Value::from),
+        ));
     }
-    let keys: Vec<(String, Value)> = pairs
-        .into_iter()
-        .map(|(name, v)| (format!("commands.{name}"), v))
-        .collect();
     file.set_many(store, &keys)
 }
 
@@ -297,7 +285,10 @@ fn default_editor(macos: bool, code: bool, file: &Path) -> Result<&'static str, 
 /// # Errors
 /// When the editor command fails, with a message for the page.
 pub async fn open_in_editor(root: &Path, file: &Path, line: u32) -> Result<String, String> {
-    let run = if let Some(c) = load_commands(Some(root)).await.remove("editor") {
+    let run = if let Some(c) = load_commands(ConfigFile::shared(), Some(root))
+        .await
+        .remove("editor")
+    {
         c.run
     } else {
         let code = nit_app::env::on_path("code").is_some();
@@ -340,7 +331,7 @@ pub async fn open_in_editor(root: &Path, file: &Path, line: u32) -> Result<Strin
 /// The command configured for `name` here and which layer set it, unfilled.
 #[must_use]
 pub async fn configured(root: &Path, name: &str) -> Option<Configured> {
-    load_commands(Some(root))
+    load_commands(ConfigFile::shared(), Some(root))
         .await
         .into_iter()
         .find(|(k, _)| *k == name)
@@ -365,8 +356,8 @@ mod tests {
         assert!(!sets_commands("[files]\ngenerated = [\"out/**\"]\n"));
     }
 
-    // One test, because the layers read the process's environment (XDG_CONFIG_HOME and
-    // NIT_COMMANDS_CHECKOUT), which tests running in parallel would share.
+    // One test, because the layers read the process's environment
+    // (NIT_COMMANDS_CHECKOUT), which tests running in parallel would share.
     #[tokio::test]
     #[allow(clippy::too_many_lines)]
     async fn the_layers_of_commands() {
@@ -389,7 +380,7 @@ mod tests {
         git(&bare, &["init", "-q", "-b", "main"]);
         fs::create_dir_all(d.join("xdg/nit")).unwrap();
         let user_config = d.join("xdg/nit/config.toml");
-        std::env::set_var("XDG_CONFIG_HOME", d.join("xdg"));
+        let file = ConfigFile::at(user_config.clone());
         std::env::remove_var("NIT_COMMANDS_CHECKOUT");
         let reset = || {
             fs::write(
@@ -403,7 +394,7 @@ mod tests {
 
         // Your config applies where the repo has no file.
         reset();
-        let c = load_commands(Some(&bare)).await;
+        let c = load_commands(&file, Some(&bare)).await;
         assert_eq!(c["checkout"].run, "my-checkout");
         assert!(c["checkout"].from.contains("nit/config.toml"));
 
@@ -414,7 +405,7 @@ mod tests {
             "[commands]\ncheckout = \"local-checkout\"\n",
         )
         .unwrap();
-        let c = load_commands(Some(&work)).await;
+        let c = load_commands(&file, Some(&work)).await;
         assert_eq!(c["checkout"].run, "local-checkout");
         assert_eq!(c["editor"].run, "zed");
 
@@ -426,7 +417,10 @@ mod tests {
             "[commands]\ncheckout = \"in-nits\"\n",
         )
         .unwrap();
-        assert_eq!(load_commands(Some(&work)).await["checkout"].run, "in-nits");
+        assert_eq!(
+            load_commands(&file, Some(&work)).await["checkout"].run,
+            "in-nits"
+        );
 
         // Both names: neither is read.
         reset();
@@ -442,7 +436,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            load_commands(Some(&work)).await["checkout"].run,
+            load_commands(&file, Some(&work)).await["checkout"].run,
             "my-checkout"
         );
 
@@ -455,7 +449,7 @@ mod tests {
         git(&committed, &["add", "-f", project::ROOT_FILE]);
         git(&committed, &["commit", "-qm", "own"]);
         assert_eq!(
-            load_commands(Some(&committed)).await["checkout"].run,
+            load_commands(&file, Some(&committed)).await["checkout"].run,
             "my-checkout"
         );
 
@@ -471,14 +465,14 @@ mod tests {
         );
         std::env::remove_var("NIT_COMMANDS_CHECKOUT");
 
-        // A malformed or unknown entry is skipped, not fatal.
+        // A malformed entry leaves that command as it last was, like any other setting.
         fs::write(
             &user_config,
             "[commands]\ncheckout = 42\nfrobnicate = \"x\"\neditor = \"nvim\"\n",
         )
         .unwrap();
-        let c = load_commands(Some(&bare)).await;
-        assert_eq!(c.get("checkout"), None);
+        let c = load_commands(&file, Some(&bare)).await;
+        assert_eq!(c["checkout"].run, "my-checkout");
         assert_eq!(c["editor"].run, "nvim");
 
         // The settings screen edits your config file; an untracked repo command still wins here.
@@ -490,9 +484,8 @@ mod tests {
         .unwrap();
         let patch = json!({"editor": "cursor -g \"{file}:{line}\"", "checkout": null});
         let store = nit_app::store::Store::at(&d.join("nit.db"), "p:a").unwrap();
-        let file = nit_app::conf::file::ConfigFile::at(user_config.clone());
         save_user_commands(&file, &store, patch.as_object().unwrap()).unwrap();
-        let s = command_settings(Some(&work)).await;
+        let s = command_settings(&file, Some(&work)).await;
         assert_eq!(s["editable"], true);
         assert_eq!(s["editor"]["yours"], "cursor -g \"{file}:{line}\"");
         assert_eq!(
@@ -506,7 +499,7 @@ mod tests {
             .unwrap()
             .contains("nit.toml"));
         // Outside a repository only yours count.
-        let mine = command_settings(None).await;
+        let mine = command_settings(&file, None).await;
         assert_eq!(mine["checkout"]["effective"], Value::Null);
         assert_eq!(mine["editor"]["yours"], s["editor"]["yours"]);
 
@@ -516,7 +509,7 @@ mod tests {
             "[commands]\neditor = \"zed\"\n[ai]\nnits = false # quiet\n",
         )
         .unwrap();
-        assert_eq!(command_settings(Some(&work)).await["editable"], true);
+        assert_eq!(command_settings(&file, Some(&work)).await["editable"], true);
         save_user_commands(&file, &store, json!({"editor": "vim"}).as_object().unwrap()).unwrap();
         let text = fs::read_to_string(&user_config).unwrap();
         assert!(
@@ -525,12 +518,14 @@ mod tests {
         );
         // One that doesn't parse can't be written.
         fs::write(&user_config, "[commands\n").unwrap();
-        assert_eq!(command_settings(Some(&work)).await["editable"], false);
+        assert_eq!(
+            command_settings(&file, Some(&work)).await["editable"],
+            false
+        );
         assert!(
             save_user_commands(&file, &store, json!({"editor": "vim"}).as_object().unwrap())
                 .is_err()
         );
-        std::env::remove_var("XDG_CONFIG_HOME");
     }
 
     #[test]

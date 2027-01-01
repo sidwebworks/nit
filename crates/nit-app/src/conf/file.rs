@@ -52,6 +52,31 @@ pub fn line_of(text: &str, at: usize) -> usize {
     text[..at.min(text.len())].matches('\n').count() + 1
 }
 
+/// Writes a settings file whole, through a temporary one of this write's own, so a reader never
+/// sees half of it and a crash leaves the old one. Its folder is made when it isn't there.
+///
+/// # Errors
+/// When it can't be written: the file is then as it was.
+pub fn write_whole(file: &Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    static WRITES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    if let Some(dir) = file.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let n = WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = file.with_extension(format!("toml.{}.{n}.tmp", std::process::id()));
+    let written = std::fs::File::create(&tmp)
+        .and_then(|mut out| {
+            out.write_all(text.as_bytes())?;
+            out.sync_all()
+        })
+        .and_then(|()| std::fs::rename(&tmp, file));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    written
+}
+
 /// The line the key `path` is on in `text`, when it is TOML and has it.
 #[must_use]
 pub fn line_of_key(text: &str, path: &[&str]) -> Option<usize> {
@@ -516,21 +541,11 @@ impl ConfigFile {
         Ok(file)
     }
 
-    /// Writes the file whole, through a temporary one of this write's own, so a reader never
-    /// sees half of it; the schema goes beside it. A config.toml that is a link (kept in a
-    /// dotfiles folder) stays one: the file it names is the one written.
+    /// Writes the file ([`write_whole`]), and the schema beside it. A config.toml that is a link
+    /// (kept in a dotfiles folder) stays one: the file it names is the one written.
     fn write(&self, text: &str) -> Result<(), String> {
-        static WRITES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let dir = self.path.parent().ok_or("config.toml has no folder")?;
-        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         let file = std::fs::canonicalize(&self.path).unwrap_or_else(|_| self.path.clone());
-        let n = WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let tmp = file.with_extension(format!("toml.{}.{n}.tmp", std::process::id()));
-        let written = std::fs::write(&tmp, text).and_then(|()| std::fs::rename(&tmp, &file));
-        if let Err(e) = written {
-            let _ = std::fs::remove_file(&tmp);
-            return Err(e.to_string());
-        }
+        write_whole(&file, text).map_err(|e| e.to_string())?;
         self.write_schema();
         Ok(())
     }
