@@ -54,7 +54,7 @@ export function useReviewRunner() {
   // Picked, and taken out of your accounts since: still what is chosen.
   if (picked && !others.some((r) => r.id === picked)) others.push(runnerNamed(runners, picked));
   const options: Option[] = [
-    { value: PRIMARY, label: `${primary.name} · primary` },
+    { value: PRIMARY, label: `${primary.name} · default` },
     ...others.map((r) => ({ value: r.id, label: r.name })),
   ];
   const pick = async (id: string) => {

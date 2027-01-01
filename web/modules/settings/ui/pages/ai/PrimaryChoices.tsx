@@ -1,4 +1,3 @@
-import { type ReactNode, use } from "react";
 import type { useRunners } from "~/modules/ai/ui/use-runners";
 import type { RepoAi } from "~/shared/server/nit";
 import { useStore } from "~/shared/state/state";
@@ -6,18 +5,13 @@ import type { Option } from "~/ui/Select";
 import { Select } from "~/ui/Select";
 import { SETTINGS } from "../../../settings-defs";
 import { TextField } from "../../controls/fields";
-import { Find, Row } from "../../controls/layout";
+import { Row } from "../../controls/layout";
 import { Setting } from "../../controls/Setting";
 import { AgentChoices, ModelRow } from "./Model";
 
-/** Rows that belong to the account above them. */
-export const Under = ({ children }: { children: ReactNode }) => (
-  <div className={`divide-y divide-line-soft ${use(Find) ? "" : "pl-5"}`}>{children}</div>
-);
-
 type Known = ReturnType<typeof useRunners>;
 
-/** The model and effort of what runs everywhere. An account's model is its own, on its row. */
+/** The model and effort of what runs everywhere. An account's model is its own. */
 export function PrimaryChoices({ id, known }: { id: string; known: Known }) {
   const p = useStore((s) => s.prefs);
   const { claude, codex, accounts } = known;
@@ -76,7 +70,7 @@ export function ScopedChoices({
   const efforts = effortsOf(agent);
   return (
     <>
-      {/* An account has its model on its own row: here only when config.toml sets another for the scope. */}
+      {/* An account has a model of its own: here only when config.toml sets another for the scope. */}
       {!ai.account || table.model ? (
         <Row label="Model" find="model override" wide changed={!!table.model} onReset={() => set("model", null)}>
           <TextField

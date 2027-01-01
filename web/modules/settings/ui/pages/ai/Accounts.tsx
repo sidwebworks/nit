@@ -1,6 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { type ReactNode, useRef, useState } from "react";
-import { flushSync } from "react-dom";
+import { type ReactNode, useId, useState } from "react";
 import { aiOf, prefsOf, type Runner, runnerNamed, runnerOfAi } from "~/modules/ai/runners";
 import { useRunners } from "~/modules/ai/ui/use-runners";
 import { reasonOf } from "~/shared/server/answers";
@@ -21,16 +20,15 @@ import { IPreferencesService } from "~/shared/services/preferences-service";
 import { useService } from "~/shared/state/service";
 import { Button } from "~/ui/Button";
 import { Plus } from "~/ui/icons";
-import { Chip } from "~/ui/marks";
-import { useWork } from "~/ui/use-work";
-import { EVERYWHERE, reviewOf, type Scope, scopesOf, typedScope, widerScope } from "../../../ai-scopes";
+import { useConfirm, useWork } from "~/ui/use-work";
+import { EVERYWHERE, reviewOf, scopesOf, typedScope, widerScope } from "../../../ai-scopes";
 import { type Auth, authStatus } from "../../../engine";
 import type { Def } from "../../../settings-defs";
 import { Status } from "../../controls/CheckAgain";
-import { Card, Cmd, Pending, Row, Section } from "../../controls/layout";
+import { Card, ChoiceRow, Cmd, Pending, Row, Section } from "../../controls/layout";
 import { AddAccount } from "./AddAccount";
 import { ModelRow } from "./Model";
-import { PrimaryChoices, ScopedChoices, Under } from "./PrimaryChoices";
+import { PrimaryChoices, ScopedChoices } from "./PrimaryChoices";
 import { ScopeSelect } from "./ScopeSelect";
 import { keep, useSignIn, Waiting } from "./sign-in";
 
@@ -67,6 +65,7 @@ function usePrimary(of: string, known: ReturnType<typeof useRunners>) {
     id,
     own,
     follows: wider?.name ?? "everywhere",
+    followed: runnerOfAi(widerAi) ?? known.everywhere,
     why: runs && runs.runs === null ? runs.why : null,
     error: saving.error,
     save,
@@ -74,10 +73,13 @@ function usePrimary(of: string, known: ReturnType<typeof useRunners>) {
   };
 }
 
+/** The choice that leaves a scope to what the wider one runs. */
+const SAME = "same";
+
 /**
- * Everything that can run AI in nit, in one list: your own Claude Code and Codex logins, more
- * accounts and API keys, and other agents. One is primary, everywhere or for a scope; a review can
- * pick another for itself.
+ * Everything that can run AI in nit, as one choice: your own Claude Code and Codex logins, more
+ * accounts and API keys, and other agents. The choice is for everywhere or for a scope, and a
+ * review can make another for itself. The model of the one chosen is under the list.
  */
 export function Accounts() {
   const listQ = useQuery(accountsQuery);
@@ -86,18 +88,13 @@ export function Accounts() {
   const preferences = useService(IPreferencesService);
   const [of, setOf] = useState("");
   const [isAdding, setAdding] = useState(false);
-  const opener = useRef<HTMLButtonElement>(null);
+  const group = useId();
   const primary = usePrimary(of, known);
-  const isRead = !!listQ.data && !!scopedQ.data;
   const failed = listQ.error ?? scopedQ.error;
-  const close = () => {
-    flushSync(() => setAdding(false));
-    opener.current?.focus();
-  };
   const added = (id: string) => {
     // Nothing could run AI until now: this is what was missing.
     if (known.runs?.runs === null) preferences.updatePreferences(prefsOf(id));
-    close();
+    setAdding(false);
   };
   // Taken out while it ran everywhere: nit chooses again. A scope that names it stays off instead,
   // as another login could be the wrong one there.
@@ -105,103 +102,112 @@ export function Accounts() {
     if (id === known.everywhere) preferences.updatePreferences({ aiAccount: "", reviewer: "auto" });
   };
   const shown = of ? (primary.scopes.find((s) => s.key === of) ?? typedScope(of) ?? EVERYWHERE) : EVERYWHERE;
+  const chosen = of && !runnerOfAi(primary.own) ? SAME : primary.id;
   // An agent that isn't on this machine has nothing to offer, unless it is the one chosen.
   const isGone = (id: string) =>
     (id === "claude" && known.claude?.installed === false) || (id === "codex" && known.codex?.installed === false);
   const here = known.runners.filter((r) => r.id === primary.id || !isGone(r.id));
   const runners = here.some((r) => r.id === primary.id) ? here : [runnerNamed(known.runners, primary.id), ...here];
+  const accountOf = (id: string) => known.accounts.find((a) => `account:${a.name}` === id);
+  const account = accountOf(primary.id);
+  if (!listQ.data || !scopedQ.data)
+    return (
+      <Section title="Accounts">
+        {failed ? (
+          <Card>
+            <Row
+              label="Accounts"
+              failed={{
+                said: "Couldn't read your accounts.",
+                retry: () => void Promise.all([listQ.refetch(), scopedQ.refetch()]),
+              }}
+            />
+          </Card>
+        ) : (
+          <Pending labels={["Claude Code", "Codex"]} />
+        )}
+      </Section>
+    );
   return (
-    <Section
-      title="Accounts"
-      about="What answers, co-reviews and applies comments in nit. The primary one does, unless you pick another in a review."
-      action={
-        <div className="flex shrink-0 items-center gap-2">
-          <ScopeSelect
-            shown={shown}
-            scopes={
-              primary.scopes.includes(shown) || shown === EVERYWHERE ? primary.scopes : [shown, ...primary.scopes]
-            }
-            onChange={setOf}
-          />
-          {isRead && !isAdding ? (
-            <Button ref={opener} onClick={() => setAdding(true)}>
+    <>
+      <Section
+        title="Accounts"
+        about="Choose the one nit's AI runs on."
+        action={
+          <div className="flex shrink-0 items-center gap-2">
+            <ScopeSelect
+              shown={shown}
+              scopes={
+                primary.scopes.includes(shown) || shown === EVERYWHERE ? primary.scopes : [shown, ...primary.scopes]
+              }
+              onChange={setOf}
+            />
+            <Button onClick={() => setAdding(true)}>
               <Plus width={14} height={14} />
               Add account
             </Button>
+          </div>
+        }
+      >
+        {primary.error ? (
+          <p role="alert" className="pb-2 text-caption text-pretty text-red-ink">
+            {reasonOf(primary.error)}
+          </p>
+        ) : null}
+        <Card>
+          {of ? (
+            <ChoiceRow
+              group={group}
+              label={`Same as ${primary.follows}`}
+              kind={runnerNamed(known.runners, primary.followed).name}
+              find="repository organization folder scope override"
+              hint={chosen === SAME ? primary.why : null}
+              isChosen={chosen === SAME}
+              onChoose={() => primary.save(aiOf(null))}
+            />
           ) : null}
-        </div>
-      }
-    >
-      {failed && !isRead ? (
-        <Card>
-          <Row
-            label="Accounts"
-            failed={{
-              said: "Couldn't read your accounts.",
-              retry: () => void Promise.all([listQ.refetch(), scopedQ.refetch()]),
-            }}
-          />
-        </Card>
-      ) : !isRead ? (
-        <Pending labels={["Claude Code", "Codex"]} />
-      ) : (
-        <Card>
-          {shown === EVERYWHERE ? null : <ScopeRow scope={shown} primary={primary} />}
           {runners.map((runner) => {
-            const isPrimary = runner.id === primary.id;
-            const account = known.accounts.find((a) => `account:${a.name}` === runner.id);
+            const one = accountOf(runner.id);
             const row = {
               runner,
-              why: isPrimary ? primary.why : null,
-              mark: isPrimary ? (
-                <Chip tone="accent" className="ml-2">
-                  Primary
-                </Chip>
-              ) : (
-                <Button
-                  tone="ghost"
-                  size="sm"
-                  aria-label={`Make ${runner.name} primary`}
-                  onClick={() => primary.make(runner.id)}
-                >
-                  Make primary
-                </Button>
-              ),
+              group,
+              why: runner.id === chosen ? primary.why : null,
+              isChosen: runner.id === chosen,
+              onChoose: () => primary.make(runner.id),
               onRemoved: () => removed(runner.id),
             };
-            return (
-              <div key={runner.id} className="divide-y divide-line-soft">
-                {account ? (
-                  <AccountRow {...row} account={account} />
-                ) : (
-                  <OwnRow {...row} claude={known.claude} codex={known.codex} />
-                )}
-                {account && (isPrimary || account.agent === "nit") ? (
-                  <Under>
-                    <AccountModel account={account} />
-                  </Under>
-                ) : null}
-                {isPrimary && !of ? (
-                  <Under>
-                    <PrimaryChoices id={runner.id} known={known} />
-                  </Under>
-                ) : isPrimary && primary.own ? (
-                  <Under>
-                    <ScopedChoices
-                      key={of}
-                      ai={primary.own}
-                      agent={account?.agent ?? agentOf(runner.id)}
-                      onSave={primary.save}
-                    />
-                  </Under>
-                ) : null}
-              </div>
+            return one ? (
+              <AccountRow key={runner.id} {...row} account={one} />
+            ) : (
+              <OwnRow key={runner.id} {...row} claude={known.claude} codex={known.codex} />
             );
           })}
-          {isAdding ? <AddAccount taken={known.accounts.map((a) => a.name)} onAdded={added} onCancel={close} /> : null}
         </Card>
-      )}
-    </Section>
+      </Section>
+      {!of || primary.own ? (
+        <Section title="Model" about={`What ${runnerNamed(known.runners, primary.id).name} runs with.`}>
+          <Card>
+            {account ? <AccountModel key={account.name} account={account} /> : null}
+            {primary.own ? (
+              <ScopedChoices
+                key={of}
+                ai={primary.own}
+                agent={account?.agent ?? agentOf(primary.id)}
+                onSave={primary.save}
+              />
+            ) : (
+              <PrimaryChoices id={primary.id} known={known} />
+            )}
+          </Card>
+        </Section>
+      ) : null}
+      <AddAccount
+        open={isAdding}
+        taken={known.accounts.map((a) => a.name)}
+        onAdded={added}
+        onClose={() => setAdding(false)}
+      />
+    </>
   );
 }
 
@@ -209,40 +215,32 @@ export function Accounts() {
 const agentOf = (id: string) =>
   id.startsWith("key:") ? "nit" : id.startsWith("acp") ? "acp" : id === "codex" ? "codex" : "claude";
 
-/** Whether the scope has a primary of its own, and the way back to the one it would follow. */
-function ScopeRow({ scope, primary }: { scope: Scope; primary: ReturnType<typeof usePrimary> }) {
-  const { own, follows, error, save } = primary;
+type RunnerRow = {
+  runner: Runner;
+  group: string;
+  why: string | null;
+  isChosen: boolean;
+  onChoose: () => void;
+  onRemoved: () => void;
+};
+
+/** Takes a row out, once pressed again: a login nit made is signed out and its folder deleted. */
+function Remove({ name, onRemove }: { name: string; onRemove: () => void }) {
+  const removing = useConfirm({ isBrief: true });
+  const { isAsking, press, leave } = removing;
   return (
-    <Row
-      label={scope.name}
-      doc={
-        own
-          ? `Has its own primary account, and doesn't follow ${follows}.`
-          : `Follows ${follows}. Make another primary to change it here.`
-      }
-      find="repository organization folder scope override"
-      hint={
-        error ? (
-          <span role="alert" className="whitespace-normal text-red-ink">
-            {reasonOf(error)}
-          </span>
-        ) : undefined
-      }
+    <Button
+      size="sm"
+      tone={isAsking ? "secondary" : "ghost"}
+      className={isAsking ? "text-red-ink" : "opacity-0 group-focus-within/row:opacity-100 group-hover/row:opacity-100"}
+      aria-label={isAsking ? `Remove ${name}?` : `Remove ${name}`}
+      onClick={() => press(onRemove)}
+      onBlur={leave}
     >
-      {own ? (
-        <Button size="sm" onClick={() => save(aiOf(null))}>
-          Follow {follows}
-        </Button>
-      ) : null}
-    </Row>
+      {isAsking ? `Remove ${name}?` : "Remove"}
+    </Button>
   );
 }
-
-type RunnerRow = { runner: Runner; why: string | null; mark: ReactNode; onRemoved: () => void };
-
-const Why = ({ children }: { children: ReactNode }) => (
-  <span className="whitespace-normal text-orange-ink">{children}</span>
-);
 
 /** What to do about a login of yours that can't run: install it, or sign in. */
 function fixFor(id: string, auth: Auth): ReactNode {
@@ -284,46 +282,40 @@ const REMOVE: Record<string, (preferences: IPreferencesService) => Promise<unkno
 };
 
 /** One that isn't an account of nit's: your own login, a key saved without a name, or an agent. */
-function OwnRow({ runner, why, mark, onRemoved, claude, codex }: RunnerRow & { claude: Auth; codex: Auth }) {
+function OwnRow({ runner, why, onRemoved, claude, codex, ...choice }: RunnerRow & { claude: Auth; codex: Auth }) {
   const preferences = useService(IPreferencesService);
   const saving = useWork();
   const { id, name, says } = runner;
   const query = id === "claude" ? claudeAuthQuery : id === "codex" ? codexAuthQuery : null;
   const auth = id === "claude" ? claude : codex;
+  const status = authStatus(name, auth, false);
   const remove = REMOVE[id];
   const fix = query ? fixFor(id, auth) : null;
-  const hint = saving.error ? reasonOf(saving.error) : (fix ?? why);
   return (
-    <Row
+    <ChoiceRow
+      {...choice}
       label={name}
-      doc={says}
-      find="run ai with reviewer primary account sign in login status subscription api key provider agent acp"
-      hint={hint ? <Why>{hint}</Why> : undefined}
+      kind={says}
+      find="run ai with reviewer account sign in login status subscription api key provider agent acp"
+      hint={saving.error ? reasonOf(saving.error) : (fix ?? why)}
     >
-      {query ? (
-        <Status
-          {...authStatus(name, auth, false)}
-          onCheck={() => queryClient.refetchQueries({ queryKey: query.queryKey })}
-        />
-      ) : null}
-      {mark}
       {remove ? (
-        <Button
-          tone="ghost"
-          size="sm"
-          className="-mr-1.5"
-          aria-label={`Remove ${name}`}
-          onClick={() =>
+        <Remove
+          name={name}
+          onRemove={() =>
             saving.start(async () => {
               await remove(preferences);
               onRemoved();
             })
           }
-        >
-          Remove
-        </Button>
+        />
       ) : null}
-    </Row>
+      {!query ? null : status.ok ? (
+        <Status tone={status.tone} text={status.text} />
+      ) : (
+        <Status {...status} onCheck={() => queryClient.refetchQueries({ queryKey: query.queryKey })} />
+      )}
+    </ChoiceRow>
   );
 }
 
@@ -342,11 +334,10 @@ const settingsOf = (a: AccountEntry) => ({
 function AccountModel({ account }: { account: AccountEntry }) {
   const saving = useWork();
   const { name, agent, provider, model } = account;
-  const from = agent === "claude" ? "Claude Code" : agent === "codex" ? "Codex" : "the provider";
   const isOwnDefault = agent !== "nit" || provider === "anthropic";
   const def: Def = {
     label: "Model",
-    doc: saving.error ? reasonOf(saving.error) : `As ${from} names it.`,
+    doc: saving.error ? reasonOf(saving.error) : isOwnDefault ? "" : "Type the provider's name for it.",
     find: "model",
     control: { type: "text", placeholder: isOwnDefault ? "Default" : "Its name" },
     default: "",
@@ -367,7 +358,7 @@ function AccountModel({ account }: { account: AccountEntry }) {
   );
 }
 
-function AccountRow({ runner, why, mark, onRemoved, account }: RunnerRow & { account: AccountEntry }) {
+function AccountRow({ runner, why, onRemoved, account, ...choice }: RunnerRow & { account: AccountEntry }) {
   const { name, agent, provider, folder, model, signIn: way, signedInAs } = account;
   const isKey = way === "api-key" || agent === "nit";
   const q = useQuery({ ...accountStatusQuery(name), enabled: !isKey });
@@ -394,29 +385,24 @@ function AccountRow({ runner, why, mark, onRemoved, account }: RunnerRow & { acc
         ? { tone: "bg-orange", text: "Not signed in" }
         : { tone: isOther ? "bg-orange" : "bg-green", text: now.account ?? "Signed in" };
   return (
-    <Row
+    <ChoiceRow
+      {...choice}
       label={name}
-      doc={runner.says}
-      find={`account login api key ${agent}`}
+      kind={runner.says}
+      find="account login api key"
       hint={
-        error ? (
-          <span role="alert" className="whitespace-normal text-red-ink">
-            {reasonOf(error)}
-          </span>
-        ) : isOther ? (
-          <Why>
-            Set up for {signedInAs}, but its folder is signed in as {now.account}. Reviews with it are off.
-          </Why>
-        ) : why ? (
-          <Why>{why}</Why>
-        ) : undefined
+        error
+          ? reasonOf(error)
+          : isOther
+            ? `Set up for ${signedInAs}, but its folder is signed in as ${now.account}. Reviews with it are off.`
+            : why
       }
     >
       {login.isWorking ? (
         <Waiting onCancel={login.cancel} />
       ) : (
         <>
-          {isModelMissing ? <Status tone="bg-orange" text="Pick a model" /> : isKey ? null : <Status {...state} />}
+          <Remove name={name} onRemove={remove} />
           {isOther && now.account ? (
             <Button size="sm" onClick={() => now.account && use(now.account)}>
               Use {now.account}
@@ -427,12 +413,9 @@ function AccountRow({ runner, why, mark, onRemoved, account }: RunnerRow & { acc
               Sign in
             </Button>
           ) : null}
-          {mark}
-          <Button tone="ghost" size="sm" className="-mr-1.5" aria-label={`Remove ${name}`} onClick={remove}>
-            Remove
-          </Button>
+          {isModelMissing ? <Status tone="bg-orange" text="Needs a model" /> : isKey ? null : <Status {...state} />}
         </>
       )}
-    </Row>
+    </ChoiceRow>
   );
 }

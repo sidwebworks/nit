@@ -287,6 +287,63 @@ export function Row({
 }
 
 /**
+ * One choice of a list, as a row of a card: a click anywhere on it but its own buttons picks it.
+ * Native radios underneath, so the arrow keys move between them.
+ */
+export function ChoiceRow({
+  group,
+  label,
+  kind,
+  find = "",
+  hint,
+  isChosen,
+  onChoose,
+  children,
+}: {
+  /** The list it is one of. */
+  group: string;
+  label: string;
+  /** What it is, after its name, when the name doesn't say. */
+  kind?: string | undefined;
+  find?: string | undefined;
+  /** What is wrong with it, and what to do about it. */
+  hint?: ReactNode;
+  isChosen: boolean;
+  onChoose: () => void;
+  /** Its state and its buttons. */
+  children?: ReactNode;
+}) {
+  const query = use(Find);
+  const where = use(Where);
+  if (query && !`${where} ${label} ${kind ?? ""} ${find}`.toLowerCase().includes(query)) return null;
+  return (
+    <div data-row className="group/row flex min-h-11 items-center gap-3">
+      <label className="group flex min-w-0 flex-1 cursor-pointer items-center gap-3 self-stretch rounded-chip py-2 has-focus-visible:shadow-focus-field">
+        <input
+          type="radio"
+          name={group}
+          aria-label={label}
+          checked={isChosen}
+          onChange={onChoose}
+          className="sr-only"
+        />
+        <span className="flex size-4 shrink-0 items-center justify-center rounded-full ring ring-line-strong group-has-checked:bg-accent-solid group-has-checked:ring-accent-solid">
+          <span className="size-1.5 rounded-full bg-on-accent opacity-0 group-has-checked:opacity-100" />
+        </span>
+        <span className="flex min-w-0 flex-col">
+          <span className="truncate text-body font-medium text-ink">
+            {label}
+            {kind ? <span className="ml-2 font-normal text-ink-3">{kind}</span> : null}
+          </span>
+          {hint ? <span className="text-caption text-pretty text-orange-ink">{hint}</span> : null}
+        </span>
+      </label>
+      <div className="flex shrink-0 items-center gap-1">{children}</div>
+    </div>
+  );
+}
+
+/**
  * A preview that sits at the foot of a card, under the rows that change it, between the same two
  * edges as their names and controls. Not drawn while searching.
  */

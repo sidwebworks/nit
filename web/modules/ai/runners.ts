@@ -6,7 +6,7 @@ import type { AiChoice, KeyProvider, Prefs } from "~/shared/server/wire";
  * (`account:work`), a key saved without a name (`key:anthropic`), an agent found on this machine
  * (`acp:opencode`), or the one you gave a command for (`acp`).
  */
-export type Runner = { id: string; name: string; says: string };
+export type Runner = { id: string; name: string; says?: string };
 
 const AGENT_NAMES = { claude: "Claude Code", codex: "Codex" };
 const PROVIDER_NAMES: Record<KeyProvider, string> = {
@@ -35,16 +35,16 @@ export type Known = {
 /** Everything set up to run AI, in the order the list shows it. */
 export function runnersOf({ accounts, keys, agents, prefs }: Known): Runner[] {
   return [
-    { id: "claude", name: "Claude Code", says: "Your own login" },
-    { id: "codex", name: "Codex", says: "Your own login" },
+    { id: "claude", name: "Claude Code" },
+    { id: "codex", name: "Codex" },
     ...accounts.map((a) => ({ id: `account:${a.name}`, name: a.name, says: accountSays(a) })),
     ...keys.map((key) => ({
       id: `key:${key}`,
       name: PROVIDER_NAMES[key],
       says: key === "compatible" ? `${hostOf(prefs.nitUrl)} · API key` : "API key",
     })),
-    ...agents.map((a) => ({ id: `acp:${a.id}`, name: a.name, says: "Agent, on its own login" })),
-    ...(prefs.acpCommand.trim() ? [{ id: "acp", name: prefs.acpCommand.trim(), says: "Agent, by its command" }] : []),
+    ...agents.map((a) => ({ id: `acp:${a.id}`, name: a.name })),
+    ...(prefs.acpCommand.trim() ? [{ id: "acp", name: prefs.acpCommand.trim(), says: "Command" }] : []),
   ];
 }
 

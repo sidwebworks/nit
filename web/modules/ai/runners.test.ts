@@ -25,14 +25,14 @@ test("everything set up is listed once, with what it runs on", () => {
     agents: [{ id: "opencode", name: "OpenCode", command: "opencode acp" }],
     prefs: { nitUrl: "", acpCommand: "my-agent --acp" },
   });
-  expect(runners.map((r) => `${r.id} | ${r.name} | ${r.says}`)).toEqual([
-    "claude | Claude Code | Your own login",
-    "codex | Codex | Your own login",
+  expect(runners.map((r) => `${r.id} | ${r.name} | ${r.says ?? ""}`)).toEqual([
+    "claude | Claude Code | ",
+    "codex | Codex | ",
     "account:work | work | Claude Code",
     "account:router | router | openrouter.ai · API key",
     "key:openai | OpenAI | API key",
-    "acp:opencode | OpenCode | Agent, on its own login",
-    "acp | my-agent --acp | Agent, by its command",
+    "acp:opencode | OpenCode | ",
+    "acp | my-agent --acp | Command",
   ]);
   expect(runnerNamed(runners, "account:gone").name).toBe("gone");
 });

@@ -91,7 +91,7 @@ export function ModelRow({
   return (
     <Row
       label={def.label}
-      doc={fromCatalog ? "From the models.dev catalog." : `From ${from}'s own list.`}
+      doc={fromCatalog ? "From the models.dev catalog." : undefined}
       find={def.find}
       configKey={def.configKey}
       changed={value !== own}
@@ -183,14 +183,7 @@ export function AgentChoices({ agent, command }: { agent: string; command: strin
     ];
     const set = (v: string) => preferences.updatePreferences({ [pref]: v === OWN ? "" : v });
     return (
-      <Row
-        key={pref}
-        label={label}
-        doc={`From the agent's own list (${choice.name}). Default is whatever the agent uses.`}
-        find={find}
-        changed={!!chosen}
-        onReset={() => set(OWN)}
-      >
+      <Row key={pref} label={label} find={find} changed={!!chosen} onReset={() => set(OWN)}>
         <Select label={label} value={chosen || OWN} options={options} onChange={set} />
       </Row>
     );

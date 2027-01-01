@@ -1,5 +1,6 @@
+import { Dialog } from "@base-ui/react/dialog";
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useId, useRef, useState } from "react";
 import { reasonOf } from "~/shared/server/answers";
 import { api } from "~/shared/server/api";
 import type { AccountAgent, SignIn } from "~/shared/server/nit";
@@ -12,7 +13,6 @@ import { Select } from "~/ui/Select";
 import { useWork } from "~/ui/use-work";
 import { keyOwner } from "../../../engine";
 import { FIELD, Segmented } from "../../controls/fields";
-import { Example, Row } from "../../controls/layout";
 import { keep, useSignIn, Waiting } from "./sign-in";
 
 /** What can be added: a login or key of an agent's, a key alone, or an agent by its command. */
@@ -21,16 +21,9 @@ type Kind = AccountAgent | "command";
 const KINDS: { value: Kind; label: string }[] = [
   { value: "claude", label: "Claude Code" },
   { value: "codex", label: "Codex" },
-  { value: "nit", label: "An API key alone" },
-  { value: "command", label: "Another agent" },
+  { value: "nit", label: "API key" },
+  { value: "command", label: "Other agent" },
 ];
-
-const KIND_DOCS: Record<Kind, string> = {
-  claude: "Claude Code, on a login or key of this account's own.",
-  codex: "Codex, on a login or key of this account's own.",
-  nit: "nit calls the provider itself. There is nothing to install.",
-  command: "On its own sign-in. Applying comments still uses Claude Code.",
-};
 
 const SIGN_INS = [
   { value: "account", label: "Browser login" },
@@ -53,17 +46,45 @@ function usePresets() {
   return listed.filter((p) => !NOT_PRESETS.has(p.id));
 }
 
-/** An account being added: its name, what it runs on, and its login or key. */
-export function AddAccount({
-  taken,
-  onAdded,
-  onCancel,
-}: {
+type Props = {
   taken: string[];
   /** It is there now, as the runner `id`. */
   onAdded: (id: string) => void;
-  onCancel: () => void;
-}) {
+  onClose: () => void;
+};
+
+/** Adds an account, in a dialog of its own. */
+export function AddAccount({ open, ...form }: Props & { open: boolean }) {
+  const nameField = useRef<HTMLInputElement>(null);
+  return (
+    // A click outside doesn't close it: you may be signing in in another window.
+    <Dialog.Root open={open} disablePointerDismissal onOpenChange={(isOpen) => !isOpen && form.onClose()}>
+      <Dialog.Portal>
+        <Dialog.Backdrop forceRender className="veil fixed inset-0 z-50" />
+        <Dialog.Popup
+          data-modal
+          initialFocus={nameField}
+          className="pop fixed inset-x-0 top-[22vh] z-50 mx-auto w-[min(440px,calc(100vw-32px))] rounded-window bg-overlay p-5 shadow-modal outline-none"
+        >
+          <Dialog.Title className="text-title font-medium text-ink">Add account</Dialog.Title>
+          <AddForm {...form} nameField={nameField} />
+        </Dialog.Popup>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}
+
+/** A field under its name, with a line under it where it needs one. */
+const Labelled = ({ name, doc, children }: { name: string; doc?: ReactNode; children: ReactNode }) => (
+  <div className="flex flex-col gap-1.5">
+    <span className="text-caption font-medium text-ink-2">{name}</span>
+    {children}
+    {doc ? <span className="text-caption text-pretty text-ink-3">{doc}</span> : null}
+  </div>
+);
+
+/** What it runs on and its name, then its login or key. What few need is under More options. */
+function AddForm({ taken, onAdded, onClose, nameField }: Props & { nameField: RefObject<HTMLInputElement | null> }) {
   const preferences = useService(IPreferencesService);
   const [typedName, setName] = useState("");
   const [agent, setAgent] = useState<Kind>("claude");
@@ -74,15 +95,14 @@ export function AddAccount({
   const [address, setAddress] = useState("");
   const [command, setCommand] = useState("");
   const presets = usePresets();
-  const [isFolderOpen, setFolderOpen] = useState(false);
+  const [isMoreOpen, setMoreOpen] = useState(false);
   const saving = useWork();
   const login = useSignIn();
-  const nameField = useRef<HTMLInputElement>(null);
   const nameProblem = useId();
-  useEffect(() => nameField.current?.focus(), []);
+  const isAgent = agent === "claude" || agent === "codex";
   const name = typedName.trim();
   const isCommand = agent === "command";
-  const isKey = agent === "nit" || (!isCommand && way === "api-key");
+  const isKey = agent === "nit" || (isAgent && way === "api-key");
   // OpenRouter and the like are a server whose address nit knows.
   const ownApi = provider === "anthropic" || provider === "openai" ? provider : null;
   const isOwnApi = ownApi !== null;
@@ -126,20 +146,36 @@ export function AddAccount({
     const owner = keyOwner(typed);
     if (agent === "nit" && isOwnApi && owner) setProvider(owner);
   };
+  const keyField = (
+    <Labelled
+      name="Key"
+      doc={isKeyOptional ? "Kept in your keychain. Leave empty if the server needs none." : "Kept in your keychain."}
+    >
+      <input
+        type="password"
+        aria-label="API key"
+        value={key}
+        onChange={(e) => typeKey(e.target.value)}
+        placeholder={isKeyOptional ? "" : example.key}
+        autoComplete="off"
+        spellCheck={false}
+        className={`${FIELD} font-mono text-caption`}
+      />
+    </Labelled>
+  );
   return (
     <form
-      aria-label="Add an account"
+      aria-label="Add account"
+      className="mt-4"
       onSubmit={(e) => {
         e.preventDefault();
         if (isReady && !saving.isBusy() && !login.isBusy()) add();
       }}
     >
-      <fieldset disabled={saving.isWorking || login.isWorking} className="min-w-0 divide-y divide-line-soft">
-        <Row wide label="Runs on" doc={KIND_DOCS[agent]}>
-          <Select label="Runs on" value={agent} options={KINDS} onChange={setAgent} />
-        </Row>
+      <fieldset disabled={saving.isWorking || login.isWorking} className="flex min-w-0 flex-col gap-4">
+        <Segmented label="Runs on" value={agent} options={KINDS} onChange={setAgent} />
         {isCommand ? (
-          <Row wide label="Command" doc="What starts it. It speaks the Agent Client Protocol.">
+          <Labelled name="Command" doc="Starts an agent that speaks ACP. Applying comments still uses Claude Code.">
             <input
               aria-label="Command"
               value={command}
@@ -147,20 +183,18 @@ export function AddAccount({
               placeholder="my-agent --acp"
               autoComplete="off"
               spellCheck={false}
-              className={`${FIELD} w-full font-mono text-caption`}
+              className={`${FIELD} font-mono text-caption`}
             />
-          </Row>
+          </Labelled>
         ) : (
-          <Row
-            wide
-            label="Name"
-            doc="What you pick it by, such as work."
-            hint={
+          <Labelled
+            name="Name"
+            doc={
               problem ? (
                 <span id={nameProblem} role="alert" className="text-red-ink">
                   {problem}
                 </span>
-              ) : undefined
+              ) : null
             }
           >
             <input
@@ -170,111 +204,102 @@ export function AddAccount({
               aria-describedby={problem ? nameProblem : undefined}
               value={typedName}
               onChange={(e) => setName(e.target.value)}
+              placeholder="work"
               autoComplete="off"
               spellCheck={false}
-              className={`${FIELD} w-full`}
+              className={FIELD}
             />
-          </Row>
+          </Labelled>
         )}
-        {agent === "claude" || agent === "codex" ? (
-          <Row label="Sign in with">
-            <Segmented label="Sign in with" value={way} options={SIGN_INS} onChange={setWay} />
-          </Row>
-        ) : null}
         {agent === "nit" ? (
-          <Row wide label="Provider">
-            <Select
-              label="Provider"
-              value={provider}
-              options={[
-                { value: "anthropic", label: "Anthropic" },
-                { value: "openai", label: "OpenAI" },
-                ...presets.map((p) => ({ value: p.id, label: p.name })),
-                { value: OTHER_SERVER, label: "Another server" },
-              ]}
-              onChange={setProvider}
-            />
-          </Row>
+          <>
+            <Labelled name="Provider">
+              <Select
+                label="Provider"
+                value={provider}
+                options={[
+                  { value: "anthropic", label: "Anthropic" },
+                  { value: "openai", label: "OpenAI" },
+                  ...presets.map((p) => ({ value: p.id, label: p.name })),
+                  { value: OTHER_SERVER, label: "Another server" },
+                ]}
+                onChange={setProvider}
+              />
+            </Labelled>
+            {provider === OTHER_SERVER ? (
+              <Labelled name="Address" doc="A server that speaks OpenAI's chat API.">
+                <input
+                  aria-label="Address"
+                  value={address}
+                  onChange={(e) => setAddress(e.target.value)}
+                  placeholder="http://localhost:11434/v1"
+                  autoComplete="off"
+                  spellCheck={false}
+                  className={`${FIELD} font-mono text-caption`}
+                />
+              </Labelled>
+            ) : null}
+            {keyField}
+          </>
         ) : null}
-        {agent === "nit" && provider === OTHER_SERVER ? (
-          <Row wide label="Address" doc="Any server that speaks OpenAI's chat API, up to its version.">
-            <input
-              aria-label="Address"
-              value={address}
-              onChange={(e) => setAddress(e.target.value)}
-              placeholder="http://localhost:11434/v1"
-              autoComplete="off"
-              spellCheck={false}
-              className={`${FIELD} w-full font-mono text-caption`}
-            />
-          </Row>
-        ) : null}
-        {isKey ? (
-          <Row
-            wide
-            label="API key"
-            doc={`Kept in your keychain, never in config.toml.${isKeyOptional ? " Only if the server wants one." : ""}`}
-          >
-            <input
-              type="password"
-              aria-label="API key"
-              value={key}
-              onChange={(e) => typeKey(e.target.value)}
-              placeholder={isKeyOptional ? "Its API key" : example.key}
-              autoComplete="off"
-              spellCheck={false}
-              className={`${FIELD} w-full font-mono text-caption`}
-            />
-          </Row>
-        ) : isCommand ? null : (
-          <div className="py-3">
+        {isAgent ? (
+          <>
             <button
               type="button"
-              aria-expanded={isFolderOpen}
+              aria-expanded={isMoreOpen}
               onClick={() => {
-                // Closed, it is nit's own folder again: a path out of sight is never sent.
+                // Closed, it is a browser login in nit's own folder again: what is out of sight is never sent.
                 setFolder("");
-                setFolderOpen(!isFolderOpen);
+                setWay("account");
+                setMoreOpen(!isMoreOpen);
               }}
-              className="flex items-center gap-1 rounded-chip text-caption font-medium text-ink-2 outline-none hover:text-ink focus-visible:shadow-focus-field"
+              className="flex items-center gap-1 self-start rounded-chip text-caption font-medium text-ink-3 outline-none hover:text-ink focus-visible:shadow-focus-field"
             >
-              <Disclosure open={isFolderOpen} />
-              Use a login folder you already have
-              <span className="font-normal text-ink-3">optional</span>
+              <Disclosure open={isMoreOpen} />
+              More options
             </button>
-            {isFolderOpen ? (
-              <input
-                aria-label="Login folder"
-                value={folder}
-                onChange={(e) => setFolder(e.target.value)}
-                placeholder={example.folder}
-                autoComplete="off"
-                spellCheck={false}
-                className={`${FIELD} mt-2 w-full font-mono text-caption`}
-              />
+            {isMoreOpen ? (
+              <>
+                <Labelled name="Sign in with">
+                  <Segmented label="Sign in with" value={way} options={SIGN_INS} onChange={setWay} />
+                </Labelled>
+                {isKey ? (
+                  keyField
+                ) : (
+                  <Labelled name="Login folder" doc="Only if you have one already. Else nit makes one.">
+                    <input
+                      aria-label="Login folder"
+                      value={folder}
+                      onChange={(e) => setFolder(e.target.value)}
+                      placeholder={example.folder}
+                      autoComplete="off"
+                      spellCheck={false}
+                      className={`${FIELD} font-mono text-caption`}
+                    />
+                  </Labelled>
+                )}
+              </>
             ) : null}
-          </div>
-        )}
+          </>
+        ) : null}
       </fieldset>
-      <Example>
-        <div className="flex items-center justify-end gap-2">
-          {error ? (
-            <p role="alert" className="min-w-0 flex-1 text-caption text-pretty text-red-ink">
-              {reasonOf(error)}
-            </p>
-          ) : null}
-          {login.isWorking ? (
-            <Waiting onCancel={login.cancel} />
-          ) : (
-            <>
-              <Button onClick={onCancel}>Cancel</Button>
-              <Button type="submit" tone="primary" loading={saving.isSlow} disabled={!isReady}>
-                {isKey || isCommand ? "Add account" : `Sign in with ${agent === "codex" ? "Codex" : "Claude Code"}`}
-              </Button>
-            </>
-          )}
-        </div>
-      </Example>
+      {error ? (
+        <p role="alert" className="mt-4 text-caption text-pretty text-red-ink">
+          {reasonOf(error)}
+        </p>
+      ) : null}
+      <div className="mt-5 flex items-center justify-end gap-2">
+        {login.isWorking ? (
+          <Waiting onCancel={login.cancel} />
+        ) : (
+          <>
+            <Button onClick={onClose}>Cancel</Button>
+            <Button type="submit" tone="primary" loading={saving.isSlow} disabled={!isReady}>
+              {isKey || isCommand ? "Add account" : `Sign in with ${agent === "codex" ? "Codex" : "Claude Code"}`}
+            </Button>
+          </>
+        )}
+      </div>
     </form>
   );
 }
