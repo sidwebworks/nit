@@ -721,6 +721,25 @@ fn saves_from_two_nits_at_once_are_all_kept() {
 }
 
 #[test]
+fn a_write_that_cant_be_put_in_place_leaves_the_file_as_it_was() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("config.toml");
+    super::file::write_whole(&file, "[ai]\n").unwrap();
+    // The rename fails: a folder has the file's name. What was there stays, with nothing beside it.
+    let blocked = dir.path().join("blocked.toml");
+    std::fs::create_dir_all(blocked.join("inside")).unwrap();
+    assert!(super::file::write_whole(&blocked, "[diff]\n").is_err());
+    assert!(blocked.join("inside").is_dir());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "[ai]\n");
+    let mut names: Vec<_> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["blocked.toml", "config.toml"]);
+}
+
+#[test]
 fn a_key_can_bind_a_plugin_command_but_not_a_missing_action() {
     let keys = |action: &str| extra(&["keys".into(), action.into()], &json!(["g l"]));
     assert_eq!(
