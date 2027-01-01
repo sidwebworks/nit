@@ -407,7 +407,13 @@ impl ConfigFile {
     }
 
     /// The settings now (a look at the file's size and time first).
+    /// A write under way is waited for: a page loaded right after a save reads what it saved.
     pub fn get(&self) -> Arc<Loaded> {
+        let _written = lock(&self.writing);
+        self.loaded()
+    }
+
+    fn loaded(&self) -> Arc<Loaded> {
         self.refresh();
         Arc::clone(&lock(&self.state).1)
     }
@@ -489,7 +495,7 @@ impl ConfigFile {
                 e.message()
             )
         })?;
-        let mut current = serde_json::to_value(&self.get().config).unwrap_or_default();
+        let mut current = serde_json::to_value(&self.loaded().config).unwrap_or_default();
         let defaults = serde_json::to_value(Config::default()).unwrap_or_default();
         let mut written: BTreeSet<String> =
             serde_json::from_value(store.setting(WRITTEN)).unwrap_or_default();
