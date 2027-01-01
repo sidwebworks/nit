@@ -21,6 +21,7 @@ use super::api::{fail, internal, ok, ApiResult};
 use super::state::{AppState, Shared};
 use nit_ai::jobs::NotStarted;
 use nit_app::conf::page::prefs_now;
+use nit_app::conf::settings::{Account, AccountAgent, SignIn};
 use nit_app::conf::{self, file::ConfigFile};
 use nit_app::license::License;
 use nit_app::store::{home, Store};
@@ -98,7 +99,10 @@ pub fn routes<S: Scope>() -> Router<S> {
             "/settings/repo-ai",
             get(repo_ai_list).put(save_repo_ai::<S>),
         )
-        .route("/settings/accounts", get(accounts_list))
+        .route(
+            "/settings/accounts",
+            get(accounts_list).put(save_account::<S>),
+        )
         .merge(sign_in_routes())
 }
 
@@ -179,22 +183,28 @@ fn put_key(body: &Value, shape: &str, wrong: &str, name: &str) -> ApiResult {
     ok(json!({"hasKey": key.is_some()}))
 }
 
+/// An agent's API key: its shape, and what is said of one that isn't.
+const fn key_shape(agent: AccountAgent) -> (&'static str, &'static str) {
+    match agent {
+        AccountAgent::Claude => (
+            r"^sk-ant-[\w-]{20,}$",
+            "That isn't an Anthropic API key (they start with sk-ant-).",
+        ),
+        AccountAgent::Codex => (
+            r"^sk-[\w-]{20,}$",
+            "That isn't an OpenAI API key (they start with sk-).",
+        ),
+    }
+}
+
 async fn save_codex_key(Json(body): Json<Value>) -> ApiResult {
-    put_key(
-        &body,
-        r"^sk-[\w-]{20,}$",
-        "That isn't an OpenAI API key (they start with sk-).",
-        keychain::OPENAI,
-    )
+    let (shape, wrong) = key_shape(AccountAgent::Codex);
+    put_key(&body, shape, wrong, keychain::OPENAI)
 }
 
 async fn save_claude_key(Json(body): Json<Value>) -> ApiResult {
-    put_key(
-        &body,
-        r"^sk-ant-[\w-]{20,}$",
-        "That isn't an Anthropic API key (they start with sk-ant-).",
-        keychain::ANTHROPIC,
-    )
+    let (shape, wrong) = key_shape(AccountAgent::Claude);
+    put_key(&body, shape, wrong, keychain::ANTHROPIC)
 }
 
 /// The key for the model server nit's own engine calls at its own address (`ai.nit.url`).
@@ -248,8 +258,9 @@ pub struct RepoAiEntry {
 #[serde(rename_all = "camelCase")]
 pub struct AccountEntry {
     pub name: String,
-    pub agent: nit_app::conf::settings::AccountAgent,
+    pub agent: AccountAgent,
     pub folder: String,
+    pub sign_in: SignIn,
 }
 
 /// Every `[accounts]` entry, for the Accounts list in AI & MCP (`GET /settings/accounts`).
@@ -263,9 +274,64 @@ async fn accounts_list() -> ApiResult {
             name: name.clone(),
             agent: account.agent,
             folder: account.folder.clone(),
+            sign_in: account.sign_in,
         })
         .collect();
     ok(json!({ "accounts": accounts }))
+}
+
+#[derive(Deserialize)]
+struct AccountSet {
+    name: String,
+    /// `None` removes the account, and its API key with it.
+    account: Option<Account>,
+}
+
+/// `PUT /settings/accounts`: writes one `[accounts]` entry as one change, or removes it. An API
+/// key comes as `key` beside it and goes to your keychain, never to the file. Answers with the
+/// list, as [`accounts_list`].
+async fn save_account<S: Scope>(State(s): State<S>, Json(body): Json<Value>) -> ApiResult {
+    let AccountSet { name, account } =
+        AccountSet::deserialize(&body).map_err(|e| fail(400, e.to_string()))?;
+    if name.is_empty()
+        || !name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-_".contains(c))
+    {
+        return Err(fail(400, "Name an account with letters, digits, - and _."));
+    }
+    let at = |leaf: &str| format!("accounts.{name}{leaf}");
+    let secret = keychain::account_key(&name);
+    let mut changes = vec![(at(""), Value::Null)];
+    if let Some(account) = &account {
+        if account.sign_in == SignIn::ApiKey {
+            let (shape, wrong) = key_shape(account.agent);
+            if body["key"].is_null() {
+                return Err(fail(400, wrong));
+            }
+            // First: an account in the file has its key.
+            put_key(&body, shape, wrong, &secret)?;
+        }
+        changes.push((at(".agent"), json!(account.agent)));
+        if !account.folder.is_empty() {
+            changes.push((at(".folder"), json!(account.folder)));
+        }
+        if account.sign_in == SignIn::ApiKey {
+            changes.push((at(".sign-in"), json!(account.sign_in)));
+        }
+        if let Some(who) = &account.signed_in_as {
+            changes.push((at(".signed-in-as"), json!(who)));
+        }
+    }
+    ConfigFile::shared()
+        .set_many(s.store(), &changes)
+        .map_err(|e| fail(400, e))?;
+    if account.is_none_or(|a| a.sign_in == SignIn::Account) {
+        keychain::set(&secret, None)
+            .map_err(|e| fail(500, format!("Couldn't reach your keychain: {e}")))?;
+    }
+    s.changed();
+    accounts_list().await
 }
 
 #[derive(Deserialize)]

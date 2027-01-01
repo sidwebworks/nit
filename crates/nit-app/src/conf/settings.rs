@@ -835,6 +835,8 @@ pub struct Account {
     /// The folder the agent's login is kept in, by full path or `~`; empty is its default.
     #[schemars(length(max = 500))]
     pub folder: String,
+    /// The agent's own login in `folder`, or an API key of this account's own, kept in your keychain.
+    pub sign_in: SignIn,
     /// Who nit signed this account in as, by the agent's own words (an email or an account name).
     /// A review that finds the folder signed into someone else is blocked, so it never reaches the
     /// wrong account.
@@ -963,12 +965,19 @@ impl Config {
         })
     }
 
-    /// The account `scope` names, from `[repo."…".ai] account` then `[accounts]`. `None` when the
-    /// scope names none, or names one nit has no login for.
-    #[must_use]
-    pub fn account(&self, scope: &RepoScope) -> Option<(&str, &Account)> {
-        let name = self.ai_for(scope)?.account.as_deref()?;
-        Some((name, self.accounts.get(name)?))
+    /// The account `scope` names, from `[repo."…".ai] account` then `[accounts]`; `None` when it
+    /// names none.
+    ///
+    /// # Errors
+    /// It names one there is none of: AI stays off, as any other login could be the wrong one.
+    pub fn account(&self, scope: &RepoScope) -> Result<Option<(&str, &Account)>, String> {
+        let Some(name) = self.ai_for(scope).and_then(|ai| ai.account.as_deref()) else {
+            return Ok(None);
+        };
+        let account = self.accounts.get(name).ok_or_else(|| {
+            format!("This repository's account is \"{name}\", and nit has no account of that name. Add it in Settings → AI & MCP.")
+        })?;
+        Ok(Some((name, account)))
     }
 }
 

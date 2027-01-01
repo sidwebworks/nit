@@ -46,16 +46,21 @@ The default `[ai]` choices can be overridden for one repository in `config.toml`
 
 ## More than one account
 
-One machine can review with two logins of the same agent, such as a work and a personal Claude Code. Each is an account in `config.toml`: its agent and the folder that agent keeps its login in. Sign the other one in to its folder once, then name it per repository with `account`. nit runs a review under that account's login, so work code never reaches your personal account.
+One machine can review with two logins of the same agent, such as a work and a personal Claude Code. Each is an account in `config.toml`: its agent and the folder that agent keeps its login in. Sign the other one in to its folder once, then name it per repository with `account`. nit runs a review under that account's login, so work code never reaches your personal account. If a repository names an account nit doesn't have, AI is off there.
 
 ```toml
 [accounts.work]
 agent = "claude"
 folder = "~/.claude-work"
+signed-in-as = "me@acme.com"
 
 [repo."github.com/acme/shop".ai]
 account = "work"
 ```
+
+With `signed-in-as`, AI is off while that folder is signed in to anyone else. It works for Claude Code only: Codex doesn't say who is signed in.
+
+An account can be an API key instead, so two keys of one provider can be two accounts. Add it in Settings → AI & MCP → Accounts. The key goes to your keychain, and `config.toml` holds only `sign-in = "api-key"`. The agent runs on that key and never falls back to another one.
 
 ```toml
 [ai]

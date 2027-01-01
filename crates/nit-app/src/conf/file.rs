@@ -9,7 +9,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 use super::schema::{accept, dotted, get_at, remove_at, schema, set_at, undotted};
-use super::settings::Config;
+use super::settings::{AccountAgent, Config};
 use crate::store::Store;
 use crate::sync::lock;
 use crate::term;
@@ -159,8 +159,8 @@ pub fn read(text: &str, last: &Loaded) -> Loaded {
     }
 }
 
-/// A `[repo."…".ai] account` that names no `[accounts]` entry, so it would silently fall back to
-/// the global reviewer.
+/// A `[repo."…".ai] account` that names no `[accounts]` entry, so AI is off there; and a Codex
+/// account's `signed-in-as`, which Codex gives nit nothing to check against.
 fn wrong_accounts(config: &Config) -> Vec<(Vec<String>, String)> {
     let mut wrong = Vec::new();
     for (repo, settings) in &config.repo {
@@ -172,6 +172,14 @@ fn wrong_accounts(config: &Config) -> Vec<(Vec<String>, String)> {
                     format!("no account \"{name}\" (known: {})", names.join(", ")),
                 ));
             }
+        }
+    }
+    for (name, account) in &config.accounts {
+        if account.agent == AccountAgent::Codex && account.signed_in_as.is_some() {
+            wrong.push((
+                vec!["accounts".into(), name.clone(), "signed-in-as".into()],
+                "Codex doesn't say who is signed in, so nit can't check this: remove it".into(),
+            ));
         }
     }
     wrong

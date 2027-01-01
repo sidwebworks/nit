@@ -31,6 +31,14 @@ pub const ANTHROPIC: &str = "anthropic-api-key";
 pub const OPENAI: &str = "openai-api-key";
 /// The key for the model server nit's own engine calls at its own address, when it wants one.
 pub const COMPATIBLE: &str = "compatible-api-key";
+
+const ACCOUNT_KEY: &str = "account-api-key:";
+
+/// The API key of the `[accounts]` entry `name`.
+#[must_use]
+pub fn account_key(name: &str) -> String {
+    format!("{ACCOUNT_KEY}{name}")
+}
 /// A key older nits could save and this one never reads: only purged.
 const LINEAR: &str = "linear-api-key";
 /// The nit Pro key activated on this device and its activation id (`license.rs`). Not purged:
@@ -411,13 +419,20 @@ fn keyring_set(name: &str, value: Option<&str>) -> Result<(), KeychainError> {
 /// Removes every secret nit saved (`nit uninstall --purge`).
 /// Only github.com's token; nit keeps no list of the Enterprise hosts it saved tokens for.
 pub fn purge() {
-    for name in [
-        ANTHROPIC,
-        OPENAI,
-        COMPATIBLE,
-        LINEAR,
-        &github_token_name("github.com"),
-    ] {
+    let accounts: Vec<String> = blocking(|| {
+        let mut seen = locked()?;
+        let names = load(&mut seen)?.keys();
+        Ok::<_, KeychainError>(
+            names
+                .filter(|n| n.starts_with(ACCOUNT_KEY))
+                .cloned()
+                .collect(),
+        )
+    })
+    .unwrap_or_default();
+    let github = github_token_name("github.com");
+    let known = [ANTHROPIC, OPENAI, COMPATIBLE, LINEAR, &github];
+    for name in known.into_iter().chain(accounts.iter().map(String::as_str)) {
         // One that will not go is no reason to keep the others.
         let _ = set(name, None);
     }

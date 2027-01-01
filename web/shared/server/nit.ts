@@ -54,6 +54,7 @@ export type AccountEntry = {
   name: string;
   agent: AccountAgent;
   folder: string;
+  signIn: SignIn;
 };
 
 /**

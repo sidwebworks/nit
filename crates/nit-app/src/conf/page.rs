@@ -341,13 +341,17 @@ pub fn prefs_for(config: &Config, scope: Option<&RepoScope>) -> Prefs {
             p.acp_effort.clone_from(effort);
         }
     }
-    // An account names the agent: its login is that agent's, whatever `reviewer` says.
-    if let Some(name) = ai.account.as_deref() {
-        if let Some(account) = config.accounts.get(name) {
-            p.reviewer = match account.agent {
-                AccountAgent::Claude => Reviewer::Claude,
-                AccountAgent::Codex => Reviewer::Codex,
-            };
+    // An account says the agent and how it signs in, whatever `reviewer` and `sign-in` say.
+    if let Some(account) = ai.account.as_deref().and_then(|n| config.accounts.get(n)) {
+        match account.agent {
+            AccountAgent::Claude => {
+                p.reviewer = Reviewer::Claude;
+                p.auth = account.sign_in.into();
+            }
+            AccountAgent::Codex => {
+                p.reviewer = Reviewer::Codex;
+                p.codex_auth = account.sign_in.into();
+            }
         }
     }
     p
@@ -384,20 +388,28 @@ pub fn prefs_now_for(scope: Option<&RepoScope>) -> Prefs {
 }
 
 /// The account `scope` names, resolved: its agent, its login folder (`~` expanded, empty left
-/// empty for the agent's default), and who nit signed it in as.
+/// empty for the agent's default), how it signs in, and who nit signed it in as.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccountUse {
+    pub name: String,
     pub agent: AccountAgent,
     pub folder: String,
+    pub sign_in: SignIn,
     pub signed_in_as: Option<String>,
 }
 
-/// The account `scope` names; `None` when the scope names no account, or one nit has no login for.
-#[must_use]
-pub fn account_home(scope: Option<&RepoScope>) -> Option<AccountUse> {
-    let scope = scope?;
-    let account = ConfigFile::shared().get();
-    let (_, account) = account.config.account(scope)?;
+/// The account `scope` names; `None` when it names none.
+///
+/// # Errors
+/// As [`Config::account`].
+pub fn account_home(scope: Option<&RepoScope>) -> Result<Option<AccountUse>, String> {
+    let Some(scope) = scope else {
+        return Ok(None);
+    };
+    let loaded = ConfigFile::shared().get();
+    let Some((name, account)) = loaded.config.account(scope)? else {
+        return Ok(None);
+    };
     let folder = if let Some(rest) = account.folder.strip_prefix("~/") {
         crate::store::home()
             .join(rest)
@@ -408,11 +420,13 @@ pub fn account_home(scope: Option<&RepoScope>) -> Option<AccountUse> {
     } else {
         account.folder.clone()
     };
-    Some(AccountUse {
+    Ok(Some(AccountUse {
+        name: name.to_owned(),
         agent: account.agent,
         folder,
+        sign_in: account.sign_in,
         signed_in_as: account.signed_in_as.clone(),
-    })
+    }))
 }
 
 /// The page's `Prefs`, from the config.

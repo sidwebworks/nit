@@ -13,7 +13,7 @@ use serde::Deserialize;
 
 use super::auth::{claude_status, codex_status};
 use nit_app::conf::page::{account_home, prefs_now, prefs_now_for, AccountUse};
-use nit_app::conf::settings::{AccountAgent, RepoScope, Reviewer as Picked};
+use nit_app::conf::settings::{AccountAgent, RepoScope, Reviewer as Picked, SignIn};
 use nit_app::keychain;
 use nit_app::types::{AiChoice, AiRuns, AiWay, Auth, JobKind, KeyProvider, Needs, Prefs};
 
@@ -236,7 +236,7 @@ pub fn provider_named(name: &str) -> Result<Provider, String> {
     let kind = named
         .map(kind_of)
         .map_err(|_| format!("nit knows no provider called {name}."))?;
-    let here = Here::saved(&prefs_now());
+    let here = Here::saved(&prefs_now(), None);
     engine(Some(kind), &here)?.ok_or_else(|| "Nothing is saved for it yet.".to_owned())
 }
 
@@ -250,7 +250,7 @@ const CHOICES_WAIT: Duration = Duration::from_secs(20);
 /// the cheapest fix.
 pub async fn setup(kind: Option<JobKind>, repo: Option<&RepoScope>) -> Result<Setup, Failed> {
     let p = prefs_now_for(repo);
-    let home = account_home(repo);
+    let home = account_home(repo)?;
     // Another agent reads and reviews. Applying comments edits the checkout, which nit can
     // confine only for an agent it knows: that stays with Claude Code.
     if p.reviewer == Picked::Acp && kind.is_some() {
@@ -269,10 +269,7 @@ pub async fn setup(kind: Option<JobKind>, repo: Option<&RepoScope>) -> Result<Se
     }
     let (chosen, here) = weighed(&p, home.as_ref()).await;
     if let Some(reason) = wrong_account(home.as_ref(), &here) {
-        return Err(Failed {
-            text: reason,
-            needs: None,
-        });
+        return Err(reason.into());
     }
     let way = route(chosen, &here)?;
     let Here {
@@ -318,24 +315,28 @@ fn codex_dir(home: Option<&AccountUse>) -> Option<String> {
         .map(|a| a.folder.clone())
 }
 
-/// Why `home`'s account can't run, when the folder is signed into an account other than the one
-/// it was set up for. `None` when the two match, or the agent doesn't say who is signed in.
+/// Why `home`'s account can't run: its API key isn't saved, or its folder is signed into an
+/// account other than the one it was set up for. `None` when the agent doesn't say who is.
 fn wrong_account(home: Option<&AccountUse>, here: &Here) -> Option<String> {
-    let expected = home?.signed_in_as.as_deref()?.trim();
+    let home = home?;
+    let (cli, key) = match home.agent {
+        AccountAgent::Claude => (&here.claude, &here.anthropic_key),
+        AccountAgent::Codex => (&here.codex, &here.openai_key),
+    };
+    if home.sign_in == SignIn::ApiKey {
+        return key.is_none().then(|| {
+            format!("No API key is saved for the account \"{}\". Add it again with its key in Settings → AI & MCP.", home.name)
+        });
+    }
+    let expected = home.signed_in_as.as_deref()?.trim();
     if expected.is_empty() {
         return None;
     }
-    let signed_in_as = match home?.agent {
-        AccountAgent::Claude => &here.claude,
-        AccountAgent::Codex => &here.codex,
-    }
-    .account
-    .as_deref()?
-    .trim();
+    let signed_in_as = cli.account.as_deref()?.trim();
     if signed_in_as.is_empty() || signed_in_as.eq_ignore_ascii_case(expected) {
         None
     } else {
-        let what = match home?.agent {
+        let what = match home.agent {
             AccountAgent::Claude => "Claude Code",
             AccountAgent::Codex => "Codex",
         };
@@ -348,7 +349,7 @@ fn wrong_account(home: Option<&AccountUse>, here: &Here) -> Option<String> {
 /// What Settings → AI chose and what this machine has, as the router weighs them. Only the CLI
 /// that may run is asked about: `claude auth status` takes a second.
 async fn weighed(p: &Prefs, home: Option<&AccountUse>) -> (Chosen, Here) {
-    let mut here = Here::saved(p);
+    let mut here = Here::saved(p, home);
     let chosen = Chosen::of(p);
     match chosen {
         Chosen::Codex { .. } => {
@@ -372,7 +373,8 @@ pub async fn decided() -> AiRuns {
 /// `nit status`: the review's `[repo."…".ai]` override laid over the global `[ai]`.
 pub async fn decided_for(repo: Option<&RepoScope>) -> AiRuns {
     let p = prefs_now_for(repo);
-    if p.reviewer == Picked::Acp {
+    let account = account_home(repo);
+    if p.reviewer == Picked::Acp && account.is_ok() {
         AiRuns {
             runs: Some(AiWay::Acp),
             provider: None,
@@ -383,9 +385,12 @@ pub async fn decided_for(repo: Option<&RepoScope>) -> AiRuns {
             },
         }
     } else {
-        let home = account_home(repo);
+        let (home, unknown) = match account {
+            Ok(home) => (home, None),
+            Err(why) => (None, Some(why)),
+        };
         let (chosen, here) = weighed(&p, home.as_ref()).await;
-        if let Some(reason) = wrong_account(home.as_ref(), &here) {
+        if let Some(reason) = unknown.or_else(|| wrong_account(home.as_ref(), &here)) {
             return AiRuns {
                 runs: None,
                 provider: None,
@@ -509,11 +514,21 @@ struct Here {
 }
 
 impl Here {
-    /// The keys and model server saved in nit; no command-line agent asked about yet.
-    fn saved(p: &Prefs) -> Self {
+    /// The keys and model server saved in nit; no command-line agent asked about yet. An account's
+    /// own API key stands in for its agent's, and never falls back to it.
+    fn saved(p: &Prefs, home: Option<&AccountUse>) -> Self {
+        let mut anthropic_key = keychain::get(keychain::ANTHROPIC);
+        let mut openai_key = keychain::get(keychain::OPENAI);
+        if let Some(home) = home.filter(|a| a.sign_in == SignIn::ApiKey) {
+            let own = keychain::get(&keychain::account_key(&home.name));
+            match home.agent {
+                AccountAgent::Claude => anthropic_key = own,
+                AccountAgent::Codex => openai_key = own,
+            }
+        }
         Self {
-            anthropic_key: keychain::get(keychain::ANTHROPIC),
-            openai_key: keychain::get(keychain::OPENAI),
+            anthropic_key,
+            openai_key,
             server: Some(p.nit_url.trim().to_owned())
                 .filter(|u| !u.is_empty())
                 .map(|url| (url, keychain::get(keychain::COMPATIBLE))),
@@ -1002,8 +1017,10 @@ mod tests {
     #[test]
     fn an_account_signed_into_someone_else_is_blocked() {
         let work = AccountUse {
+            name: "work".into(),
             agent: AccountAgent::Claude,
             folder: "/home/me/.claude-work".into(),
+            sign_in: SignIn::Account,
             signed_in_as: Some("me@acme.com".into()),
         };
         let here = |signed_in_as: Option<&str>| Here {
@@ -1033,5 +1050,33 @@ mod tests {
             None
         );
         assert_eq!(wrong_account(Some(&work), &here(None)), None);
+    }
+
+    #[test]
+    fn an_account_runs_on_its_own_api_key_and_never_on_the_default_one() {
+        let of = |name: &str| AccountUse {
+            name: name.into(),
+            agent: AccountAgent::Claude,
+            folder: String::new(),
+            sign_in: SignIn::ApiKey,
+            signed_in_as: None,
+        };
+        keychain::set(keychain::ANTHROPIC, Some("default")).unwrap();
+        keychain::set(&keychain::account_key("acme"), Some("acme's")).unwrap();
+        keychain::set(&keychain::account_key("globex"), Some("globex's")).unwrap();
+        let saved = |home: Option<&AccountUse>| Here::saved(&Prefs::default(), home);
+        for (name, key) in [("acme", "acme's"), ("globex", "globex's")] {
+            let here = saved(Some(&of(name)));
+            assert_eq!(here.anthropic_key.as_deref(), Some(key));
+            assert_eq!(wrong_account(Some(&of(name)), &here), None);
+        }
+        let none = of("none");
+        let here = saved(Some(&none));
+        assert_eq!(here.anthropic_key, None);
+        let why = wrong_account(Some(&none), &here).unwrap();
+        assert!(why.contains("\"none\""), "{why}");
+        assert_eq!(saved(None).anthropic_key.as_deref(), Some("default"));
+        keychain::purge();
+        assert_eq!(saved(Some(&of("acme"))).anthropic_key, None);
     }
 }

@@ -758,7 +758,7 @@ fn an_account_names_an_agent_and_a_folder_and_a_repository_picks_it() {
         origin: Some("github.com/acme/shop".into()),
         main: std::path::PathBuf::new(),
     };
-    let (name, account) = loaded.config.account(&scope).unwrap();
+    let (name, account) = loaded.config.account(&scope).unwrap().unwrap();
     assert_eq!(name, "work");
     assert_eq!(account.agent, AccountAgent::Claude);
     assert_eq!(
@@ -771,22 +771,52 @@ fn an_account_names_an_agent_and_a_folder_and_a_repository_picks_it() {
         origin: Some("github.com/acme/other".into()),
         main: std::path::PathBuf::new(),
     };
-    assert!(loaded.config.account(&scope).is_some());
+    assert!(loaded.config.account(&scope).unwrap().is_some());
 
     // No account named for another repository.
     let scope = RepoScope {
         origin: Some("github.com/elsewhere/x".into()),
         main: std::path::PathBuf::new(),
     };
-    assert!(loaded.config.account(&scope).is_none());
+    assert!(loaded.config.account(&scope).unwrap().is_none());
 }
 
 #[test]
 fn an_account_a_repository_names_but_nit_has_no_login_for_is_a_problem() {
-    let loaded = read("[repo.x.ai]\naccount = \"nope\"\n", &Loaded::default());
-    assert!(
-        loaded.problems.iter().any(|p| p.key == "repo.x.ai.account"),
-        "{:?}",
-        loaded.problems
-    );
+    let toml = "[repo.\"github.com/acme\".ai]\naccount = \"nope\"\n";
+    let loaded = read(toml, &Loaded::default());
+    assert_eq!(loaded.problems.len(), 1, "{:?}", loaded.problems);
+    assert_eq!(loaded.problems[0].line, Some(2));
+    // AI is off there: the default login could be the wrong one.
+    let scope = RepoScope {
+        origin: Some("github.com/acme/shop".into()),
+        main: std::path::PathBuf::new(),
+    };
+    assert!(loaded.config.account(&scope).is_err());
+}
+
+#[test]
+fn a_codex_account_cannot_say_who_it_is_signed_in_as() {
+    let toml = "[accounts.work]\nagent = \"codex\"\nsigned-in-as = \"me@acme.com\"\n";
+    let problems = read(toml, &Loaded::default()).problems;
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert_eq!(problems[0].key, "accounts.work.signed-in-as");
+    assert_eq!(problems[0].line, Some(3));
+}
+
+#[test]
+fn an_account_says_how_it_signs_in_whatever_the_agent_does_elsewhere() {
+    let scope = RepoScope {
+        origin: Some("github.com/acme/shop".into()),
+        main: std::path::PathBuf::new(),
+    };
+    for (everywhere, own, auth) in [
+        ("api-key", "account", Auth::Login),
+        ("account", "api-key", Auth::ApiKey),
+    ] {
+        let toml = format!("[ai.claude]\nsign-in = \"{everywhere}\"\n[accounts.work]\nagent = \"claude\"\nsign-in = \"{own}\"\n[repo.\"github.com/acme\".ai]\naccount = \"work\"\n");
+        let loaded = read(&toml, &Loaded::default());
+        assert!(loaded.problems.is_empty(), "{:?}", loaded.problems);
+        assert_eq!(prefs_for(&loaded.config, Some(&scope)).auth, auth);
+    }
 }
