@@ -1,11 +1,12 @@
 import { openDocs } from "@docs/toc";
-import { use, useState } from "react";
+import { use, useId, useState } from "react";
 import { MCP_AGENTS, suggestedMcpAgent } from "~/shared/lib/mcp-agents";
 import { IClipboardService } from "~/shared/services/notification-service";
 import { useService } from "~/shared/state/service";
 import { useStore } from "~/shared/state/state";
 import { Button, IconButton } from "~/ui/Button";
 import { Copy } from "~/ui/icons";
+import { Disclosure } from "~/ui/marks";
 import { Tooltip } from "~/ui/Tooltip";
 import { Card, Find, Row, Section } from "../controls/layout";
 import { ConfigSwitch } from "../controls/Setting";
@@ -105,7 +106,10 @@ function AgentTabs({ agent, setAgent }: { agent: string; setAgent: (agent: strin
   );
 }
 
-/** The two commands to run, as numbered steps on their own surface rather than settings rows. */
+/**
+ * The two commands to run, as numbered steps on their own surface rather than settings rows. Closed
+ * until asked for, as it is done once; a search that finds it opens it.
+ */
 function Setup({
   agent,
   setAgent,
@@ -116,6 +120,9 @@ function Setup({
   picked: (typeof MCP_AGENTS)[number];
 }) {
   const query = use(Find);
+  const [isToggled, setToggled] = useState(false);
+  const steps = useId();
+  const isOpen = isToggled || !!query;
   const words =
     `mcp setup connect your agent add nit skills ${picked.label} ${picked.value} ${picked.add} ${picked.skill}`.toLowerCase();
   if (query && !words.includes(query)) return null;
@@ -125,35 +132,46 @@ function Setup({
       aria-label="Connect your agent"
       className="mt-5 overflow-hidden rounded-card bg-surface shadow-hairline-b inset-ring inset-ring-line-soft"
     >
-      <header className="flex flex-wrap items-center gap-3 border-b border-line-soft bg-inset/45 px-4 py-3">
-        <div className="min-w-0 flex-1">
-          <h3 className="text-body font-medium text-ink">Connect using MCP</h3>
-          <p className="mt-0.5 text-caption text-pretty text-ink-3">
-            Connect the agent you code in, once. The tab only picks which agent these commands are for.
-          </p>
+      <h3>
+        <button
+          type="button"
+          aria-expanded={isOpen}
+          aria-controls={steps}
+          onClick={() => setToggled(!isToggled)}
+          className="flex w-full items-center gap-3 rounded-card px-4 py-3 text-left outline-none hover:bg-hover focus-visible:shadow-focus-field"
+        >
+          <span className="min-w-0 flex-1">
+            <span className="block text-body font-medium text-ink">Connect using MCP</span>
+            <span className="mt-0.5 block text-caption font-normal text-pretty text-ink-3">
+              Use nit's tools in the agent you code in. Set it up once.
+            </span>
+          </span>
+          <Disclosure open={isOpen} className="text-ink-3" />
+        </button>
+      </h3>
+      <div id={steps} hidden={!isOpen} className="border-t border-line-soft">
+        <div className="border-b border-line-soft px-4 py-2">
+          <AgentTabs agent={agent} setAgent={setAgent} />
         </div>
-      </header>
-      <div className="border-b border-line-soft px-4 py-2">
-        <AgentTabs agent={agent} setAgent={setAgent} />
+        <ol className="divide-y divide-line-soft">
+          <SetupStep
+            number={1}
+            title={`Add nit to ${picked.label}`}
+            doc={picked.byHand ? `Add this as an MCP server in ${picked.label}.` : "Run this once in a terminal."}
+            command={picked.add}
+          />
+          <SetupStep
+            number={2}
+            title="Add the skills"
+            doc={
+              picked.skill.endsWith("--print")
+                ? `Print the skills and add them to ${picked.label}'s instructions.`
+                : `Install the skills where ${picked.label} reads them.`
+            }
+            command={picked.skill}
+          />
+        </ol>
       </div>
-      <ol className="divide-y divide-line-soft">
-        <SetupStep
-          number={1}
-          title={`Add nit to ${picked.label}`}
-          doc={picked.byHand ? `Add this as an MCP server in ${picked.label}.` : "Run this once in a terminal."}
-          command={picked.add}
-        />
-        <SetupStep
-          number={2}
-          title="Add the skills"
-          doc={
-            picked.skill.endsWith("--print")
-              ? `Print the skills and add them to ${picked.label}'s instructions.`
-              : `Install the skills where ${picked.label} reads them.`
-          }
-          command={picked.skill}
-        />
-      </ol>
     </section>
   );
 }
