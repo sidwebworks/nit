@@ -362,6 +362,10 @@ export const DIFF_CSS = `
 [data-line][data-selected-line] { box-shadow: inset 2px 0 0 var(--blue), inset 0 0 0 999px var(--blue-tint); }
 [data-separator-content] { font-family: var(--diffs-header-font-family); font-size: 12px; letter-spacing: 0; color: var(--ink-3); }
 [data-separator=line-info-basic] [data-expand-button] { border: 0; }
+/* Its button comes once the whole file is read: the words start where they will with it. Pierre
+   gives the button the width of the line numbers, or 32px under a finger. */
+[data-separator=line-info-basic]:not([data-expand-index]) [data-separator-content] { margin-inline-start: 100%; }
+@media (pointer: coarse) { [data-separator=line-info-basic]:not([data-expand-index]) [data-separator-content] { margin-inline-start: 32px; } }
 button { transition: none; } /* a highlight is instant (styles/base.css) */
 [data-expand-button] { color: var(--ink-3); }
 @media (hover: hover) { [data-expand-button]:hover { color: var(--ink); background-color: var(--hover); } }

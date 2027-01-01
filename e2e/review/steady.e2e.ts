@@ -238,3 +238,62 @@ test("the go-to box doesn't shrink and grow again while its first search is on t
   const heights = await page.evaluate(() => (window as unknown as { heights: number[] }).heights);
   expect(heights.length).toBeLessThanOrEqual(2);
 });
+
+for (const isWrapped of [false, true])
+  test(`the folded lines' row and the code stay put as a big file opens, blame on${isWrapped ? " and long lines wrapped" : ""}`, async ({
+    shop,
+    nit,
+    page,
+  }) => {
+    // Big enough to be drawn from the patch first, and once more when its text is read.
+    const top = `${lines(19_000, pay)}const STEPS = [\n${lines(40, (n) => `  "step ${n}",`)}`;
+    // Of every length, so blame comes at the end of a line with room for it and of one without.
+    const long = lines(30, (n) => `  "${"wide ".repeat(8 + n * 2)}",`);
+    await shop.open({ "src/steps.ts": `${top}];\n` }, { "src/steps.ts": `${top}${long}];\n` });
+    const review = await page.evaluate(() => location.origin + location.pathname);
+    await page.goto(`${nit.url}/settings?page=diff`);
+    const on = ["Inline blame", "Sticky scroll", ...(isWrapped ? ["Wrap long lines"] : [])];
+    for (const name of on) {
+      const control = page.getByRole("switch", { name });
+      if ((await control.getAttribute("aria-checked")) !== "true") await control.click();
+      await expect(control).toBeChecked();
+    }
+    // After each painted frame, where each of these is that wasn't there the frame before.
+    await page.addInitScript(() => {
+      const places = new Map<string, Set<string>>();
+      const isBlamed = { now: false };
+      Object.assign(window, { places, isBlamed });
+      const note = (name: string, at: Element | null | undefined) => {
+        const box = at?.getBoundingClientRect();
+        if (!box?.height) return;
+        const seen = places.get(name) ?? new Set();
+        places.set(name, seen.add([box.left, box.top, box.height].map(Math.round).join()));
+      };
+      const painted = new MessageChannel();
+      painted.port1.onmessage = () => {
+        const root = document.querySelector("[data-diff-scroll] diffs-container")?.shadowRoot;
+        note("words", root?.querySelector("[data-separator-first] [data-unmodified-lines]"));
+        note("scope", document.querySelector('button[title="Go to STEPS"]'));
+        for (const side of ["deletions", "additions", "unified"])
+          for (const row of root?.querySelectorAll(`[data-${side}] [data-line]`) ?? [])
+            note(`${side} ${row.getAttribute("data-line")} ${row.getAttribute("data-line-type")}`, row);
+        if (root?.querySelector("[data-nit-blame]")) isBlamed.now = true;
+      };
+      const step = () => {
+        painted.port2.postMessage(null);
+        requestAnimationFrame(step);
+      };
+      requestAnimationFrame(step);
+    });
+    await slowly(page, /file|symbols|authors|blame/);
+    await page.goto(`${review}?file=src/steps.ts`);
+    await page.waitForFunction(() => (window as unknown as { isBlamed: { now: boolean } }).isBlamed.now);
+    await expect(page.getByRole("button", { name: /^Show more lines above/ }).first()).toBeVisible();
+    await expect(page.getByRole("button", { name: "const STEPS = [" })).toBeVisible();
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    const places = await page.evaluate(() =>
+      [...(window as unknown as { places: Map<string, Set<string>> }).places].map(([name, at]) => [name, [...at]]),
+    );
+    expect(places.map(([name]) => name)).toEqual(expect.arrayContaining(["words", "scope"]));
+    expect(places.filter(([, at]) => (at?.length ?? 0) > 1)).toEqual([]);
+  });
