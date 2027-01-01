@@ -451,6 +451,9 @@ export const accountsQuery = queryOptions({
   queryFn: api.accounts,
   ...LOADED,
 });
+/** Whether one account's login folder is signed in, and as whom: it starts the agent to ask. */
+export const accountStatusQuery = (name: string) =>
+  queryOptions({ queryKey: ["accounts", name], queryFn: () => api.accountStatus(name), ...LOADED });
 /** The open review's repository and its effective AI, for "This review"; a review only. */
 export const repoAiNowQuery = (review: string | null) =>
   queryOptions({

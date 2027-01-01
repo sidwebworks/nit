@@ -498,9 +498,23 @@ export const api = {
   /** Writes one account (null removes it), with its API key when it signs in with one; answers as `accounts`. */
   saveAccount: (
     name: string,
-    account: { agent: AccountAgent; folder?: string; "sign-in"?: SignIn } | null,
+    account: { agent: AccountAgent; folder?: string; "sign-in"?: SignIn; "signed-in-as"?: string } | null,
     key?: string,
   ) => request<{ accounts: AccountEntry[] }>("PUT", `${at()}/settings/accounts`, { name, account, key }),
+  /** Whether an account's login folder is signed in, and as whom. */
+  accountStatus: (name: string) =>
+    request<AuthStatus>("GET", `${at()}/settings/accounts/${encodeURIComponent(name)}/status`),
+  /**
+   * Signs an account in through the agent's own login, in the browser, then writes it; answers as
+   * `accounts` once that is done. Aborted, the login is stopped.
+   */
+  signInAccount: (name: string, account: { agent: AccountAgent; folder: string }, signal: AbortSignal) =>
+    request<{ accounts: AccountEntry[] }>(
+      "POST",
+      `${at()}/settings/accounts/${encodeURIComponent(name)}/sign-in`,
+      account,
+      { signal },
+    ),
   /** The open review's repository and its effective AI (`GET /settings/repo`), for a review only. */
   repoNow: (review?: string | null) => request<RepoAiNow>("GET", `${at(review)}/settings/repo`),
   compatibleKey: () => request<{ hasKey: boolean }>("GET", `${at()}/settings/compatible-key`),

@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "../test.ts";
 
@@ -43,4 +43,89 @@ test("two API keys for one agent are two accounts, whose keys are in the keychai
   expect(keychain()).toContain(keys.globex);
   await page.getByRole("button", { name: "Remove globex" }).click();
   await expect(page.getByRole("button", { name: "Remove globex" })).toBeHidden();
+});
+
+/** A Claude Code whose login is done once `finish` exists, as the person that file names. */
+const CLAUDE = `#!/bin/sh
+who="$CLAUDE_CONFIG_DIR/who"
+case "$1 $2" in
+  "auth status")
+    if [ -f "$who" ]; then printf '{"loggedIn":true,"email":"%s"}' "$(cat "$who")"; else echo '{"loggedIn":false}'; fi ;;
+  "auth login")
+    echo $$ > "$HOME/login-pid"
+    while [ ! -f "$HOME/finish" ]; do sleep 0.05; done
+    cp "$HOME/finish" "$who" ;;
+  "auth logout") rm -f "$who" ;;
+esac
+`;
+
+test("an account signs in through the agent's own login, is offered to a repository, and goes with its login", async ({
+  nit,
+  shop,
+  page,
+}) => {
+  const claude = join(nit.binDir, "claude");
+  writeFileSync(claude, CLAUDE);
+  chmodSync(claude, 0o755);
+  const at = (file: string) => join(nit.home, file);
+  const config = () => readFileSync(join(nit.configDir, "config.toml"), "utf8");
+  const isRunning = () => {
+    try {
+      return process.kill(Number(readFileSync(at("login-pid"), "utf8")), 0);
+    } catch {
+      return false;
+    }
+  };
+  const repo = await shop.open({ "a.ts": "a\n" }, { "a.ts": "b\n" });
+  await page.goto(`${nit.url}/settings?page=ai`);
+  const signIn = page.getByRole("button", { name: "Sign in", exact: true });
+  const waiting = page.getByText("Finish signing in in your browser.");
+
+  // Cancelled: the login is stopped, and there is no account.
+  await page.getByRole("textbox", { name: "Account name" }).fill("work");
+  await signIn.click();
+  await expect(waiting).toBeVisible();
+  await expect.poll(isRunning).toBe(true);
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await expect(waiting).toBeHidden();
+  await expect.poll(isRunning).toBe(false);
+  expect(config()).not.toContain("[accounts");
+
+  await signIn.click();
+  await expect(waiting).toBeVisible();
+  writeFileSync(at("finish"), "me@acme.com");
+  const row = page.locator("[data-row]").filter({ has: page.getByRole("button", { name: "Remove work" }) });
+  await expect(row).toContainText("me@acme.com");
+  expect(config()).toContain('signed-in-as = "me@acme.com"');
+  const folder = at("data/accounts/work");
+  expect(config()).toContain(folder);
+
+  // The repository reviews with it, and then as every other one does.
+  const scope = page.getByRole("combobox", { name: "Whose choices" });
+  await scope.click();
+  await page
+    .getByRole("option", { name: new RegExp(`${repo.name}$`, "i") })
+    .first()
+    .click();
+  const runs = page.getByRole("combobox", { name: "Run AI with" });
+  await runs.click();
+  await page.getByRole("option", { name: "work · Claude Code" }).click();
+  await expect.poll(config).toContain('account = "work"');
+  await expect(page.locator("[data-row]").filter({ hasText: "Reviews run on" })).toContainText("Claude Code");
+  await runs.click();
+  await page.getByRole("option", { name: "Same as every repository" }).click();
+  await expect.poll(config).not.toContain('account = "work"');
+
+  // Its folder signed in as someone else: said, and taken as it is once you say so.
+  writeFileSync(join(folder, "who"), "you@acme.com");
+  await page.reload();
+  await expect(row).toContainText("Set up for me@acme.com, but its folder is signed in as you@acme.com");
+  await row.getByRole("button", { name: "Use you@acme.com" }).click();
+  await expect(row).not.toContainText("Set up for");
+  expect(config()).toContain('signed-in-as = "you@acme.com"');
+
+  await row.getByRole("button", { name: "Remove work" }).click();
+  await expect(row).toBeHidden();
+  expect(existsSync(folder)).toBe(false);
+  for (const file of [claude, at("finish"), at("login-pid")]) rmSync(file);
 });

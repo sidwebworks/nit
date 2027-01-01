@@ -7,7 +7,7 @@ use serde_json::{json, Map, Value};
 use super::file::{ConfigFile, Loaded, Problem};
 use super::schema::{dotted, fixed_leaves, get_at, schema, schema_at, undotted};
 use super::settings::{
-    AccountAgent, ClaudeEffort, CodexEffort, Config, RepoScope, Reviewer, SignIn,
+    Account, AccountAgent, ClaudeEffort, CodexEffort, Config, RepoScope, Reviewer, SignIn,
 };
 use crate::store::Store;
 use crate::term;
@@ -410,23 +410,34 @@ pub fn account_home(scope: Option<&RepoScope>) -> Result<Option<AccountUse>, Str
     let Some((name, account)) = loaded.config.account(scope)? else {
         return Ok(None);
     };
-    let folder = if let Some(rest) = account.folder.strip_prefix("~/") {
-        crate::store::home()
-            .join(rest)
-            .to_string_lossy()
-            .into_owned()
-    } else if account.folder == "~" {
-        crate::store::home().to_string_lossy().into_owned()
-    } else {
-        account.folder.clone()
-    };
-    Ok(Some(AccountUse {
-        name: name.to_owned(),
-        agent: account.agent,
-        folder,
-        sign_in: account.sign_in,
-        signed_in_as: account.signed_in_as.clone(),
-    }))
+    Ok(Some(AccountUse::of(name, account)))
+}
+
+impl AccountUse {
+    #[must_use]
+    pub fn of(name: &str, account: &Account) -> Self {
+        let home = crate::store::home();
+        let folder = match account.folder.strip_prefix('~') {
+            Some("") => home.to_string_lossy().into_owned(),
+            Some(rest) if rest.starts_with('/') => {
+                home.join(&rest[1..]).to_string_lossy().into_owned()
+            }
+            _ => account.folder.clone(),
+        };
+        Self {
+            name: name.to_owned(),
+            agent: account.agent,
+            folder,
+            sign_in: account.sign_in,
+            signed_in_as: account.signed_in_as.clone(),
+        }
+    }
+}
+
+/// The login folder nit makes for the account `name`, when you give none.
+#[must_use]
+pub fn own_account_folder(name: &str) -> std::path::PathBuf {
+    crate::store::data_dir().join("accounts").join(name)
 }
 
 /// The page's `Prefs`, from the config.

@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
 import { agentsQuery, aiRunsQuery, claudeAuthQuery, codexAuthQuery } from "~/shared/server/query";
 import { IPreferencesService } from "~/shared/services/preferences-service";
 import { useService } from "~/shared/state/service";
@@ -6,8 +7,9 @@ import { useStore } from "~/shared/state/state";
 import type { Auth } from "../../../engine";
 import { SETTINGS } from "../../../settings-defs";
 import { Segmented } from "../../controls/fields";
-import { Card, Row, Section } from "../../controls/layout";
+import { Card, Pending, Row, Section } from "../../controls/layout";
 import { ApiKey } from "./ApiKey";
+import { EVERY, Overrides, ScopedAi, useScope } from "./RepoAi";
 import { Subscription, WAYS } from "./Subscription";
 
 /** What runs AI when nit reviews: your subscription or an API key, and the model it uses. */
@@ -21,6 +23,8 @@ export function Reviews() {
   const codex: Auth = codexQ.data ?? null;
   const found = agentsQ.data ?? [];
   const runsQ = useQuery(aiRunsQuery);
+  const [scope, setScope] = useState(EVERY);
+  const { picker, key, now } = useScope(scope, setScope);
   const check = () => {
     void claudeQ.refetch();
     void codexQ.refetch();
@@ -39,11 +43,19 @@ export function Reviews() {
           ? { reviewer: "codex", codexAuth: "login" }
           : { reviewer: "claude", auth: "login" },
     );
+  const head = {
+    title: "Reviews in nit",
+    about: "The AI nit runs when you ask it to review: your subscription, or an API key.",
+    action: picker,
+  };
+  if (scope !== EVERY)
+    return (
+      <Section {...head}>
+        {key ? <ScopedAi key={key} of={key} now={now} /> : <Pending labels={["Run AI with"]} />}
+      </Section>
+    );
   return (
-    <Section
-      title="Reviews in nit"
-      about="The AI nit runs when you ask it to review: your subscription, or an API key."
-    >
+    <Section {...head}>
       <Card>
         <Row
           label={SETTINGS.reviewer.label}
@@ -72,6 +84,7 @@ export function Reviews() {
             onCheck={check}
           />
         )}
+        <Overrides onPick={setScope} />
       </Card>
     </Section>
   );

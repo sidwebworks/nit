@@ -3,7 +3,7 @@
 //! at its own address, so Settings opens with no review (`daemon/settings.rs`): one table,
 //! [`routes`], for both.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
 use std::path::Path;
 use std::sync::atomic::Ordering;
@@ -17,11 +17,11 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::agent::{not_started, sign_in_routes};
-use super::api::{fail, internal, ok, ApiResult};
+use super::api::{fail, internal, ok, ApiError, ApiResult};
 use super::state::{AppState, Shared};
 use nit_ai::jobs::NotStarted;
-use nit_app::conf::page::prefs_now;
-use nit_app::conf::settings::{Account, AccountAgent, SignIn};
+use nit_app::conf::page::{self, prefs_now, AccountUse};
+use nit_app::conf::settings::{Account, AccountAgent, RepoAi, SignIn};
 use nit_app::conf::{self, file::ConfigFile};
 use nit_app::license::License;
 use nit_app::store::{home, Store};
@@ -102,6 +102,11 @@ pub fn routes<S: Scope>() -> Router<S> {
         .route(
             "/settings/accounts",
             get(accounts_list).put(save_account::<S>),
+        )
+        .route("/settings/accounts/{name}/status", get(account_status))
+        .route(
+            "/settings/accounts/{name}/sign-in",
+            post(sign_in_account::<S>),
         )
         .merge(sign_in_routes())
 }
@@ -249,7 +254,7 @@ async fn repo_ai_list() -> ApiResult {
 #[serde(rename_all = "camelCase")]
 pub struct RepoAiEntry {
     pub key: String,
-    pub ai: nit_app::conf::settings::RepoAi,
+    pub ai: RepoAi,
 }
 
 /// One login nit may run an agent under (`/settings/accounts`).
@@ -261,6 +266,8 @@ pub struct AccountEntry {
     pub agent: AccountAgent,
     pub folder: String,
     pub sign_in: SignIn,
+    /// Who it was set up for, when the agent says.
+    pub signed_in_as: Option<String>,
 }
 
 /// Every `[accounts]` entry, for the Accounts list in AI & MCP (`GET /settings/accounts`).
@@ -275,9 +282,113 @@ async fn accounts_list() -> ApiResult {
             agent: account.agent,
             folder: account.folder.clone(),
             sign_in: account.sign_in,
+            signed_in_as: account.signed_in_as.clone(),
         })
         .collect();
     ok(json!({ "accounts": accounts }))
+}
+
+/// The account `name` as config.toml has it.
+fn account_named(name: &str) -> Option<Account> {
+    ConfigFile::shared()
+        .get()
+        .config
+        .accounts
+        .get(name)
+        .cloned()
+}
+
+/// Whether one account's login folder is signed in, and as whom (`GET
+/// /settings/accounts/{name}/status`): a process each, so each is asked on its own.
+async fn account_status(UrlPath(name): UrlPath<String>) -> ApiResult {
+    let account =
+        account_named(&name).ok_or_else(|| fail(404, format!("There is no account {name}.")))?;
+    ok(nit_ai::jobs::account_status(&AccountUse::of(&name, &account)).await)
+}
+
+#[derive(Deserialize)]
+struct AccountLogin {
+    agent: AccountAgent,
+    /// Empty for one nit makes.
+    #[serde(default)]
+    folder: String,
+}
+
+/// `POST /settings/accounts/{name}/sign-in`: signs an account in through the agent's own login
+/// and writes its entry once that is done. One there already keeps its agent and folder. It
+/// answers when you have finished in the browser; a page that stops waiting stops the login.
+async fn sign_in_account<S: Scope>(
+    State(s): State<S>,
+    UrlPath(name): UrlPath<String>,
+    Json(body): Json<AccountLogin>,
+) -> ApiResult {
+    good_name(&name)?;
+    let there = account_named(&name);
+    let mut account = there.clone().unwrap_or_else(|| Account {
+        agent: body.agent,
+        folder: body.folder.trim().to_owned(),
+        ..Account::default()
+    });
+    if account.folder.is_empty() {
+        if there.is_some() {
+            return Err(fail(
+                409,
+                format!("{name} is the agent's default login. Sign in with the agent itself."),
+            ));
+        }
+        account.folder = page::own_account_folder(&name)
+            .to_string_lossy()
+            .into_owned();
+    }
+    let usage = AccountUse::of(&name, &account);
+    if !std::path::Path::new(&usage.folder).is_absolute() {
+        return Err(fail(
+            400,
+            "Give the folder's full path, or start it with ~/.",
+        ));
+    }
+    let now = nit_ai::jobs::account_status(&usage).await;
+    let is_expected = account.signed_in_as.is_none() || account.signed_in_as == now.account;
+    let status = if now.logged_in && is_expected {
+        now
+    } else {
+        nit_ai::jobs::sign_in(&usage)
+            .await
+            .map_err(|why| fail(502, why))?
+    };
+    account.signed_in_as = account.signed_in_as.or(status.account);
+    write_account(s.store(), &name, Some(&account))?;
+    s.changed();
+    accounts_list().await
+}
+
+fn good_name(name: &str) -> Result<(), ApiError> {
+    let is_plain = |c: char| c.is_ascii_alphanumeric() || "-_".contains(c);
+    if name.is_empty() || !name.chars().all(is_plain) {
+        return Err(fail(400, "Name an account with letters, digits, - and _."));
+    }
+    Ok(())
+}
+
+/// Writes the `[accounts]` entry as one change, or removes it.
+fn write_account(store: &Store, name: &str, account: Option<&Account>) -> Result<(), ApiError> {
+    let at = |leaf: &str| format!("accounts.{name}{leaf}");
+    let mut changes = vec![(at(""), Value::Null)];
+    if let Some(account) = account {
+        changes.push((at(".agent"), json!(account.agent)));
+        if !account.folder.is_empty() {
+            changes.push((at(".folder"), json!(account.folder)));
+        }
+        if account.sign_in == SignIn::ApiKey {
+            changes.push((at(".sign-in"), json!(account.sign_in)));
+        }
+        if let Some(who) = &account.signed_in_as {
+            changes.push((at(".signed-in-as"), json!(who)));
+        }
+    }
+    ConfigFile::shared()
+        .set_many(store, &changes)
+        .map_err(|e| fail(400, e))
 }
 
 #[derive(Deserialize)]
@@ -293,42 +404,32 @@ struct AccountSet {
 async fn save_account<S: Scope>(State(s): State<S>, Json(body): Json<Value>) -> ApiResult {
     let AccountSet { name, account } =
         AccountSet::deserialize(&body).map_err(|e| fail(400, e.to_string()))?;
-    if name.is_empty()
-        || !name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || "-_".contains(c))
-    {
-        return Err(fail(400, "Name an account with letters, digits, - and _."));
-    }
-    let at = |leaf: &str| format!("accounts.{name}{leaf}");
+    good_name(&name)?;
     let secret = keychain::account_key(&name);
-    let mut changes = vec![(at(""), Value::Null)];
-    if let Some(account) = &account {
-        if account.sign_in == SignIn::ApiKey {
-            let (shape, wrong) = key_shape(account.agent);
-            if body["key"].is_null() {
-                return Err(fail(400, wrong));
-            }
-            // First: an account in the file has its key.
-            put_key(&body, shape, wrong, &secret)?;
+    if let Some(account) = account.as_ref().filter(|a| a.sign_in == SignIn::ApiKey) {
+        let (shape, wrong) = key_shape(account.agent);
+        if body["key"].is_null() {
+            return Err(fail(400, wrong));
         }
-        changes.push((at(".agent"), json!(account.agent)));
-        if !account.folder.is_empty() {
-            changes.push((at(".folder"), json!(account.folder)));
-        }
-        if account.sign_in == SignIn::ApiKey {
-            changes.push((at(".sign-in"), json!(account.sign_in)));
-        }
-        if let Some(who) = &account.signed_in_as {
-            changes.push((at(".signed-in-as"), json!(who)));
-        }
+        // First: an account in the file has its key.
+        put_key(&body, shape, wrong, &secret)?;
     }
-    ConfigFile::shared()
-        .set_many(s.store(), &changes)
-        .map_err(|e| fail(400, e))?;
-    if account.is_none_or(|a| a.sign_in == SignIn::Account) {
+    let before = account_named(&name);
+    write_account(s.store(), &name, account.as_ref())?;
+    if account
+        .as_ref()
+        .is_none_or(|a| a.sign_in == SignIn::Account)
+    {
         keychain::set(&secret, None)
             .map_err(|e| fail(500, format!("Couldn't reach your keychain: {e}")))?;
+    }
+    if let (Some(before), None) = (before, &account) {
+        let own = page::own_account_folder(&name);
+        if std::path::Path::new(&before.folder) == own && own.is_dir() {
+            nit_ai::jobs::sign_out(&AccountUse::of(&name, &before)).await;
+            std::fs::remove_dir_all(&own)
+                .map_err(|e| fail(500, format!("{} can't be deleted: {e}", own.display())))?;
+        }
     }
     s.changed();
     accounts_list().await
@@ -337,7 +438,7 @@ async fn save_account<S: Scope>(State(s): State<S>, Json(body): Json<Value>) -> 
 #[derive(Deserialize)]
 struct RepoAiSet {
     key: String,
-    ai: nit_app::conf::settings::RepoAi,
+    ai: RepoAi,
 }
 
 /// `PUT /settings/repo-ai`: writes one repository's `[repo."…".ai]` override, or removes it when
@@ -347,81 +448,46 @@ async fn save_repo_ai<S: Scope>(State(s): State<S>, Json(body): Json<RepoAiSet>)
     if key.is_empty() {
         return Err(fail(400, "a repository key is required"));
     }
-    ConfigFile::shared()
-        .set_many(s.store(), &repo_ai_pairs(key, &body.ai))
+    let file = ConfigFile::shared();
+    let now = file
+        .get()
+        .config
+        .repo
+        .get(key)
+        .map_or_default(|r| r.ai.clone());
+    file.set_many(s.store(), &repo_ai_pairs(key, &now, &body.ai))
         .map_err(|e| fail(400, e))?;
     s.changed();
     repo_ai_list().await
 }
 
-/// The config keys and values for saving a repository's AI override. An empty override removes
-/// the whole `[repo."<key>".ai]` table; otherwise every set field is written and every unset one
-/// is cleared (null), so one save reflects exactly what was sent.
-fn repo_ai_pairs(key: &str, ai: &nit_app::conf::settings::RepoAi) -> Vec<(String, Value)> {
-    use serde_json::to_value;
+/// What to write so a repository's AI override is exactly `ai`: each setting it has, and a null
+/// for each that `now` has and it doesn't. An empty one removes the table.
+fn repo_ai_pairs(key: &str, now: &RepoAi, ai: &RepoAi) -> Vec<(String, Value)> {
+    fn leaves(path: &[String], value: &Value, all: &mut BTreeMap<String, Value>) {
+        match value {
+            Value::Null => {}
+            Value::Object(table) => {
+                for (name, value) in table {
+                    leaves(&[path, std::slice::from_ref(name)].concat(), value, all);
+                }
+            }
+            value => {
+                all.insert(conf::schema::dotted(path), value.clone());
+            }
+        }
+    }
+    let path = ["repo", key, "ai"].map(str::to_owned);
     if ai.is_empty() {
-        return vec![(repo_key(key, &[]), Value::Null)];
+        return vec![(conf::schema::dotted(&path), Value::Null)];
     }
-    let mut pairs = Vec::new();
-    let mut add = |leaf: &[&str], value: Value| pairs.push((repo_key(key, leaf), value));
-    add(&["reviewer"], to_value(ai.reviewer).unwrap_or_default());
-    if let Some(claude) = &ai.claude {
-        add(
-            &["claude", "sign-in"],
-            to_value(claude.sign_in).unwrap_or_default(),
-        );
-        add(
-            &["claude", "model"],
-            to_value(&claude.model).unwrap_or_default(),
-        );
-        add(
-            &["claude", "effort"],
-            to_value(claude.effort).unwrap_or_default(),
-        );
+    let mut pairs = BTreeMap::new();
+    leaves(&path, &json!(now), &mut pairs);
+    for value in pairs.values_mut() {
+        *value = Value::Null;
     }
-    if let Some(codex) = &ai.codex {
-        add(
-            &["codex", "sign-in"],
-            to_value(codex.sign_in).unwrap_or_default(),
-        );
-        add(
-            &["codex", "model"],
-            to_value(&codex.model).unwrap_or_default(),
-        );
-        add(
-            &["codex", "effort"],
-            to_value(codex.effort).unwrap_or_default(),
-        );
-    }
-    if let Some(nit) = &ai.nit {
-        add(
-            &["nit", "provider"],
-            to_value(nit.provider).unwrap_or_default(),
-        );
-        add(&["nit", "model"], to_value(&nit.model).unwrap_or_default());
-        add(&["nit", "url"], to_value(&nit.url).unwrap_or_default());
-        add(&["nit", "effort"], to_value(nit.effort).unwrap_or_default());
-    }
-    if let Some(acp) = &ai.acp {
-        add(&["acp", "agent"], to_value(&acp.agent).unwrap_or_default());
-        add(
-            &["acp", "command"],
-            to_value(&acp.command).unwrap_or_default(),
-        );
-        add(&["acp", "model"], to_value(&acp.model).unwrap_or_default());
-        add(
-            &["acp", "effort"],
-            to_value(&acp.effort).unwrap_or_default(),
-        );
-    }
-    pairs
-}
-
-/// The dotted config key for a leaf of `[repo."<key>".ai]`.
-fn repo_key(key: &str, leaf: &[&str]) -> String {
-    let mut path = vec!["repo".to_owned(), key.to_owned(), "ai".to_owned()];
-    path.extend(leaf.iter().map(|s| (*s).to_owned()));
-    conf::schema::dotted(&path)
+    leaves(&path, &json!(ai), &mut pairs);
+    pairs.into_iter().collect()
 }
 
 /// The open review's repository and its effective AI choice (`GET /api/settings/repo`), for
@@ -486,7 +552,7 @@ async fn save_github_token<S: Scope>(
 }
 
 async fn commands<S: Scope>(State(s): State<S>) -> ApiResult {
-    ok(config::command_settings(s.root()).await)
+    ok(config::command_settings(ConfigFile::shared(), s.root()).await)
 }
 
 /// Saves your editor and checkout commands into config.toml, and answers with them as the
@@ -504,7 +570,7 @@ async fn save_commands<S: Scope>(State(s): State<S>, Json(body): Json<Value>) ->
     }
     config::save_user_commands(ConfigFile::shared(), s.store(), &patch)
         .map_err(|e| fail(400, e))?;
-    ok(config::command_settings(s.root()).await)
+    ok(config::command_settings(ConfigFile::shared(), s.root()).await)
 }
 
 /// What Settings' other agent lets you choose (its models, how hard it thinks), asked of the
@@ -802,6 +868,26 @@ mod tests {
     }
 
     /// The chosen agent's choices, or why it couldn't be asked: one object, with one of the two.
+    #[test]
+    fn saving_an_override_takes_out_what_the_last_one_set() {
+        let of = |v| serde_json::from_value::<RepoAi>(v).unwrap();
+        let codex = of(json!({ "reviewer": "codex", "codex": { "model": "o5" } }));
+        let work = of(json!({ "account": "work" }));
+        let key = |leaf| format!("repo.\"github.com/acme\".ai{leaf}");
+        assert_eq!(
+            repo_ai_pairs("github.com/acme", &codex, &work),
+            [
+                (key(".account"), json!("work")),
+                (key(".codex.model"), Value::Null),
+                (key(".reviewer"), Value::Null),
+            ]
+        );
+        assert_eq!(
+            repo_ai_pairs("github.com/acme", &work, &RepoAi::default()),
+            [(key(""), Value::Null)]
+        );
+    }
+
     #[test]
     fn an_agent_answer_is_the_answer_or_the_error() {
         let asked = Asked::Answer(AgentChoices {

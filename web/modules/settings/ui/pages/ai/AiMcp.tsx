@@ -3,7 +3,6 @@ import { TrialLink } from "../../LicenseSettings";
 import { YourAgent } from "../Mcp";
 import { Accounts } from "./Accounts";
 import { Reviews } from "./Ai";
-import { PerRepository } from "./RepoAi";
 
 /**
  * AI and MCP, one page: the AI nit runs to review, and nit's tools in an agent you run. Each
@@ -18,7 +17,6 @@ export function AiMcp() {
     >
       <Reviews />
       <Accounts />
-      <PerRepository />
       <YourAgent />
     </Page>
   );

@@ -16,7 +16,7 @@ pub mod guide;
 mod job;
 mod setup;
 
-pub use auth::{claude_status, codex_status};
+pub use auth::{account_status, claude_status, codex_status, sign_in, sign_out};
 pub use confine::confine;
 pub use job::{Finish, JobRequest, Part, ReviewDone};
 pub use setup::{decided, decided_for, setup, Failed, Reviewer, RunsOn, Setup};

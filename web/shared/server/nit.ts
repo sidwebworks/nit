@@ -1,6 +1,6 @@
 // Written by `cargo test -p nit nit_ts` from crates/nit/src: change the Rust, never this file.
 import type { Impact, Rating } from "./code";
-import type { Blame, Branch, Commit, CommitSize, ConflictChecks, ConflictOperation, ConflictSide, ConflictVersion, FileExperts, LineAuthors, LockfileChanges, Made, MergeConflict, PackagesProblem, Remade, StagedFile, Suggestions, UnmergedKind } from "./repo";
+import type { Blame, Branch, Commit, CommitSize, ConfigProblem, ConflictChecks, ConflictOperation, ConflictSide, ConflictVersion, FileExperts, LineAuthors, LockfileChanges, Made, MergeConflict, PackagesProblem, Remade, StagedFile, Suggestions, UnmergedKind } from "./repo";
 import type { AiRuns, FileCategory, FileContents, ReviewData, Reviewer, ScannerSource, SecurityScan, Side } from "./wire";
 
 /**
@@ -55,6 +55,10 @@ export type AccountEntry = {
   agent: AccountAgent;
   folder: string;
   signIn: SignIn;
+  /**
+   * Who it was set up for, when the agent says.
+   */
+  signedInAs: string | null;
 };
 
 /**
@@ -244,18 +248,6 @@ export type ConfigListing = {
   file: string;
   problems: Array<ConfigProblem>;
   entries: Array<ConfigSetting>;
-};
-
-/**
- * Something wrong in the file: where, and what.
- */
-export type ConfigProblem = {
-  /**
-   * The key, dotted; empty for the file as a whole.
-   */
-  key: string;
-  line: number | null;
-  message: string;
 };
 
 /**

@@ -8,6 +8,8 @@ use super::{interactive, mb, say, size};
 use crate::app::hosts;
 use crate::app::release::{install, Install, Kind};
 use crate::this_nit::VERSION;
+use nit_app::conf::file::ConfigFile;
+use nit_app::conf::page::{own_account_folder, AccountUse};
 use nit_app::error::explained;
 use nit_app::keychain;
 use nit_app::store::data_dir;
@@ -139,6 +141,13 @@ pub async fn run(purge: bool, yes: bool) -> anyhow::Result<()> {
     hosts::forget();
 
     if purge {
+        // An agent can keep the login of a folder nit made outside it, in the system's keychain.
+        for (name, account) in &ConfigFile::shared().get().config.accounts {
+            let account = AccountUse::of(name, account);
+            if Path::new(&account.folder) == own_account_folder(name) {
+                nit_ai::jobs::sign_out(&account).await;
+            }
+        }
         let _ = std::fs::remove_dir_all(&data);
         let _ = std::fs::remove_dir_all(config);
         keychain::purge();

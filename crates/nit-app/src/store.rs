@@ -40,7 +40,11 @@ pub fn private_data_dir() -> std::io::Result<PathBuf> {
     Ok(dir)
 }
 
-fn make_private(dir: &std::path::Path) -> std::io::Result<()> {
+/// Makes `dir`, yours alone.
+///
+/// # Errors
+/// As [`private_data_dir`].
+pub fn make_private(dir: &std::path::Path) -> std::io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
     std::fs::create_dir_all(dir)?;
     std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
