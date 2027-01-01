@@ -432,6 +432,8 @@ pub struct Prefs {
     /// (`nit`), Claude Code, Codex, or any agent that speaks ACP. `auto`: an API key when a key or
     /// a model server is saved for it, else Claude Code.
     pub reviewer: Reviewer,
+    /// The account that runs AI everywhere, over `reviewer`; empty is none.
+    pub ai_account: String,
     /// Whose API nit's own engine calls; `auto` is the first saved: Anthropic, `OpenAI`, a model
     /// server.
     #[serde(with = "auto_or")]
@@ -504,6 +506,7 @@ impl Default for Prefs {
             hide_import_order: false,
             guided: true,
             reviewer: Reviewer::Auto,
+            ai_account: String::new(),
             nit_provider: None,
             nit_model: String::new(),
             nit_url: String::new(),

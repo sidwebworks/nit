@@ -18,7 +18,7 @@ use tokio::sync::watch;
 
 use super::drive::{drive, Speech};
 use super::guide::place_guide;
-use super::setup::{failure_text, mark, open_failure, resumable, Failed};
+use super::setup::{failure_text, open_failure, Failed};
 use super::{ask, guide, Inner, Setup, Slot};
 use crate::coreview::account::account;
 use crate::coreview::findings::{self, merged, proposals, resolved_by, Merged, Review};
@@ -293,7 +293,7 @@ impl Inner {
             let part = |i: usize, prompt: String| {
                 // Each reviewer resumes only its own conversations; only a one-part job resumes.
                 let resume = if i == 0 {
-                    resumable(setup.reviewer(), resume.as_deref())
+                    setup.resumable(resume.as_deref())
                 } else {
                     None
                 };
@@ -428,7 +428,7 @@ impl Inner {
         )
         .await
         .map_err(|e| e.to_string());
-        let session_id = session.native_id().map(|id| mark(setup.reviewer(), id));
+        let session_id = session.native_id().map(|id| setup.mark(id));
         self.update_job(|job| {
             if i == 0 {
                 job.session_id = session_id.or(job.session_id.take());

@@ -30,6 +30,7 @@ use nit_agents::api::ApiDriver;
 use nit_agents::claude::ClaudeDriver;
 use nit_agents::codex::CodexDriver;
 use nit_agents::{Access, AgentDriver, AgentError, AgentSession, SessionConfig, ToolServer};
+use nit_app::conf::page::AccountUse;
 use nit_app::license::{License, Locked};
 use nit_app::store::Store;
 use nit_app::term;
@@ -135,11 +136,15 @@ pub struct ProviderPreset {
 /// # Errors
 /// AI is locked, or in words for the page: nothing saved to ask with, the agent isn't installed,
 /// or the source didn't answer.
-pub async fn models(license: &License, source: &str) -> Result<Listing, NotStarted> {
+pub async fn models(
+    license: &License,
+    source: &str,
+    account: Option<&AccountUse>,
+) -> Result<Listing, NotStarted> {
     let driver: Box<dyn AgentDriver> = match source {
         "claude" => Box::new(ClaudeDriver::new()),
         "codex" => Box::new(CodexDriver::new()),
-        _ => return provider_models(source).await,
+        _ => return provider_models(source, account).await,
     };
     license.use_ai().map_err(NotStarted::Locked)?;
     let probe = tokio::time::timeout(MODELS_WAIT, driver.probe())
@@ -154,24 +159,32 @@ pub async fn models(license: &License, source: &str) -> Result<Listing, NotStart
     })
 }
 
-async fn provider_models(source: &str) -> Result<Listing, NotStarted> {
+async fn provider_models(
+    source: &str,
+    account: Option<&AccountUse>,
+) -> Result<Listing, NotStarted> {
+    let url = account.map_or_else(
+        || nit_app::conf::page::prefs_now().nit_url,
+        |account| account.url.clone(),
+    );
     // Unknown sources keep the error they always had, and never fall back to the catalog.
     if !matches!(source, "anthropic" | "openai" | "compatible") {
-        setup::provider_named(source)?;
+        setup::provider_named(source, account)?;
         return Err(format!("nit knows no provider called {source}.").into());
     }
-    let live: Result<Vec<nit_agents::Model>, NotStarted> = match setup::provider_named(source) {
-        Ok(provider) => nit_agents::api::models(&provider, &reqwest::Client::new())
-            .await
-            .map_err(NotStarted::from),
-        Err(error) => Err(error.into()),
-    };
+    let live: Result<Vec<nit_agents::Model>, NotStarted> =
+        match setup::provider_named(source, account) {
+            Ok(provider) => nit_agents::api::models(&provider, &reqwest::Client::new())
+                .await
+                .map_err(NotStarted::from),
+            Err(error) => Err(error.into()),
+        };
     match live {
         Ok(models) if !models.is_empty() => Ok(Listing {
             models,
             origin: None,
         }),
-        Ok(empty) => match catalog_models(source).await {
+        Ok(empty) => match catalog_models(source, &url).await {
             Some(models) => Ok(Listing {
                 models,
                 origin: Some("models.dev".into()),
@@ -181,7 +194,7 @@ async fn provider_models(source: &str) -> Result<Listing, NotStarted> {
                 origin: None,
             }),
         },
-        Err(error) => match catalog_models(source).await {
+        Err(error) => match catalog_models(source, &url).await {
             Some(models) => Ok(Listing {
                 models,
                 origin: Some("models.dev".into()),
@@ -192,10 +205,10 @@ async fn provider_models(source: &str) -> Result<Listing, NotStarted> {
 }
 
 /// models.dev's models for a provider source when it lists any.
-async fn catalog_models(source: &str) -> Option<Vec<nit_agents::Model>> {
+async fn catalog_models(source: &str, url: &str) -> Option<Vec<nit_agents::Model>> {
     let catalog = nit_agents::models_dev::catalog().await.ok()?;
     let provider = if source == "compatible" {
-        catalog.provider_by_base(&nit_app::conf::page::prefs_now().nit_url)?
+        catalog.provider_by_base(url)?
     } else {
         catalog.provider(source)?
     };

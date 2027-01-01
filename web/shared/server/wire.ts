@@ -721,6 +721,10 @@ export type Prefs = {
    */
   reviewer: Reviewer;
   /**
+   * The account that runs AI everywhere, over `reviewer`; empty is none.
+   */
+  aiAccount: string;
+  /**
    * Whose API nit's own engine calls; `auto` is the first saved: Anthropic, `OpenAI`, a model
    * server.
    */
@@ -1091,6 +1095,7 @@ export const DEFAULT_PREFS: Prefs = {
   "hideImportOrder": false,
   "guided": true,
   "reviewer": "auto",
+  "aiAccount": "",
   "nitProvider": "auto",
   "nitModel": "",
   "nitUrl": "",

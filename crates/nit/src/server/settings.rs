@@ -25,7 +25,7 @@ use nit_app::conf::settings::{Account, AccountAgent, RepoAi, SignIn};
 use nit_app::conf::{self, file::ConfigFile};
 use nit_app::license::License;
 use nit_app::store::{home, Store};
-use nit_app::types::LiveEvent;
+use nit_app::types::{KeyProvider, LiveEvent};
 use nit_app::{keychain, term};
 use nit_repo::config;
 use nit_repo::{git, github};
@@ -188,27 +188,31 @@ fn put_key(body: &Value, shape: &str, wrong: &str, name: &str) -> ApiResult {
     ok(json!({"hasKey": key.is_some()}))
 }
 
-/// An agent's API key: its shape, and what is said of one that isn't.
-const fn key_shape(agent: AccountAgent) -> (&'static str, &'static str) {
-    match agent {
-        AccountAgent::Claude => (
+/// A provider's API key: its shape, and what is said of one that isn't.
+const fn key_shape(provider: KeyProvider) -> (&'static str, &'static str) {
+    match provider {
+        KeyProvider::Anthropic => (
             r"^sk-ant-[\w-]{20,}$",
             "That isn't an Anthropic API key (they start with sk-ant-).",
         ),
-        AccountAgent::Codex => (
+        KeyProvider::Openai => (
             r"^sk-[\w-]{20,}$",
             "That isn't an OpenAI API key (they start with sk-).",
+        ),
+        KeyProvider::Compatible => (
+            r"^\S{8,}$",
+            "That isn't an API key: at least 8 characters, no spaces.",
         ),
     }
 }
 
 async fn save_codex_key(Json(body): Json<Value>) -> ApiResult {
-    let (shape, wrong) = key_shape(AccountAgent::Codex);
+    let (shape, wrong) = key_shape(KeyProvider::Openai);
     put_key(&body, shape, wrong, keychain::OPENAI)
 }
 
 async fn save_claude_key(Json(body): Json<Value>) -> ApiResult {
-    let (shape, wrong) = key_shape(AccountAgent::Claude);
+    let (shape, wrong) = key_shape(KeyProvider::Anthropic);
     put_key(&body, shape, wrong, keychain::ANTHROPIC)
 }
 
@@ -218,12 +222,8 @@ async fn compatible_key() -> ApiResult {
 }
 
 async fn save_compatible_key(Json(body): Json<Value>) -> ApiResult {
-    put_key(
-        &body,
-        r"^\S{8,}$",
-        "That isn't an API key: at least 8 characters, no spaces.",
-        keychain::COMPATIBLE,
-    )
+    let (shape, wrong) = key_shape(KeyProvider::Compatible);
+    put_key(&body, shape, wrong, keychain::COMPATIBLE)
 }
 
 /// How AI runs now, or what is missing (`nit_ai::jobs::decided`): the page says it before you
@@ -264,6 +264,10 @@ pub struct RepoAiEntry {
 pub struct AccountEntry {
     pub name: String,
     pub agent: AccountAgent,
+    /// Whose API a `nit` account's key is for.
+    pub provider: KeyProvider,
+    pub url: String,
+    pub model: String,
     pub folder: String,
     pub sign_in: SignIn,
     /// Who it was set up for, when the agent says.
@@ -280,6 +284,9 @@ async fn accounts_list() -> ApiResult {
         .map(|(name, account)| AccountEntry {
             name: name.clone(),
             agent: account.agent,
+            provider: account.key_provider(),
+            url: account.url.clone(),
+            model: account.model.clone(),
             folder: account.folder.clone(),
             sign_in: account.sign_in,
             signed_in_as: account.signed_in_as.clone(),
@@ -376,6 +383,14 @@ fn write_account(store: &Store, name: &str, account: Option<&Account>) -> Result
     let mut changes = vec![(at(""), Value::Null)];
     if let Some(account) = account {
         changes.push((at(".agent"), json!(account.agent)));
+        if account.agent == AccountAgent::Nit {
+            changes.push((at(".provider"), json!(account.key_provider())));
+        }
+        for (leaf, value) in [(".url", &account.url), (".model", &account.model)] {
+            if !value.is_empty() {
+                changes.push((at(leaf), json!(value)));
+            }
+        }
         if !account.folder.is_empty() {
             changes.push((at(".folder"), json!(account.folder)));
         }
@@ -407,12 +422,23 @@ async fn save_account<S: Scope>(State(s): State<S>, Json(body): Json<Value>) -> 
     good_name(&name)?;
     let secret = keychain::account_key(&name);
     if let Some(account) = account.as_ref().filter(|a| a.sign_in == SignIn::ApiKey) {
-        let (shape, wrong) = key_shape(account.agent);
-        if body["key"].is_null() {
+        let provider = match account.agent {
+            AccountAgent::Claude => KeyProvider::Anthropic,
+            AccountAgent::Codex => KeyProvider::Openai,
+            AccountAgent::Nit => account.key_provider(),
+        };
+        let (shape, wrong) = key_shape(provider);
+        if provider == KeyProvider::Compatible && account.url.trim().is_empty() {
+            return Err(fail(400, "Give the server's address."));
+        }
+        // None is sent when something else of the account changes; a server may want none.
+        let is_kept = account_named(&name).is_some() && keychain::get(&secret).is_some();
+        if !body["key"].is_null() {
+            // First: an account in the file has its key.
+            put_key(&body, shape, wrong, &secret)?;
+        } else if !is_kept && provider != KeyProvider::Compatible {
             return Err(fail(400, wrong));
         }
-        // First: an account in the file has its key.
-        put_key(&body, shape, wrong, &secret)?;
     }
     let before = account_named(&name);
     write_account(s.store(), &name, account.as_ref())?;
@@ -501,14 +527,39 @@ pub async fn repo_now(State(s): State<Shared>) -> ApiResult {
     let organization = origin
         .as_deref()
         .and_then(|o| o.rsplit_once('/').map(|(org, _)| org.to_owned()));
-    let effective = nit_ai::jobs::decided_for(Some(&s.repo_scope())).await;
+    let mut scope = s.repo_scope();
+    let effective = nit_ai::jobs::decided_for(Some(&scope)).await;
+    let pick = scope.pick.take();
+    let ai = ConfigFile::shared()
+        .get()
+        .config
+        .ai_for(&scope)
+        .cloned()
+        .unwrap_or_default();
     ok(RepoAiNow {
+        ai,
+        pick,
         repo: s.repo.clone(),
         origin,
         organization,
         folder: Some(s.main_root.display().to_string()),
         effective,
     })
+}
+
+#[derive(Deserialize)]
+pub(super) struct AiPick {
+    ai: RepoAi,
+}
+
+/// `PUT /api/settings/repo`: what runs AI in this one review, over the saved choices; one that sets
+/// nothing goes back to them. Answers as [`repo_now`].
+pub(super) async fn pick_ai(State(s): State<Shared>, Json(body): Json<AiPick>) -> ApiResult {
+    if let Some(name) = body.ai.account.as_deref() {
+        account_named(name).ok_or_else(|| fail(404, format!("There is no account {name}.")))?;
+    }
+    s.pick_ai(&body.ai).map_err(internal)?;
+    repo_now(State(s)).await
 }
 
 /// One review's repository and its effective AI (`/api/settings/repo`).
@@ -520,6 +571,10 @@ pub struct RepoAiNow {
     pub origin: Option<String>,
     pub organization: Option<String>,
     pub folder: Option<String>,
+    /// What the narrowest saved scope sets over `[ai]` here.
+    pub ai: RepoAi,
+    /// What was picked for this review alone, over `ai`.
+    pub pick: Option<RepoAi>,
     pub effective: nit_app::types::AiRuns,
 }
 
@@ -596,11 +651,19 @@ pub(super) struct AgentChoices {
     choices: Vec<nit_agents::acp::Choice>,
 }
 
-/// The models Settings → AI lists for `?source=`: a provider's own list on its saved key, or
-/// what an agent says it offers.
+/// The models Settings → AI lists for `?source=`: a provider's own list on its saved key (or on
+/// `?account=`'s), or what an agent says it offers.
 async fn models<S: Scope>(State(s): State<S>, Query(q): Params) -> ApiResult {
     let source = q.get("source").map_or("", String::as_str);
-    let asked = nit_ai::jobs::models(s.license(), source).await;
+    let account = match q.get("account") {
+        Some(name) => {
+            let account = account_named(name)
+                .ok_or_else(|| fail(404, format!("There is no account {name}.")))?;
+            Some(AccountUse::of(name, &account))
+        }
+        None => None,
+    };
+    let asked = nit_ai::jobs::models(s.license(), source, account.as_ref()).await;
     agent_answer(asked.map(|listing| Models {
         models: listing.models,
         origin: listing.origin,

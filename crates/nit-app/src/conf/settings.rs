@@ -9,6 +9,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use crate::types::KeyProvider;
+
 /// One of your patterns (`files.*` in config.toml), read as .gitignore reads it: `*` stays
 /// inside a folder, `**` crosses them, a pattern without a slash matches at any depth, and a
 /// name matches the file of that name and, as a folder, everything under it ("vendor" is
@@ -100,9 +102,9 @@ choice!(
     }
 );
 choice!(
-    /// The agent an account holds a login for. Only the two command-line agents keep their login
-    /// in a folder of their own, so only they can have more than one account on this machine.
-    AccountAgent { Claude, Codex }
+    /// What an account runs: Claude Code or Codex on a login or key of its own, or nit's own
+    /// engine on an API key (`nit`), with nothing to install.
+    AccountAgent { Claude, Codex, Nit }
 );
 choice!(SignIn { Account, ApiKey });
 choice!(ClaudeEffort {
@@ -158,6 +160,8 @@ pub struct Config {
 pub struct RepoScope {
     pub origin: Option<String>,
     pub main: PathBuf,
+    /// What was picked to run AI in this one review, over every saved choice.
+    pub pick: Option<RepoAi>,
 }
 
 fn is_dir_key(key: &str) -> bool {
@@ -329,6 +333,10 @@ impl Default for Hide {
 pub struct Ai {
     /// Which agent reviews.
     pub reviewer: Reviewer,
+    /// The `[accounts]` entry that runs AI everywhere, over `reviewer`; empty is none. A
+    /// `[repo."…".ai]` that names a reviewer or an account goes over it.
+    #[schemars(length(max = 100))]
+    pub account: String,
     /// Nitpicks in co-review.
     pub nits: bool,
     /// When an agent asks for a dependency's source that this machine hasn't installed, clone
@@ -351,6 +359,7 @@ impl Default for Ai {
     fn default() -> Self {
         Self {
             reviewer: Reviewer::Auto,
+            account: String::new(),
             nits: true,
             fetch_sources: true,
             start_language_servers: true,
@@ -850,7 +859,7 @@ impl RepoAcp {
     }
 }
 
-/// One login for an agent, by name. `folder` is where that agent keeps its sign-in when it isn't
+/// One login or API key that runs AI, by name. `folder` is where that agent keeps its sign-in when it isn't
 /// the default (`~/.claude` or `~/.codex`): nit sets `CLAUDE_CONFIG_DIR` or `CODEX_HOME` to it for
 /// every review that names this account. Empty is the agent's default login.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -858,6 +867,16 @@ impl RepoAcp {
 pub struct Account {
     /// Which agent the login is for.
     pub agent: AccountAgent,
+    /// For the agent `nit`: whose API its key is for. `auto` is Anthropic.
+    pub provider: Provider,
+    /// For the provider `compatible`: the address of a server that speaks `OpenAI`'s chat API, up
+    /// to its version (`http://localhost:11434/v1`).
+    #[schemars(length(max = 300), regex(pattern = r"^(https?://\S+)?$"))]
+    pub url: String,
+    /// The model it runs, as its agent or provider names it. Empty is the agent's setting under
+    /// `[ai]`, and for `nit` the provider's default.
+    #[schemars(length(max = 200))]
+    pub model: String,
     /// The folder the agent's login is kept in, by full path or `~`; empty is its default.
     #[schemars(length(max = 500))]
     pub folder: String,
@@ -869,6 +888,14 @@ pub struct Account {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(length(max = 300))]
     pub signed_in_as: Option<String>,
+}
+
+impl Account {
+    /// Whose API the key of a `nit` account is for.
+    #[must_use]
+    pub fn key_provider(&self) -> KeyProvider {
+        Option::from(self.provider).unwrap_or(KeyProvider::Anthropic)
+    }
 }
 
 /// The servers you chose for one language.
@@ -948,13 +975,18 @@ impl Config {
         }
     }
 
-    /// The AI override set for `scope` in `[repo."…".ai]`, if any. Keys match an exact origin
+    /// The AI override for `scope`: what was picked for that one review, else the one set in
+    /// `[repo."…".ai]`, if any. Keys match an exact origin
     /// (`github.com/acme/shop`), an organization (`github.com/acme`, the origin's host/owner), or
     /// a folder (`~/work` or an absolute path), which matches the main worktree and anything
     /// inside it. An exact origin beats the deepest matching folder, which beats the
     /// organization; entries whose `ai` sets nothing take part in no rule, so a lower one can win.
     #[must_use]
-    pub fn ai_for(&self, scope: &RepoScope) -> Option<&RepoAi> {
+    pub fn ai_for<'a>(&'a self, scope: &'a RepoScope) -> Option<&'a RepoAi> {
+        let picked = scope.pick.as_ref().filter(|ai| !ai.is_empty());
+        if picked.is_some() {
+            return picked;
+        }
         let origin = scope.origin.as_deref().map(str::to_lowercase);
         if let Some(origin) = origin.as_deref() {
             let exact = self.repo.iter().find_map(|(key, entry)| {
@@ -991,17 +1023,25 @@ impl Config {
         })
     }
 
-    /// The account `scope` names, from `[repo."…".ai] account` then `[accounts]`; `None` when it
-    /// names none.
+    /// The account AI runs on for `scope`: the one its override names, else the one for
+    /// everywhere (`ai.account`) unless that override names a reviewer. `None` when none is named.
     ///
     /// # Errors
     /// It names one there is none of: AI stays off, as any other login could be the wrong one.
-    pub fn account(&self, scope: &RepoScope) -> Result<Option<(&str, &Account)>, String> {
-        let Some(name) = self.ai_for(scope).and_then(|ai| ai.account.as_deref()) else {
+    pub fn account<'a>(
+        &'a self,
+        scope: Option<&'a RepoScope>,
+    ) -> Result<Option<(&'a str, &'a Account)>, String> {
+        let name = match scope.and_then(|scope| self.ai_for(scope)) {
+            Some(ai) if ai.account.is_some() => ai.account.as_deref(),
+            Some(ai) if ai.reviewer.is_some() => None,
+            _ => Some(self.ai.account.as_str()),
+        };
+        let Some(name) = name.filter(|name| !name.is_empty()) else {
             return Ok(None);
         };
         let account = self.accounts.get(name).ok_or_else(|| {
-            format!("This repository's account is \"{name}\", and nit has no account of that name. Add it in Settings → AI & MCP.")
+            format!("AI is set to the account \"{name}\", and nit has no account of that name. Add it in Settings → AI & MCP, or pick another.")
         })?;
         Ok(Some((name, account)))
     }

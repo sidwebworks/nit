@@ -36,6 +36,7 @@ import { IJobService } from "../job-service";
 import { Note, OUTCOME, StopButton } from "./agent-parts";
 import { CoReviewButton } from "./CoReviewButton";
 import { CoReviewCard, headline, LensChip, readLine } from "./CoReviewCard";
+import { RunsWith } from "./RunsWith";
 
 /** What came of a comment, as the Comments list marks it: a check, a dash, a speech bubble. */
 const OUTCOME_ICON: Record<AgentOutcome["status"], ReactNode> = {
@@ -529,7 +530,13 @@ function AgentFoot({ run, job }: { run: AgentRun | null; job: Job | null }) {
   return (
     <footer className="flex h-9 shrink-0 items-center gap-2 pr-2 pl-3 shadow-hairline-t">
       <span className="min-w-0 flex-1 truncate text-caption text-ink-3">
-        {isReviewing ? "Reads only. No commands." : isRunning ? "Edits files here. Runs no commands." : null}
+        {isReviewing ? (
+          "Reads only. No commands."
+        ) : isRunning ? (
+          "Edits files here. Runs no commands."
+        ) : run?.files.length && run.state !== "undone" ? null : (
+          <RunsWith />
+        )}
       </span>
       {isRunning ? (
         <StopButton tone="secondary" size="sm" />

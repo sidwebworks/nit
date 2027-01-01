@@ -38,8 +38,11 @@ export function ModelRow({
   def,
   ready,
   asked,
+  account,
 }: {
   source: ModelSource;
+  /** Asks on this account's own key. */
+  account?: string | undefined;
   def: Def;
   /** There is something to ask the source with: its key saved, the agent installed. */
   ready: boolean;
@@ -49,7 +52,7 @@ export function ModelRow({
   const services = useServices();
   const value = String(useStore(def.get));
   const canAsk = ready || source === "anthropic" || source === "openai";
-  const q = useQuery({ ...modelsQuery(source, asked), enabled: canAsk });
+  const q = useQuery({ ...modelsQuery(source, asked, account), enabled: canAsk });
   const from = SOURCE_NAME[source];
   if (!canAsk) return <Setting def={def} />;
   if (q.isPending)
@@ -81,7 +84,7 @@ export function ModelRow({
   const own = String(def.default);
   const options = [
     { value: own, label: "Default" },
-    ...listed.filter((m) => m.id !== own).map((m) => ({ value: m.id, label: m.name })),
+    ...listed.filter((m) => m.id !== own && m.id !== "default").map((m) => ({ value: m.id, label: m.name })),
     // Picked before, and no longer listed: still what is chosen.
     ...(value !== own && !listed.some((m) => m.id === value) ? [{ value, label: value }] : []),
   ];

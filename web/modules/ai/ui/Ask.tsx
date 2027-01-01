@@ -6,7 +6,7 @@ import { scheduleAtNextFrame } from "~/shared/lib/async";
 import { basename, counted, roundFrom } from "~/shared/lib/words";
 import { pageReview } from "~/shared/server/api";
 import { aiRunsQuery, repoAiNowQuery } from "~/shared/server/query";
-import type { AiRuns, AskThread, Job, Prefs } from "~/shared/server/wire";
+import type { AskThread, Job } from "~/shared/server/wire";
 import { openSettings } from "~/shared/sheets";
 import { useService } from "~/shared/state/service";
 import { type State, setState, useStore } from "~/shared/state/state";
@@ -16,10 +16,11 @@ import { useFocusOnceDrawn } from "~/ui/focus";
 import { ArrowUp, Page, ReturnArrow, Sparks, Trash, Xmark } from "~/ui/icons";
 import { Mark, MessageLine, MessageSlot } from "~/ui/Message";
 import { Pixels, Shimmer } from "~/ui/marks";
-import { Kbd, Tooltip } from "~/ui/Tooltip";
+import { Kbd } from "~/ui/Tooltip";
 import { IAgentService } from "../agent-service";
 import { IJobService } from "../job-service";
 import { StopButton } from "./agent-parts";
+import { RunsWith } from "./RunsWith";
 
 const STARTERS = [
   "What could go wrong here?",
@@ -166,9 +167,12 @@ function AskHere({ at }: { at: At }) {
               bare
               title="Set up AI to ask about this"
               action={
-                <Button tone="primary" size="sm" onClick={openAiSettings}>
-                  Set up AI
-                </Button>
+                <>
+                  <Button tone="primary" size="sm" onClick={openAiSettings}>
+                    Set up AI
+                  </Button>
+                  <RunsWith />
+                </>
               }
               onLater={close}
             >
@@ -176,7 +180,7 @@ function AskHere({ at }: { at: At }) {
             </OneAsk>
           </div>
         ) : (
-          <AskBox input={input} where={where} ai={ai} talked={talked} running={running} onSend={send} onClose={close} />
+          <AskBox input={input} where={where} talked={talked} running={running} onSend={send} onClose={close} />
         )}
       </section>
     </MessageSlot>
@@ -421,7 +425,6 @@ function Completions({ options, isFiles, at, setPicked, pick }: Omit<ReturnType<
 function AskBox({
   input,
   where,
-  ai,
   talked,
   running,
   onSend,
@@ -429,7 +432,6 @@ function AskBox({
 }: {
   input: RefObject<HTMLTextAreaElement | null>;
   where: string;
-  ai: AiRuns | undefined;
   talked: boolean;
   running: boolean;
   onSend: (question: string) => void;
@@ -497,7 +499,7 @@ function AskBox({
             <StopButton tone="ghost" size="sm" />
           ) : (
             <>
-              <ModelButton ai={ai} />
+              <RunsWith />
               <IconButton label="Ask" keys="Enter" onClick={() => send(text)} disabled={!text.trim()}>
                 <ArrowUp />
               </IconButton>
@@ -506,26 +508,6 @@ function AskBox({
         </div>
       </div>
     </>
-  );
-}
-
-/** Which AI answers, and the way to change it. */
-function ModelButton({ ai }: { ai: AiRuns | undefined }) {
-  const model = modelLabel(
-    ai,
-    useStore((s) => s.prefs),
-  );
-  if (!model) return null;
-  return (
-    <Tooltip label="Which AI answers: change it in Settings" side="top">
-      <button
-        type="button"
-        onClick={openAiSettings}
-        className="mb-0.5 flex h-6 max-w-32 shrink-0 items-center rounded-chip px-1.5 text-caption text-ink-3 hover:bg-hover hover:text-ink"
-      >
-        <span className="truncate">{model}</span>
-      </button>
-    </Tooltip>
   );
 }
 
@@ -582,20 +564,4 @@ export function matching(options: string[], query: string, max = 6): string[] {
 export function completed(text: string, caret: number, from: number, pick: string) {
   const next = `${text.slice(0, from)}${pick} ${text.slice(caret)}`;
   return { text: next, caret: from + pick.length + 1 };
-}
-
-/** Which model answers, in a few words, or null when no AI is set up. */
-function modelLabel(ai: AiRuns | undefined, p: Prefs): string | null {
-  switch (ai?.runs) {
-    case "claude":
-      return p.model === "default" ? "Claude" : `Claude ${p.model}`;
-    case "codex":
-      return p.codexModel ? `Codex ${p.codexModel}` : "Codex";
-    case "acp":
-      return [p.acpAgent || "Agent", p.acpModel].filter(Boolean).join(" ");
-    case "nit":
-      return p.nitModel || (ai.chosen.key === "anthropic" || !ai.provider ? "Claude Opus" : ai.provider);
-    default:
-      return null;
-  }
 }

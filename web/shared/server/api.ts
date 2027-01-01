@@ -85,6 +85,7 @@ import type {
   Draft,
   FileContents,
   Job,
+  KeyProvider,
   Lens,
   Prefs,
   ReviewData,
@@ -432,7 +433,8 @@ export const api = {
    * `origin` is `models.dev` when the list came from that catalog. `error` is why it couldn't be
    * asked, in words for the row.
    */
-  models: (source: string) => request<Asked<Models>>("GET", `${at()}/ai/models?${q({ source })}`),
+  models: (source: string, account?: string) =>
+    request<Asked<Models>>("GET", `${at()}/ai/models?${q({ source, account })}`),
   /**
    * The server presets Settings can pick from, from the models.dev catalog. `error` is why the
    * catalog couldn't be read, in words for the row.
@@ -498,7 +500,15 @@ export const api = {
   /** Writes one account (null removes it), with its API key when it signs in with one; answers as `accounts`. */
   saveAccount: (
     name: string,
-    account: { agent: AccountAgent; folder?: string; "sign-in"?: SignIn; "signed-in-as"?: string } | null,
+    account: {
+      agent: AccountAgent;
+      provider?: KeyProvider;
+      url?: string;
+      model?: string;
+      folder?: string;
+      "sign-in"?: SignIn;
+      "signed-in-as"?: string;
+    } | null,
     key?: string,
   ) => request<{ accounts: AccountEntry[] }>("PUT", `${at()}/settings/accounts`, { name, account, key }),
   /** Whether an account's login folder is signed in, and as whom. */
@@ -517,6 +527,8 @@ export const api = {
     ),
   /** The open review's repository and its effective AI (`GET /settings/repo`), for a review only. */
   repoNow: (review?: string | null) => request<RepoAiNow>("GET", `${at(review)}/settings/repo`),
+  /** What runs AI in this review alone; an override that sets nothing goes back to its scope's primary. */
+  pickAi: (ai: RepoAi) => request<RepoAiNow>("PUT", `${at()}/settings/repo`, { ai }),
   compatibleKey: () => request<{ hasKey: boolean }>("GET", `${at()}/settings/compatible-key`),
   saveCompatibleKey: (key: string | null) =>
     request<{ hasKey: boolean }>("PUT", `${at()}/settings/compatible-key`, { key }),

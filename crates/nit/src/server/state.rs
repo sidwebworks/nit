@@ -13,9 +13,9 @@ use tokio::sync::broadcast;
 use super::api::{fail, internal, q, ApiError};
 use super::servers::{Lineup, Servers};
 use nit_ai::jobs::Agent;
-use nit_app::conf::settings::RepoScope;
+use nit_app::conf::settings::{RepoAi, RepoScope};
 use nit_app::conf::{self, file::ConfigFile};
-use nit_app::store::Store;
+use nit_app::store::{Store, StoreError};
 use nit_app::sync::lock;
 use nit_app::types::{AskThread, Draft, LiveEvent, Side};
 use nit_code::navigate::Navigator;
@@ -459,7 +459,31 @@ impl AppState {
         RepoScope {
             origin: self.origin.clone(),
             main: self.main_root.clone(),
+            pick: self.ai_pick(),
         }
+    }
+
+    fn ai_pick_key(&self) -> String {
+        format!("ai-pick:{}", self.review)
+    }
+
+    /// What you picked to run AI in this review alone, over the saved choices.
+    #[must_use]
+    pub fn ai_pick(&self) -> Option<RepoAi> {
+        serde_json::from_value(self.store.setting(&self.ai_pick_key())).ok()
+    }
+
+    /// Keeps the pick with the review; one that sets nothing goes back to the saved choices.
+    ///
+    /// # Errors
+    /// The store can't be written.
+    pub fn pick_ai(&self, ai: &RepoAi) -> Result<(), StoreError> {
+        let kept = if ai.is_empty() {
+            serde_json::Value::Null
+        } else {
+            serde_json::json!(ai)
+        };
+        self.store.set_setting(&self.ai_pick_key(), &kept)
     }
 
     /// The repository's id: what the language servers turned on for it are kept under.
@@ -641,7 +665,7 @@ impl AppState {
 
     /// The comments, each on removed lines placed where those lines are in this review's base: one
     /// written against another base has another file's line numbers.
-    pub async fn placed_drafts(&self) -> Result<Vec<Draft>, nit_app::store::StoreError> {
+    pub async fn placed_drafts(&self) -> Result<Vec<Draft>, StoreError> {
         let mut drafts = self.store.drafts()?;
         for d in drafts.iter_mut().filter(|d| on_removed_lines(d)) {
             if let Some(at) = removed_at(&self.root, &self.merge_base(), d).await {

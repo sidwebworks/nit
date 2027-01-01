@@ -474,12 +474,12 @@ export const agentChoicesQuery = (agent: string, command: string) =>
   });
 /**
  * A source's models, as it lists them now. `asked` is what it is asked with (a key saved, an
- * address): a change of it asks again.
+ * address): a change of it asks again. `account` is asked on its own key.
  */
-export const modelsQuery = (source: string, asked: string) =>
+export const modelsQuery = (source: string, asked: string, account?: string) =>
   queryOptions({
-    queryKey: ["ai", "models", source, asked],
-    queryFn: () => api.models(source),
+    queryKey: ["ai", "models", source, asked, account ?? ""],
+    queryFn: () => api.models(source, account),
     staleTime: 5 * 60_000,
     retry: false,
   });

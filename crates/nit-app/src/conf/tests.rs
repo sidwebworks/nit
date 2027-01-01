@@ -338,6 +338,7 @@ fn scope(origin: Option<&str>, main: &Path) -> RepoScope {
     RepoScope {
         origin: origin.map(str::to_owned),
         main: main.to_owned(),
+        pick: None,
     }
 }
 
@@ -776,8 +777,9 @@ fn an_account_names_an_agent_and_a_folder_and_a_repository_picks_it() {
     let scope = RepoScope {
         origin: Some("github.com/acme/shop".into()),
         main: std::path::PathBuf::new(),
+        pick: None,
     };
-    let (name, account) = loaded.config.account(&scope).unwrap().unwrap();
+    let (name, account) = loaded.config.account(Some(&scope)).unwrap().unwrap();
     assert_eq!(name, "work");
     assert_eq!(account.agent, AccountAgent::Claude);
     assert_eq!(
@@ -789,15 +791,17 @@ fn an_account_names_an_agent_and_a_folder_and_a_repository_picks_it() {
     let scope = RepoScope {
         origin: Some("github.com/acme/other".into()),
         main: std::path::PathBuf::new(),
+        pick: None,
     };
-    assert!(loaded.config.account(&scope).unwrap().is_some());
+    assert!(loaded.config.account(Some(&scope)).unwrap().is_some());
 
     // No account named for another repository.
     let scope = RepoScope {
         origin: Some("github.com/elsewhere/x".into()),
         main: std::path::PathBuf::new(),
+        pick: None,
     };
-    assert!(loaded.config.account(&scope).unwrap().is_none());
+    assert!(loaded.config.account(Some(&scope)).unwrap().is_none());
 }
 
 #[test]
@@ -810,8 +814,9 @@ fn an_account_a_repository_names_but_nit_has_no_login_for_is_a_problem() {
     let scope = RepoScope {
         origin: Some("github.com/acme/shop".into()),
         main: std::path::PathBuf::new(),
+        pick: None,
     };
-    assert!(loaded.config.account(&scope).is_err());
+    assert!(loaded.config.account(Some(&scope)).is_err());
 }
 
 #[test]
@@ -828,6 +833,7 @@ fn an_account_says_how_it_signs_in_whatever_the_agent_does_elsewhere() {
     let scope = RepoScope {
         origin: Some("github.com/acme/shop".into()),
         main: std::path::PathBuf::new(),
+        pick: None,
     };
     for (everywhere, own, auth) in [
         ("api-key", "account", Auth::Login),
@@ -838,4 +844,72 @@ fn an_account_says_how_it_signs_in_whatever_the_agent_does_elsewhere() {
         assert!(loaded.problems.is_empty(), "{:?}", loaded.problems);
         assert_eq!(prefs_for(&loaded.config, Some(&scope)).auth, auth);
     }
+}
+
+#[test]
+fn an_account_runs_everywhere_until_a_scope_or_the_review_picks_another() {
+    let loaded = read(
+        "[ai]\nreviewer = \"codex\"\naccount = \"router\"\n[ai.nit]\nmodel = \"opus\"\n\
+         [accounts.router]\nagent = \"nit\"\nprovider = \"compatible\"\nurl = \"https://openrouter.ai/api/v1\"\n\
+         [accounts.gpt]\nagent = \"nit\"\nprovider = \"openai\"\nmodel = \"gpt-5\"\n\
+         [accounts.work]\nagent = \"claude\"\n\
+         [repo.\"github.com/acme\".ai]\naccount = \"work\"\n\
+         [repo.\"github.com/plain\".ai]\nreviewer = \"claude\"\n\
+         [repo.\"github.com/tuned\".ai.nit]\neffort = \"low\"\n",
+        &Loaded::default(),
+    );
+    assert!(loaded.problems.is_empty(), "{:?}", loaded.problems);
+    let config = &loaded.config;
+    let runs = |scope: Option<&RepoScope>| {
+        let name = config
+            .account(scope)
+            .unwrap()
+            .map(|(name, _)| name.to_owned());
+        (name, prefs_for(config, scope).reviewer)
+    };
+    let of = |name: &str| Some(name.to_owned());
+    let at = |origin: &str| scope(Some(origin), Path::new("/nowhere"));
+
+    assert_eq!(runs(None), (of("router"), Reviewer::Nit));
+    assert_eq!(
+        runs(Some(&at("github.com/other/x"))),
+        (of("router"), Reviewer::Nit)
+    );
+    assert_eq!(
+        runs(Some(&at("github.com/acme/x"))),
+        (of("work"), Reviewer::Claude)
+    );
+    // A reviewer named there is not the account for everywhere.
+    assert_eq!(
+        runs(Some(&at("github.com/plain/x"))),
+        (None, Reviewer::Claude)
+    );
+    assert_eq!(
+        runs(Some(&at("github.com/tuned/x"))),
+        (of("router"), Reviewer::Nit)
+    );
+
+    // `opus` is no model of the account's own server.
+    let p = prefs_for(config, None);
+    assert_eq!(p.nit_provider, Some(KeyProvider::Compatible));
+    assert_eq!(
+        (p.nit_url.as_str(), p.nit_model.as_str()),
+        ("https://openrouter.ai/api/v1", "")
+    );
+
+    // What the review picks goes over its organization's.
+    let mut picked = at("github.com/acme/x");
+    picked.pick = Some(serde_json::from_value(json!({ "account": "gpt" })).unwrap());
+    assert_eq!(runs(Some(&picked)), (of("gpt"), Reviewer::Nit));
+    assert_eq!(prefs_for(config, Some(&picked)).nit_model, "gpt-5");
+    picked.pick = Some(serde_json::from_value(json!({})).unwrap());
+    assert_eq!(runs(Some(&picked)).0, of("work"));
+}
+
+#[test]
+fn an_account_for_everywhere_that_nit_does_not_have_turns_ai_off() {
+    let loaded = read("[ai]\naccount = \"nope\"\n", &Loaded::default());
+    assert_eq!(loaded.problems.len(), 1, "{:?}", loaded.problems);
+    assert_eq!(loaded.problems[0].key, "ai.account");
+    assert!(loaded.config.account(None).is_err());
 }

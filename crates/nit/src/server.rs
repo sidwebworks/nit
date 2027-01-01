@@ -119,7 +119,10 @@ where
         .route("/open-in-editor", post(settings::open_in_editor))
         .route("/reveal", post(settings::reveal))
         .route("/viewed", put(review::set_viewed))
-        .route("/settings/repo", get(settings::repo_now))
+        .route(
+            "/settings/repo",
+            get(settings::repo_now).put(settings::pick_ai),
+        )
         .merge(settings::routes())
         .merge(languages::routes())
         .merge(agent::routes())

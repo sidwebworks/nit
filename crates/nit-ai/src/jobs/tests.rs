@@ -431,6 +431,7 @@ pub(super) fn question(prompt: &str, finish: Finish) -> JobRequest {
 
 pub(super) fn claude() -> Setup {
     Setup {
+        login: None,
         runs: RunsOn::Claude(Credential::External),
         model: None,
         effort: None,

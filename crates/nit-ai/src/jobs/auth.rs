@@ -115,6 +115,17 @@ pub async fn account_status(account: &AccountUse) -> AuthStatus {
     match account.agent {
         AccountAgent::Claude => claude_status(home).await,
         AccountAgent::Codex => codex_status(home).await,
+        // Nothing to install or sign in: it has its key, or it doesn't.
+        AccountAgent::Nit => {
+            let has_key = keychain::get(&keychain::account_key(&account.name)).is_some();
+            AuthStatus {
+                installed: true,
+                logged_in: has_key,
+                method: None,
+                account: None,
+                has_key,
+            }
+        }
     }
 }
 
@@ -125,12 +136,15 @@ pub async fn account_status(account: &AccountUse) -> AuthStatus {
 /// # Errors
 /// Why it isn't signed in.
 pub async fn sign_in(account: &AccountUse) -> Result<AuthStatus, String> {
+    if account.agent == AccountAgent::Nit {
+        return Err("An API key has no login.".into());
+    }
     let folder = std::path::Path::new(&account.folder);
     nit_app::store::make_private(folder)
         .map_err(|e| format!("{} can't be made: {e}", account.folder))?;
     let (program, args, key) = match account.agent {
         AccountAgent::Claude => ("claude", ["auth", "login"].as_slice(), "CLAUDE_CONFIG_DIR"),
-        AccountAgent::Codex => {
+        AccountAgent::Codex | AccountAgent::Nit => {
             // Else Codex can keep this login in the system keychain, where every folder shares it.
             let config = folder.join("config.toml");
             if !config.exists() {
@@ -173,6 +187,7 @@ pub async fn sign_out(account: &AccountUse) {
     let (program, args, key) = match account.agent {
         AccountAgent::Claude => ("claude", ["auth", "logout"].as_slice(), "CLAUDE_CONFIG_DIR"),
         AccountAgent::Codex => ("codex", ["logout"].as_slice(), "CODEX_HOME"),
+        AccountAgent::Nit => return,
     };
     // An agent no longer installed can't be asked: its folder goes all the same.
     let _ = run(program, args, Some((key, &account.folder))).await;

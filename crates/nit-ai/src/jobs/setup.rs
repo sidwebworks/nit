@@ -84,12 +84,12 @@ fn mark_of(reviewer: Reviewer) -> &'static str {
 
 const MARKED: [Reviewer; 3] = [Reviewer::Codex, Reviewer::Acp, Reviewer::Nit];
 
-pub(super) fn mark(reviewer: Reviewer, id: &str) -> String {
+fn mark(reviewer: Reviewer, id: &str) -> String {
     format!("{}{id}", mark_of(reviewer))
 }
 
 /// The conversation `saved` names, when it is this reviewer's to resume.
-pub(super) fn resumable(reviewer: Reviewer, saved: Option<&str>) -> Option<String> {
+fn resumable(reviewer: Reviewer, saved: Option<&str>) -> Option<String> {
     let saved = saved?;
     if reviewer == Reviewer::Claude {
         let other = MARKED.iter().any(|&r| saved.starts_with(mark_of(r)));
@@ -122,9 +122,31 @@ pub struct Setup {
     /// The login folder for a command-line agent's account, `~` expanded; `None` is the agent's
     /// default login.
     pub config_dir: Option<String>,
+    /// Which account or ACP agent it runs on, when it isn't the agent's default login. One can't
+    /// read another's conversations, so what is saved of one is marked with it.
+    pub login: Option<String>,
 }
 
 impl Setup {
+    /// How the conversation `id` is saved: marked with who it is with ([`Setup::resumable`]).
+    pub(super) fn mark(&self, id: &str) -> String {
+        let id = mark(self.reviewer(), id);
+        match &self.login {
+            Some(login) => format!("@{login}/{id}"),
+            None => id,
+        }
+    }
+
+    /// The conversation `saved` names, when it was with this agent on this login.
+    pub(super) fn resumable(&self, saved: Option<&str>) -> Option<String> {
+        let saved = saved?;
+        let id = match &self.login {
+            Some(login) => saved.strip_prefix(&format!("@{login}/"))?,
+            None => Some(saved).filter(|s| !s.starts_with('@'))?,
+        };
+        resumable(self.reviewer(), Some(id))
+    }
+
     #[must_use]
     pub fn reviewer(&self) -> Reviewer {
         match self.runs {
@@ -226,17 +248,21 @@ pub async fn acp_choices(
 }
 
 /// The provider whose API key Settings → AI is on, by its name there, with the key saved for it:
-/// what its list of models is asked with.
+/// what its list of models is asked with. An `account` is asked on its own key and address.
 ///
 /// # Errors
 /// In words for the page: that provider has nothing saved to ask with.
-pub fn provider_named(name: &str) -> Result<Provider, String> {
+pub fn provider_named(name: &str, account: Option<&AccountUse>) -> Result<Provider, String> {
     let named: Result<KeyProvider, serde::de::value::Error> =
         KeyProvider::deserialize(name.into_deserializer());
     let kind = named
         .map(kind_of)
         .map_err(|_| format!("nit knows no provider called {name}."))?;
-    let here = Here::saved(&prefs_now(), None);
+    let mut p = prefs_now();
+    if let Some(account) = account {
+        p.nit_url.clone_from(&account.url);
+    }
+    let here = Here::saved(&p, account);
     engine(Some(kind), &here)?.ok_or_else(|| "Nothing is saved for it yet.".to_owned())
 }
 
@@ -265,6 +291,7 @@ pub async fn setup(kind: Option<JobKind>, repo: Option<&RepoScope>) -> Result<Se
             model: None,
             effort: None,
             config_dir: None,
+            login: Some(p.acp_agent).filter(|agent| !agent.is_empty()),
         });
     }
     let (chosen, here) = weighed(&p, home.as_ref()).await;
@@ -281,20 +308,24 @@ pub async fn setup(kind: Option<JobKind>, repo: Option<&RepoScope>) -> Result<Se
         key.filter(|_| keyed)
             .map_or(Credential::External, Credential::Key)
     };
+    let login = home.as_ref().map(|home| home.name.clone());
     Ok(match way {
         Way::Codex { key } => Setup {
+            login,
             runs: RunsOn::Codex(credential(openai_key, key)),
             model: Some(p.codex_model.trim().to_owned()).filter(|m| !m.is_empty()),
             effort: effort_for(&p.codex_effort, kind),
             config_dir: codex_dir(home.as_ref()),
         },
         Way::Claude { key } => Setup {
+            login,
             runs: RunsOn::Claude(credential(anthropic_key, key)),
             model: Some(p.model.trim().to_owned()).filter(|m| !m.is_empty() && m != "default"),
             effort: effort_for(&p.effort, kind),
             config_dir: claude_dir(home.as_ref()),
         },
         Way::Nit(provider) => Setup {
+            login,
             runs: RunsOn::Nit(provider),
             model: Some(p.nit_model.trim().to_owned()).filter(|m| !m.is_empty()),
             effort: effort_for(&p.nit_effort, kind),
@@ -319,9 +350,15 @@ fn codex_dir(home: Option<&AccountUse>) -> Option<String> {
 /// account other than the one it was set up for. `None` when the agent doesn't say who is.
 fn wrong_account(home: Option<&AccountUse>, here: &Here) -> Option<String> {
     let home = home?;
-    let (cli, key) = match home.agent {
-        AccountAgent::Claude => (&here.claude, &here.anthropic_key),
-        AccountAgent::Codex => (&here.codex, &here.openai_key),
+    let (cli, key) = match (home.agent, home.provider) {
+        (AccountAgent::Claude, _) | (AccountAgent::Nit, KeyProvider::Anthropic) => {
+            (&here.claude, &here.anthropic_key)
+        }
+        (AccountAgent::Codex, _) | (AccountAgent::Nit, KeyProvider::Openai) => {
+            (&here.codex, &here.openai_key)
+        }
+        // Its server may want no key.
+        (AccountAgent::Nit, KeyProvider::Compatible) => return None,
     };
     if home.sign_in == SignIn::ApiKey {
         return key.is_none().then(|| {
@@ -338,10 +375,11 @@ fn wrong_account(home: Option<&AccountUse>, here: &Here) -> Option<String> {
     } else {
         let what = match home.agent {
             AccountAgent::Claude => "Claude Code",
-            AccountAgent::Codex => "Codex",
+            AccountAgent::Codex | AccountAgent::Nit => "Codex",
         };
         Some(format!(
-            "This repository's account is {what} signed in as {signed_in_as}, not {expected}. Sign {what} in to {expected}, or change the account in Settings → AI."
+            "The account \"{}\" is {what} signed in as {signed_in_as}, not {expected}. Sign {what} in to {expected}, or pick another account in Settings → AI.",
+            home.name
         ))
     }
 }
@@ -519,11 +557,17 @@ impl Here {
     fn saved(p: &Prefs, home: Option<&AccountUse>) -> Self {
         let mut anthropic_key = keychain::get(keychain::ANTHROPIC);
         let mut openai_key = keychain::get(keychain::OPENAI);
+        let mut server_key = keychain::get(keychain::COMPATIBLE);
         if let Some(home) = home.filter(|a| a.sign_in == SignIn::ApiKey) {
             let own = keychain::get(&keychain::account_key(&home.name));
-            match home.agent {
-                AccountAgent::Claude => anthropic_key = own,
-                AccountAgent::Codex => openai_key = own,
+            match (home.agent, home.provider) {
+                (AccountAgent::Claude, _) | (AccountAgent::Nit, KeyProvider::Anthropic) => {
+                    anthropic_key = own;
+                }
+                (AccountAgent::Codex, _) | (AccountAgent::Nit, KeyProvider::Openai) => {
+                    openai_key = own;
+                }
+                (AccountAgent::Nit, KeyProvider::Compatible) => server_key = own,
             }
         }
         Self {
@@ -531,7 +575,7 @@ impl Here {
             openai_key,
             server: Some(p.nit_url.trim().to_owned())
                 .filter(|u| !u.is_empty())
-                .map(|url| (url, keychain::get(keychain::COMPATIBLE))),
+                .map(|url| (url, server_key)),
             ..Self::default()
         }
     }
@@ -898,6 +942,7 @@ mod tests {
         let scope = RepoScope {
             origin: Some("github.com/acme/shop".into()),
             main: std::path::PathBuf::new(),
+            pick: None,
         };
         let p = prefs_for(&claude.config, Some(&scope));
         assert_eq!(p.reviewer, Picked::Claude);
@@ -1019,6 +1064,8 @@ mod tests {
         let work = AccountUse {
             name: "work".into(),
             agent: AccountAgent::Claude,
+            provider: KeyProvider::Anthropic,
+            url: String::new(),
             folder: "/home/me/.claude-work".into(),
             sign_in: SignIn::Account,
             signed_in_as: Some("me@acme.com".into()),
@@ -1053,10 +1100,55 @@ mod tests {
     }
 
     #[test]
+    fn a_conversation_is_resumed_only_by_the_login_it_was_with() {
+        let on = |login: Option<&str>| Setup {
+            runs: RunsOn::Claude(Credential::External),
+            model: None,
+            effort: None,
+            config_dir: None,
+            login: login.map(str::to_owned),
+        };
+        let saved = on(Some("work")).mark("b0a25cab");
+        let resumed = |login, saved: &str| on(login).resumable(Some(saved));
+        assert_eq!(resumed(Some("work"), &saved).as_deref(), Some("b0a25cab"));
+        assert_eq!(resumed(Some("home"), &saved), None);
+        assert_eq!(resumed(None, &saved), None);
+        // One saved before accounts were marked was with the default login.
+        assert_eq!(resumed(None, "b0a25cab").as_deref(), Some("b0a25cab"));
+        assert_eq!(resumed(Some("work"), "b0a25cab"), None);
+    }
+
+    /// nit's own engine on an account's key: its provider, its address, and never the default key.
+    #[test]
+    fn a_key_account_runs_nits_engine_on_its_own_provider() {
+        let of = |provider, url: &str| AccountUse {
+            name: "router".into(),
+            agent: AccountAgent::Nit,
+            provider,
+            url: url.into(),
+            folder: String::new(),
+            sign_in: SignIn::ApiKey,
+            signed_in_as: None,
+        };
+        let here = Here::default();
+        for provider in [KeyProvider::Anthropic, KeyProvider::Openai] {
+            let why = wrong_account(Some(&of(provider, "")), &here).unwrap();
+            assert!(why.contains("\"router\""), "{why}");
+        }
+        // A local server wants no key.
+        let server = of(KeyProvider::Compatible, "http://localhost:11434/v1");
+        assert_eq!(wrong_account(Some(&server), &here), None);
+        let provider = provider_named("compatible", Some(&server)).unwrap();
+        assert_eq!(provider.base.as_deref(), Some("http://localhost:11434/v1"));
+    }
+
+    #[test]
     fn an_account_runs_on_its_own_api_key_and_never_on_the_default_one() {
         let of = |name: &str| AccountUse {
             name: name.into(),
             agent: AccountAgent::Claude,
+            provider: KeyProvider::Anthropic,
+            url: String::new(),
             folder: String::new(),
             sign_in: SignIn::ApiKey,
             signed_in_as: None,

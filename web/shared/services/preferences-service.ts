@@ -4,7 +4,7 @@ import { disposablePacer } from "../lib/async";
 import { Emitter, type Event } from "../lib/event";
 import { Disposable } from "../lib/lifecycle";
 import { reasonOf } from "../server/answers";
-import { aiRunsQuery, configQuery } from "../server/query";
+import { aiRunsQuery, configQuery, repoAiQuery } from "../server/query";
 import { DEFAULT_PREFS, type Prefs } from "../server/wire";
 import type { IStore } from "../state/service";
 import { createServiceId } from "../state/service";
@@ -108,6 +108,7 @@ export class PreferencesService extends Disposable implements IPreferencesServic
     this.state.set({ prefs });
     void this.queryClient.invalidateQueries({ queryKey: configQuery.queryKey });
     void this.queryClient.invalidateQueries({ queryKey: aiRunsQuery.queryKey });
+    void this.queryClient.invalidateQueries({ queryKey: repoAiQuery.queryKey });
     if (isHiddenChanged) this.hiddenChanges.fire();
   }
 
@@ -119,6 +120,7 @@ export class PreferencesService extends Disposable implements IPreferencesServic
       Object.assign(this.savedValueByKey, { [key]: sent });
       void this.queryClient.invalidateQueries({ queryKey: configQuery.queryKey }); // Settings reads the file again
       void this.queryClient.invalidateQueries({ queryKey: aiRunsQuery.queryKey }); // the server decides what runs AI
+      void this.queryClient.invalidateQueries({ queryKey: repoAiQuery.queryKey });
     } catch (error) {
       const reason = reasonOf(error, "nit didn't take this value.");
       // A newer edit of the same preference is on its own way: leave it.

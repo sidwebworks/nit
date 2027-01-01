@@ -172,34 +172,11 @@ export const SETTINGS = {
     find: "pinned header scope function breadcrumb",
     control: SWITCH,
   }),
-  reviewer: pref("reviewer", "ai.reviewer", {
-    label: "Run AI with",
-    doc: "What answers questions, orders the files, co-reviews and applies comments.",
-    find: "reviewer provider subscription api key account sign in",
-    // Settings draws this one itself: its list also holds the agents found on this machine.
-    control: {
-      type: "select",
-      options: options(
-        ["auto", "Default"],
-        ["nit", "API key"],
-        ["claude", "Claude Code"],
-        ["codex", "Codex"],
-        ["acp", "Another agent"],
-      ),
-    },
-  }),
   nitModel: pref("nitModel", "ai.nit.model", {
     label: "Model",
     doc: "The provider's model name. Empty uses Anthropic's default. OpenAI and model servers require a name.",
     find: "claude opus sonnet haiku gpt qwen llama",
     control: { type: "text", placeholder: "The provider's name for it" },
-  }),
-  nitUrl: pref("nitUrl", "ai.nit.url", {
-    label: "Model server",
-    doc: "Any server that speaks OpenAI's chat API.",
-    more: "Up to its version: Ollama (http://localhost:11434/v1), LM Studio (http://localhost:1234/v1), OpenRouter (https://openrouter.ai/api/v1).",
-    find: "openai compatible url address ollama lm studio openrouter local",
-    control: { type: "text", placeholder: "http://localhost:11434/v1" },
   }),
   nitEffort: pref("nitEffort", "ai.nit.effort", {
     label: "Effort",
@@ -227,12 +204,6 @@ export const SETTINGS = {
     label: "Effort",
     find: "thinking reasoning",
     control: { type: "select", options: EFFORTS },
-  }),
-  acpCommand: pref("acpCommand", "ai.acp.command", {
-    label: "Command",
-    doc: "What starts your agent in ACP mode, for one nit doesn't list by name.",
-    find: "acp agent client protocol custom",
-    control: { type: "text", placeholder: "my-agent --acp" },
   }),
   codexModel: pref("codexModel", "ai.codex.model", {
     label: "Model",

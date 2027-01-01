@@ -193,19 +193,27 @@ pub fn read(text: &str, last: &Loaded) -> Loaded {
     }
 }
 
-/// A `[repo."…".ai] account` that names no `[accounts]` entry, so AI is off there; and a Codex
+/// An `ai.account` or a `[repo."…".ai] account` that names no `[accounts]` entry, so AI is off there; and a Codex
 /// account's `signed-in-as`, which Codex gives nit nothing to check against.
 fn wrong_accounts(config: &Config) -> Vec<(Vec<String>, String)> {
     let mut wrong = Vec::new();
-    for (repo, settings) in &config.repo {
-        if let Some(name) = settings.ai.account.as_deref() {
-            if !config.accounts.contains_key(name) {
-                let names: Vec<&str> = config.accounts.keys().map(String::as_str).collect();
-                wrong.push((
-                    vec!["repo".into(), repo.clone(), "ai".into(), "account".into()],
-                    format!("no account \"{name}\" (known: {})", names.join(", ")),
-                ));
-            }
+    let everywhere = Some((vec!["ai".to_owned()], config.ai.account.as_str()));
+    let scoped = config.repo.iter().filter_map(|(repo, settings)| {
+        let name = settings.ai.account.as_deref()?;
+        Some((vec!["repo".to_owned(), repo.clone(), "ai".to_owned()], name))
+    });
+    for (mut path, name) in everywhere
+        .filter(|(_, name)| !name.is_empty())
+        .into_iter()
+        .chain(scoped)
+    {
+        if !config.accounts.contains_key(name) {
+            let names: Vec<&str> = config.accounts.keys().map(String::as_str).collect();
+            path.push("account".into());
+            wrong.push((
+                path,
+                format!("no account \"{name}\" (known: {})", names.join(", ")),
+            ));
         }
     }
     for (repo, settings) in &config.repo {

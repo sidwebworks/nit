@@ -1,4 +1,4 @@
-import type { AuthStatus, KeyProvider } from "~/shared/server/wire";
+import type { AuthStatus } from "~/shared/server/wire";
 
 export type Auth = AuthStatus | null;
 
@@ -18,12 +18,6 @@ export function authStatus(name: string, a: Auth, usingKey: boolean) {
       }
     : { tone: "bg-orange", text: "Not signed in", ok: false };
 }
-
-export const PROVIDERS: { value: KeyProvider; label: string }[] = [
-  { value: "anthropic", label: "Anthropic" },
-  { value: "openai", label: "OpenAI" },
-  { value: "compatible", label: "Another server" },
-];
 
 /**
  * Whose API key this is, by the prefix the provider gives its keys: Anthropic's start `sk-ant-`,

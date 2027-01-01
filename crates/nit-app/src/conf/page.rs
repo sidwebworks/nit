@@ -11,7 +11,7 @@ use super::settings::{
 };
 use crate::store::Store;
 use crate::term;
-use crate::types::{Auth, Prefs};
+use crate::types::{Auth, KeyProvider, Prefs};
 
 /// Every setting for the page, in the schema's order: its key, group, kind, allowed values,
 /// default, description, value, whether it's changed, where it's from, and its problem. The keys
@@ -234,6 +234,7 @@ pub(super) const PREFS: &[(&str, &str)] = &[
     ("hideImportOrder", "diff.hide.import-order"),
     ("guided", "diff.guide-order"),
     ("reviewer", "ai.reviewer"),
+    ("aiAccount", "ai.account"),
     ("nitProvider", "ai.nit.provider"),
     ("nitModel", "ai.nit.model"),
     ("nitUrl", "ai.nit.url"),
@@ -285,14 +286,18 @@ pub fn prefs_now() -> Prefs {
 #[must_use]
 pub fn prefs_for(config: &Config, scope: Option<&RepoScope>) -> Prefs {
     let mut p = prefs(config);
-    let Some(ai) = scope.and_then(|scope| config.ai_for(scope)) else {
+    let ai = scope.and_then(|scope| config.ai_for(scope));
+    if let Ok(Some((_, account))) = config.account(scope) {
+        account_over(&mut p, account);
+    }
+    let Some(ai) = ai else {
         return p;
     };
-    if let Some(reviewer) = ai.reviewer {
+    if let Some(reviewer) = ai.reviewer.filter(|_| ai.account.is_none()) {
         p.reviewer = reviewer;
     }
     if let Some(claude) = &ai.claude {
-        if let Some(sign_in) = claude.sign_in {
+        if let Some(sign_in) = claude.sign_in.filter(|_| ai.account.is_none()) {
             p.auth = sign_in.into();
         }
         if let Some(model) = &claude.model {
@@ -303,7 +308,7 @@ pub fn prefs_for(config: &Config, scope: Option<&RepoScope>) -> Prefs {
         }
     }
     if let Some(codex) = &ai.codex {
-        if let Some(sign_in) = codex.sign_in {
+        if let Some(sign_in) = codex.sign_in.filter(|_| ai.account.is_none()) {
             p.codex_auth = sign_in.into();
         }
         if let Some(model) = &codex.model {
@@ -314,13 +319,13 @@ pub fn prefs_for(config: &Config, scope: Option<&RepoScope>) -> Prefs {
         }
     }
     if let Some(nit) = &ai.nit {
-        if let Some(provider) = nit.provider {
+        if let Some(provider) = nit.provider.filter(|_| ai.account.is_none()) {
             p.nit_provider = provider.into();
         }
         if let Some(model) = &nit.model {
             p.nit_model.clone_from(model);
         }
-        if let Some(url) = &nit.url {
+        if let Some(url) = nit.url.as_ref().filter(|_| ai.account.is_none()) {
             p.nit_url.clone_from(url);
         }
         if let Some(effort) = nit.effort {
@@ -341,20 +346,35 @@ pub fn prefs_for(config: &Config, scope: Option<&RepoScope>) -> Prefs {
             p.acp_effort.clone_from(effort);
         }
     }
-    // An account says the agent and how it signs in, whatever `reviewer` and `sign-in` say.
-    if let Some(account) = ai.account.as_deref().and_then(|n| config.accounts.get(n)) {
-        match account.agent {
-            AccountAgent::Claude => {
-                p.reviewer = Reviewer::Claude;
-                p.auth = account.sign_in.into();
-            }
-            AccountAgent::Codex => {
-                p.reviewer = Reviewer::Codex;
-                p.codex_auth = account.sign_in.into();
+    p
+}
+
+/// Lays `account` over `p`: it says the agent, how it signs in and its model, whatever `[ai]` says.
+fn account_over(p: &mut Prefs, account: &Account) {
+    let model = Some(&account.model).filter(|m| !m.is_empty());
+    match account.agent {
+        AccountAgent::Claude => {
+            p.reviewer = Reviewer::Claude;
+            p.auth = account.sign_in.into();
+            if let Some(model) = model {
+                p.model.clone_from(model);
             }
         }
+        AccountAgent::Codex => {
+            p.reviewer = Reviewer::Codex;
+            p.codex_auth = account.sign_in.into();
+            if let Some(model) = model {
+                p.codex_model.clone_from(model);
+            }
+        }
+        // Even when empty: `ai.nit.model` may be another provider's name for one.
+        AccountAgent::Nit => {
+            p.reviewer = Reviewer::Nit;
+            p.nit_provider = Some(account.key_provider());
+            p.nit_url.clone_from(&account.url);
+            p.nit_model.clone_from(&account.model);
+        }
     }
-    p
 }
 
 /// A Claude effort as config.toml spells it, so `Prefs.effort`'s `"default"` and empty words
@@ -393,19 +413,18 @@ pub fn prefs_now_for(scope: Option<&RepoScope>) -> Prefs {
 pub struct AccountUse {
     pub name: String,
     pub agent: AccountAgent,
+    pub provider: KeyProvider,
+    pub url: String,
     pub folder: String,
     pub sign_in: SignIn,
     pub signed_in_as: Option<String>,
 }
 
-/// The account `scope` names; `None` when it names none.
+/// The account AI runs on for `scope`, or everywhere with no scope; `None` when none is named.
 ///
 /// # Errors
 /// As [`Config::account`].
 pub fn account_home(scope: Option<&RepoScope>) -> Result<Option<AccountUse>, String> {
-    let Some(scope) = scope else {
-        return Ok(None);
-    };
     let loaded = ConfigFile::shared().get();
     let Some((name, account)) = loaded.config.account(scope)? else {
         return Ok(None);
@@ -427,8 +446,14 @@ impl AccountUse {
         Self {
             name: name.to_owned(),
             agent: account.agent,
+            provider: account.key_provider(),
+            url: account.url.clone(),
             folder,
-            sign_in: account.sign_in,
+            // nit's own engine has no login: only a key.
+            sign_in: match account.agent {
+                AccountAgent::Nit => SignIn::ApiKey,
+                _ => account.sign_in,
+            },
             signed_in_as: account.signed_in_as.clone(),
         }
     }

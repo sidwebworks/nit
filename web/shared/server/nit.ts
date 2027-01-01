@@ -1,7 +1,7 @@
 // Written by `cargo test -p nit nit_ts` from crates/nit/src: change the Rust, never this file.
 import type { Impact, Rating } from "./code";
 import type { Blame, Branch, Commit, CommitSize, ConfigProblem, ConflictChecks, ConflictOperation, ConflictSide, ConflictVersion, FileExperts, LineAuthors, LockfileChanges, Made, MergeConflict, PackagesProblem, Remade, StagedFile, Suggestions, UnmergedKind } from "./repo";
-import type { AiRuns, FileCategory, FileContents, ReviewData, Reviewer, ScannerSource, SecurityScan, Side } from "./wire";
+import type { AiRuns, FileCategory, FileContents, KeyProvider, ReviewData, Reviewer, ScannerSource, SecurityScan, Side } from "./wire";
 
 /**
  * `GET /api/v1/about`: this nit, a newer release if one is out, and whether it starts at login.
@@ -42,10 +42,10 @@ export type AboutNit = {
 };
 
 /**
- * The agent an account holds a login for. Only the two command-line agents keep their login
- * in a folder of their own, so only they can have more than one account on this machine.
+ * What an account runs: Claude Code or Codex on a login or key of its own, or nit's own
+ * engine on an API key (`nit`), with nothing to install.
  */
-export type AccountAgent = "claude" | "codex";
+export type AccountAgent = "claude" | "codex" | "nit";
 
 /**
  * One login nit may run an agent under (`/settings/accounts`).
@@ -53,6 +53,12 @@ export type AccountAgent = "claude" | "codex";
 export type AccountEntry = {
   name: string;
   agent: AccountAgent;
+  /**
+   * Whose API a `nit` account's key is for.
+   */
+  provider: KeyProvider;
+  url: string;
+  model: string;
   folder: string;
   signIn: SignIn;
   /**
@@ -1488,6 +1494,14 @@ export type RepoAiNow = {
   origin: string | null;
   organization: string | null;
   folder: string | null;
+  /**
+   * What the narrowest saved scope sets over `[ai]` here.
+   */
+  ai: RepoAi;
+  /**
+   * What was picked for this review alone, over `ai`.
+   */
+  pick: RepoAi | null;
   effective: AiRuns;
 };
 

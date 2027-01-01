@@ -10,7 +10,7 @@ use tokio::sync::watch;
 
 use super::drive::{drive, Speech};
 use super::job::fitted;
-use super::setup::{failure_text, mark, open_failure, resumable, Failed};
+use super::setup::{failure_text, open_failure, Failed};
 use super::{confine, Inner, Setup, Slot};
 use crate::prompt::{attr, join, xml};
 use crate::schema::Outcomes;
@@ -84,7 +84,7 @@ impl Inner {
             let setup = setup?;
             keyed = setup.keyed();
             let (_served, server) = self.serve_tools(tools);
-            let resume = resumable(setup.reviewer(), run.session_id.as_deref());
+            let resume = setup.resumable(run.session_id.as_deref());
             let config = self.config(
                 &setup,
                 Access::Edit,
@@ -112,7 +112,7 @@ impl Inner {
             .await
             .map_err(|e| e.to_string());
             if let Some(id) = session.native_id() {
-                run.session_id = Some(mark(setup.reviewer(), id));
+                run.session_id = Some(setup.mark(id));
             }
             Ok::<_, Failed>((setup.reviewer(), ended?))
         }

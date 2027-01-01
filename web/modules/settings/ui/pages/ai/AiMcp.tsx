@@ -2,7 +2,6 @@ import { Page } from "../../controls/layout";
 import { TrialLink } from "../../LicenseSettings";
 import { YourAgent } from "../Mcp";
 import { Accounts } from "./Accounts";
-import { Reviews } from "./Ai";
 
 /**
  * AI and MCP, one page: the AI nit runs to review, and nit's tools in an agent you run. Each
@@ -15,7 +14,6 @@ export function AiMcp() {
       about="The AI nit runs to review, and nit's tools in the agent you code in."
       action={<TrialLink />}
     >
-      <Reviews />
       <Accounts />
       <YourAgent />
     </Page>

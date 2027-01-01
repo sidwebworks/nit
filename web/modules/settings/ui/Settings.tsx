@@ -8,13 +8,7 @@ import { useIsAiLocked } from "~/modules/ai/license-service";
 import { roundFrom } from "~/shared/lib/words";
 import { reasonOf } from "~/shared/server/answers";
 import { api } from "~/shared/server/api";
-import {
-  aiRunsQuery,
-  askForSettings,
-  claudeAuthQuery,
-  codexAuthQuery,
-  githubAccountQuery,
-} from "~/shared/server/query";
+import { aiRunsQuery, askForSettings, githubAccountQuery } from "~/shared/server/query";
 import { IKeybindingService, useCustomKeys } from "~/shared/services/keybinding-service";
 import { INotificationService } from "~/shared/services/notification-service";
 import { useService } from "~/shared/state/service";
@@ -52,7 +46,6 @@ import { POPUP } from "~/ui/Menu";
 import { FRAME, NAV_ITEM, NAV_LABEL, PANEL, SIDEBAR, WINDOW } from "~/ui/marks";
 import { Select } from "~/ui/Select";
 import { Tooltip } from "~/ui/Tooltip";
-import { authStatus } from "../engine";
 import { Find, useSettingsRepo } from "./controls/layout";
 import { Problems } from "./controls/Problems";
 import { useConfig } from "./controls/Setting";
@@ -127,8 +120,6 @@ function DocsLink() {
 function useAttention(open: boolean): Partial<Record<SettingsPage, string>> {
   const p = useStore((s) => s.prefs);
   const isLocked = useIsAiLocked();
-  const claude = useQuery({ ...claudeAuthQuery, enabled: open }).data ?? null;
-  const codex = useQuery({ ...codexAuthQuery, enabled: open }).data ?? null;
   const runs = useQuery({ ...aiRunsQuery, enabled: open }).data;
   const { review } = useSettingsRepo();
   const github = useQuery({ ...githubAccountQuery(review), enabled: open }).data;
@@ -138,11 +129,7 @@ function useAttention(open: boolean): Partial<Record<SettingsPage, string>> {
     ? { ok: true, text: "" }
     : chosen.runs === "acp"
       ? { ok: !!p.acpAgent || !!p.acpCommand.trim(), text: "The agent has no command" }
-      : chosen.runs === "nit"
-        ? { ok: runs.runs !== null, text: "No API key is saved" }
-        : chosen.runs === "claude"
-          ? authStatus("Claude Code", claude, chosen.key !== null)
-          : authStatus("Codex", codex, chosen.key !== null);
+      : { ok: runs.runs !== null, text: "Nothing can run AI" };
   const attention: Partial<Record<SettingsPage, string>> = {};
   if (!ai.ok) attention.ai = ai.text;
   if (github && !github.login) attention.plugins = "GitHub isn't signed in";
