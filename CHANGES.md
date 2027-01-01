@@ -2,6 +2,27 @@
 
 What each release brings, newest first. nit shows it after it updates, and before, for the release it offers. A release adds its section here with its version bump; the release takes its notes from it.
 
+## 1.23.0
+
+- Settings → AI & MCP → **Accounts** is the one list of everything that can run AI: your own sign-ins, accounts with their own login folder, API keys with their provider, address and model, and other agents. Pick an account for everywhere, or for a repository, organization or folder under **For**; a review can pick another from its AI pane or Ask box, and keeps it. An account's folder signed in to someone else blocks AI there (Claude Code; Codex doesn't say who is signed in). A repository naming an account nit doesn't have has AI off, never a fallback.
+- Per-repository settings for AI, languages and language servers, in `config.toml` under `[repo."…"]`, or in Settings with the **For** picker: an exact repository origin, a GitHub organization, or a folder. The most specific scope wins, and linked worktrees follow their main repository.
+- A repository can have one settings file, `nit.toml` or `.nit/config.toml`. One git tracks may set file categories only: a pull request can't ship commands, AI choices or servers that run on your machine. **Bindings** says which file nit reads, whether it is committed, and what is wrong in it. `.nit.toml` and `.nit.local.toml` are no longer read.
+- Plugins have one typed Lua API: commands, checks, scanners, forges and options (`nit.options`), with declared permissions for running a program and making HTTP requests. `nit plugin add`, `list`, `update` and `remove` install plugins from Git and track them in `plugins.lock.toml`. The bundled scanners and GitHub are core plugins. Settings → Plugins lists every plugin with its type, logo, status and switch; a drawer holds its commands, log and settings, and GitHub's connections, security alerts and other settings live in its own drawer.
+- Appearance → **Code font** picks a monospaced font installed on this machine for code, kept in `config.toml`. Default is nit's own stack.
+- The status bar's rating no longer lists risks in words or counts "untested". Its popover names each part of the bar with its lines and says each risk once, in a sentence. A rating kept for the same patch, base and nit is reused on Refresh.
+- A commit opens in a popover from a blame line or the status bar's line history, with its summary and totals.
+- The file list filters to unviewed, commented or finding files.
+- The palette opens with the actions that fit the selected code or file.
+- A Launchpad group can be closed, and stays closed.
+- Logs open in a terminal viewer with colours by level.
+- Provider presets and model lists fall back to the models.dev catalog when no key is saved.
+- `review` for a folder now takes `base` (for example `origin/develop`) and `branch` (which must already be checked out; it never switches). `nit mcp` uses the nit already running instead of replacing it.
+- Fix: Antigravity co-review stopped after a few seconds with an answer that wasn't JSON. Antigravity asks before it calls any MCP tool, nit refused that as a command, and Antigravity ended its turn there. nit now allows its own tools, and asks an agent that ends its turn at a refusal to go on without what was refused.
+- Fix: Codex co-review failed when nit was already registered with `nit mcp`, because the session's tools server shared the name `nit`. It is now `nit-review`.
+- Fix: comments on expanded lines outside the diff's hunks were lost.
+- Fix: a security scanner that crashed showed its stack instead of why it crashed.
+- Fix: collapsed lines can be opened from the keyboard.
+
 ## 1.22.0
 
 - Open in nit, in every app's Services menu on a Mac. Select a link to a pull request in Slack, a mail or a page, right-click, and choose Services → Open in nit to open its review. nit starts first if it isn't running. Where you selected no link, it opens the one you copied, which is how a Slack link shown as words opens. Settings → Connections gives it the shortcut ⌃⌥⌘O, or opens System Settings for another.
