@@ -340,6 +340,19 @@ pub async fn connect_or_start() -> anyhow::Result<(Hello, bool)> {
     connect_or_start_as(false).await
 }
 
+/// The daemon's hello, whichever build it is; one is started only when none is running, and
+/// whether it was started now. For `nit mcp`: an agent's server started by an older or newer nit
+/// uses the nit you run, and never stops it. `nit restart` and `nit update` switch builds.
+///
+/// # Errors
+/// Explained, when the daemon doesn't come up.
+pub async fn connect_or_use() -> anyhow::Result<(Hello, bool)> {
+    match hello().await {
+        Some(h) => Ok((h, false)),
+        None => connect_or_start().await,
+    }
+}
+
 /// How a daemon is started in place of one that ran as a login service, or didn't: a login
 /// service stays one (it stays up until stopped), whoever replaces it.
 fn daemon_args(service: bool) -> &'static [&'static str] {

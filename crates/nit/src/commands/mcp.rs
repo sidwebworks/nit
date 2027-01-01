@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 use crate::link::{
-    answered, connect_or_start, Described, How, Request, ReviewSummary, Reviews, Tools, Worktree,
+    answered, connect_or_use, Described, How, Request, ReviewSummary, Reviews, Tools, Worktree,
 };
 use nit_ai::tools::first_turn::FIRST_TURN;
 use nit_ai::tools::serve::{complete, unreviewed};
@@ -33,7 +33,7 @@ pub async fn mcp(repo: Option<PathBuf>) -> anyhow::Result<()> {
         Some(repo) => repo,
         None => std::env::current_dir()?,
     };
-    let (hello, _) = connect_or_start().await?;
+    let (hello, _) = connect_or_use().await?;
     let mut tools = None;
     // Why the folder's own review didn't open, said with every call until one is chosen.
     let mut why = String::new();
@@ -193,7 +193,7 @@ impl Session {
                     // The review was closed for idleness, or nit restarted: its tools have a
                     // new address.
                     if answer.is_none() {
-                        let (hello, _) = connect_or_start().await?;
+                        let (hello, _) = connect_or_use().await?;
                         *tools = tools_address(
                             folder,
                             target.as_deref(),

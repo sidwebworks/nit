@@ -10,6 +10,8 @@ claude mcp add nit -- nit mcp
 
 `nit mcp add claude-desktop` or `nit mcp add opencode` adds it to those apps. Started outside a repository, the tools follow the review open in nit.
 
+`nit mcp` uses the nit already running, even one of another version, and starts nit only when none is running. After `nit update`, nit restarts itself. After a build of your own, run `nit restart`.
+
 ## The tools
 
 Each tool does one job: `review`, `impact`, `diff`, `read`, `symbol`, `search`, `checks`, `source` and `execute`. Together they tell your agent what a change can break, which checks failed, the diff by syntax with reformatting set aside, and a dependency's own source at the version you use.
